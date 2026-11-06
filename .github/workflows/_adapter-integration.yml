@@ -56,9 +56,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Node 22: Astro 7 refuses to build on Node 20 (astro requires >= 22.12),
+      # and 22 is what the release workflow publishes from.
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: packages/adapters/js/package-lock.json
 
@@ -145,5 +147,7 @@ jobs:
         with:
           name: ${{ inputs.artifact-name }}
           path: packages/adapters/js/${{ inputs.fixture-dir }}/.amplify
+          # .amplify is a dot-directory; upload-artifact skips those by default.
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 7

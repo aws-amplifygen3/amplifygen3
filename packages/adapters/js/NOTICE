@@ -3,4 +3,4 @@ Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
 This product includes software derived from OpenNext (https://opennext.js.org),
 Copyright OpenNext contributors, licensed under the MIT License. See
-packages/nextjs/src/opennext/createServerBundle.ts.
+packages/adapters/js/packages/nextjs/src/opennext/createServerBundle.ts.
