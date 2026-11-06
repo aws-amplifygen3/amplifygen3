@@ -1,0 +1,39 @@
+# gitleaks rules for this repository: the default rule set plus references
+# that must never appear in the public tree. The adapters' own repo check
+# (packages/adapters/js/scripts/repo-checks/deny-list.test.ts) covers the
+# working tree; this covers history and runs on every pull request.
+title = "amplifygen3"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "internal-hostname"
+description = "Internal hostname or email domain"
+regex = '''(?i)\b[a-z0-9.-]+\.(amazon\.dev|a2z\.com|aws\.dev)\b|(?i)\b[a-z0-9.-]*corp\.amazon\.com\b|(?i)\b[a-z0-9._%+-]+@amazon\.com\b'''
+[rules.allowlist]
+regexes = ['''(?i)aws-security@amazon\.com''', '''(?i)opensource-codeofconduct@amazon\.com''']
+# The repo check that defines these same rules documents them with examples.
+paths = ['''scripts/repo-checks/deny-list\.test\.ts$''']
+
+[[rules]]
+id = "aws-account-id"
+description = "Twelve-digit AWS account id"
+regex = '''\b\d{12}\b'''
+[rules.allowlist]
+# Timestamps and large counters in lockfiles and test fixtures.
+paths = ['''package-lock\.json$''', '''\.snap$''']
+
+[[rules]]
+id = "midway-cookie"
+description = "Midway session cookie"
+regex = '''(?i)session=[A-Za-z0-9._-]{40,}'''
+
+[allowlist]
+paths = [
+  '''(^|/)node_modules/''',
+  '''(^|/)dist/''',
+  '''\.gitleaks\.toml$''',
+]
+# RFC 6455's example Sec-WebSocket-Key ("the sample nonce"), used by a test.
+regexes = ['''dGhlIHNhbXBsZSBub25jZQ==''']
