@@ -1,0 +1,16 @@
+---
+// Statically prerendered page. The Amplify cache provider must NOT emit
+// cache-control or x-amplify-cache-tags headers for prerendered pages
+//.
+export const prerender = true;
+
+import Layout from "../layouts/Layout.astro";
+---
+<Layout title="Home">
+  <h1>Home</h1>
+  <p>Cache provider E2E fixture — this page is pre-rendered (static).</p>
+  <nav>
+    <a href="/products/1">Product 1</a>
+    <a href="/uncached">Uncached</a>
+  </nav>
+</Layout>

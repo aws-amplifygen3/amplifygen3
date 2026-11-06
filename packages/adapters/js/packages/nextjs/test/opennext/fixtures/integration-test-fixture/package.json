@@ -1,0 +1,22 @@
+{
+  "name": "@aws-amplifygen3/opennext-integration-test-fixture",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "next build",
+    "build:amplify": "adapter-nextjs build",
+    "dev": "next dev",
+    "start": "next start"
+  },
+  "dependencies": {
+    "next": "^15.0.0",
+    "react": "^18.0.0",
+    "react-dom": "^18.0.0"
+  },
+  "devDependencies": {
+    "@aws-amplifygen3/adapter-nextjs": "latest",
+    "@types/react": "^18.0.0",
+    "typescript": "~5.6.0",
+    "@types/node": "^20.0.0"
+  }
+}

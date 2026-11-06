@@ -1,0 +1,12 @@
+{
+  "name": "@aws-amplifygen3/test-astro-features",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "astro build"
+  },
+  "dependencies": {
+    "@aws-amplifygen3/adapter-astro": "file:../../..",
+    "astro": "^5.0.0"
+  }
+}

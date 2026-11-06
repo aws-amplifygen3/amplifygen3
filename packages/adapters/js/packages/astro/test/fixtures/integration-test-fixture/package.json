@@ -1,0 +1,17 @@
+{
+  "name": "@aws-amplifygen3/astro-integration-test-fixture",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "astro build",
+    "dev": "astro dev",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "astro": "^7.0.0"
+  },
+  "devDependencies": {
+    "@aws-amplifygen3/adapter-astro": "latest"
+  }
+}

@@ -1,0 +1,7 @@
+/node_modules
+/.next
+/.open-next
+/.amplify
+/dist
+/package-lock.json
+next-env.d.ts

@@ -6,7 +6,6 @@ documentation, we greatly value feedback and contributions from our community.
 Please read through this document before submitting any issues or pull requests to ensure we have all the necessary
 information to effectively respond to your bug report or contribution.
 
-
 ## Reporting Bugs/Feature Requests
 
 We welcome you to use the GitHub issue tracker to report bugs or suggest features.
@@ -14,16 +13,16 @@ We welcome you to use the GitHub issue tracker to report bugs or suggest feature
 When filing an issue, please check existing open, or recently closed, issues to make sure somebody else hasn't already
 reported the issue. Please try to include as much information as you can. Details like these are incredibly useful:
 
-* A reproducible test case or series of steps
-* The version of our code being used
-* Any modifications you've made relevant to the bug
-* Anything unusual about your environment or deployment
-
+- A reproducible test case or series of steps
+- The version of our code being used
+- Any modifications you've made relevant to the bug
+- Anything unusual about your environment or deployment
 
 ## Contributing via Pull Requests
+
 Contributions via pull requests are much appreciated. Before sending us a pull request, please ensure that:
 
-1. You are working against the latest source on the *main* branch.
+1. You are working against the latest source on the _main_ branch.
 2. You check existing open, and recently merged, pull requests to make sure someone else hasn't addressed the problem already.
 3. You open an issue to discuss any significant work - we would hate for your time to be wasted.
 
@@ -39,20 +38,84 @@ To send us a pull request, please:
 GitHub provides additional document on [forking a repository](https://help.github.com/articles/fork-a-repo/) and
 [creating a pull request](https://help.github.com/articles/creating-a-pull-request/).
 
+## Development: adapters (`packages/adapters/js`)
+
+The adapters live in their own npm workspace at `packages/adapters/js`; run
+the commands below from that directory. Each directory under its `packages/`
+is one published package; `packages/internal/` holds build-time helpers that
+are private and never published.
+
+```bash
+npm ci               # install
+npm run build        # build every package, in dependency order (scripts/build-workspaces.mjs)
+npm test             # unit and property tests, then lint, format, and type checks
+npm run format       # apply Prettier
+```
+
+Run a single package's tests with `npm test -w packages/<name>`. Integration
+tests (`npm run test:integration -w packages/<name>`) scaffold real framework
+applications and need network access; end-to-end tests
+(`npm run test:e2e -w packages/<name>`) additionally start the local emulator
+from `packages/deployment-manifest`.
+
+The JSON Schema in `packages/deployment-manifest/src/schema/` is the deployment
+manifest contract. After editing it, run `npm run generate-types -w
+packages/deployment-manifest` to regenerate the TypeScript types.
+
+### Repository conventions
+
+- Comments explain what is not obvious from the code; keep them short.
+- Package cross-dependencies are declared with semver ranges and resolved from
+  the workspace during development.
+- Build and check tooling that every package's scripts use (`vitest`,
+  `eslint`, `prettier`, the private `@aws-amplifygen3/bundle-tools`) is declared once in
+  the root `package.json`, not in each package: a published package's
+  manifest keeps its `devDependencies`, and the private scope must not
+  appear in anything that reaches npm.
+- `npm run check` includes a repository check (`scripts/repo-checks/`) that
+  scans every tracked and untracked text file for references that must not be
+  published, and fails on any tracked symbolic link, because a link's target
+  path ships verbatim and is never content-scanned. The check covers the
+  working tree only, not history, which is why the adapters arrived in this
+  repository as a single commit.
 
 ## Finding contributions to work on
+
 Looking at the existing issues is a great way to find something to contribute on. As our projects, by default, use the default GitHub issue labels (enhancement/bug/duplicate/help wanted/invalid/question/wontfix), looking at any 'help wanted' issues is a great place to start.
 
-
 ## Code of Conduct
+
 This project has adopted the [Amazon Open Source Code of Conduct](https://aws.github.io/code-of-conduct).
 For more information see the [Code of Conduct FAQ](https://aws.github.io/code-of-conduct-faq) or contact
 opensource-codeofconduct@amazon.com with any additional questions or comments.
 
+## Releasing the adapters
+
+Releases are driven by [changesets](packages/adapters/js/.changeset/README.md) and the `release`
+workflow. Merging a pull request that contains changesets makes the workflow
+open (or update) a "Version Packages" pull request, which bumps the affected
+packages, writes their `CHANGELOG.md`, refreshes the lockfile, and refreshes
+`packages/adapters/js/scripts/repo-checks/bundled-inputs.json`, the record of the dependency
+versions each bundling package shipped (all three via `npm run version`). Merging that pull request publishes
+the bumped packages to npm.
+
+A published version is immutable. Verification compares a registry's tarball
+against the hash recorded when that version was published, never against a
+rebuild: a later lockfile change rebuilds different bytes under the same
+version, which is exactly what the bundled-inputs check exists to turn into a
+new version.
+
+Publishing uses the `NPM_TOKEN` repository secret: a granular access token
+scoped to the `@aws-amplifygen3` packages, created on the team's shared npm
+account. Packages have no `prepublishOnly` step on purpose: the workflow
+builds and tests once, dry-runs `npm pack` for every workspace, and then
+publishes those same `dist/` trees, so what reaches npm is exactly what the
+tests verified. Verify what a package will ship with `npm pack --dry-run`
+from its directory.
 
 ## Security issue notifications
-If you discover a potential security issue in this project we ask that you notify AWS/Amazon Security via our [vulnerability reporting page](http://aws.amazon.com/security/vulnerability-reporting/). Please do **not** create a public github issue.
 
+If you discover a potential security issue in this project we ask that you notify AWS/Amazon Security via our [vulnerability reporting page](http://aws.amazon.com/security/vulnerability-reporting/). Please do **not** create a public github issue.
 
 ## Licensing
 

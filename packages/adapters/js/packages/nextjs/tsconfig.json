@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./src"
+  },
+  "include": ["src"],
+  "exclude": [
+    "src/runtime/proxy-entrypoint.ts",
+    "src/runtime/middleware-proxy-entrypoint.ts",
+    "src/runtime/middleware-adapter.ts",
+    "src/runtime/middleware-http-server.ts",
+    "src/opennext/runtime/proxy-entrypoint.ts",
+    "src/opennext/runtime/middleware-adapter.ts"
+  ]
+}

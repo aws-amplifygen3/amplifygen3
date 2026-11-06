@@ -1,0 +1,75 @@
+{
+  "name": "@aws-amplifygen3/adapter-astro",
+  "version": "0.1.6",
+  "description": "Amplify hosting adapter for Astro",
+  "keywords": [
+    "aws",
+    "amplify",
+    "hosting",
+    "astro",
+    "astro-adapter",
+    "withastro",
+    "ssr"
+  ],
+  "license": "Apache-2.0",
+  "author": "Amazon Web Services",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./integration": {
+      "types": "./dist/integration.d.ts",
+      "default": "./dist/integration.js"
+    },
+    "./image-service": {
+      "types": "./dist/image-service.d.ts",
+      "default": "./dist/image-service.js"
+    },
+    "./runtime/server": {
+      "types": "./dist/runtime/server.d.ts",
+      "default": "./dist/runtime/server.js"
+    }
+  },
+  "files": [
+    "dist/",
+    "LICENSE",
+    "NOTICE",
+    "!**/*.test.*",
+    "!dist/scripts/**"
+  ],
+  "scripts": {
+    "clean": "rm -rf dist && rm -rf node_modules",
+    "build": "tsc && node dist/scripts/esbuild-bundle.js",
+    "watch": "tsc -w",
+    "test": "vitest run",
+    "test:integration": "TEST_INTEGRATION=true vitest run",
+    "test:e2e": "TEST_E2E=true vitest run"
+  },
+  "dependencies": {
+    "@aws-amplifygen3/deployment-manifest": "^0.1.2",
+    "@aws-amplifygen3/nodejs-server-runtime": "^0.1.2",
+    "esbuild": "0.25.4",
+    "fs-extra": "^11.2.0"
+  },
+  "peerDependencies": {
+    "astro": ">=5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "astro": {
+      "optional": false
+    }
+  },
+  "devDependencies": {
+    "@types/fs-extra": "^11.0.4",
+    "@types/node": "^20.0.0",
+    "astro": "^6.4.7",
+    "typescript": "~5.4.5"
+  }
+}

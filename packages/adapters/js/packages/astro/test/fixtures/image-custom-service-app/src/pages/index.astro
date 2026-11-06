@@ -1,0 +1,12 @@
+---
+import { Image } from "astro:assets";
+import photo from "../assets/photo.png";
+export const prerender = false;
+---
+
+<html>
+  <body>
+    <h1>custom image service</h1>
+    <Image src={photo} width={640} alt="via custom service" />
+  </body>
+</html>

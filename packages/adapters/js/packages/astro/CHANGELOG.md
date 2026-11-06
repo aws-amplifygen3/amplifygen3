@@ -1,0 +1,60 @@
+# @aws-amplifygen3/adapter-astro
+
+## 0.1.6
+
+### Patch Changes
+
+- Bundled `@aws-amplifygen3/nodejs-server-runtime` 0.1.2 (compute roots declare ESM where all files are ESM) and `@aws-amplifygen3/deployment-manifest` 0.1.2.
+- Updated dependencies [cbe6573]
+- Updated dependencies [cbe6573]
+  - @aws-amplifygen3/deployment-manifest@0.1.2
+  - @aws-amplifygen3/nodejs-server-runtime@0.1.2
+
+## 0.1.5
+
+### Patch Changes
+
+- Bundled `@aws-amplifygen3/deployment-manifest` 0.1.1.
+- Updated dependencies [cf663ae]
+  - @aws-amplifygen3/deployment-manifest@0.1.1
+
+## 0.1.4
+
+### Patch Changes
+
+- db2617e: Astro 6 and later use `entrypointResolution: "auto"` with a dedicated server entry, which removes the deprecation warning and the `IMPORT_IS_UNDEFINED` warning on every build; Astro 5 keeps the `createExports` entry. The unused zip bundler and its `archiver` dependency are gone, which clears the `glob` advisory (GHSA-3g3m-2fjr-6pw4) from `npm audit` in consuming projects.
+
+## 0.1.3
+
+### Patch Changes
+
+- 27409f8: The render compute now warns, once per route, when a response is marked cacheable (`s-maxage` > 0, as `Astro.cache.set()` emits) but also sets a cookie. The edge cache does not store responses that set cookies, so such a route renders on every request; previously the only sign was `x-amplify-cache: Miss` on every response.
+- 083eb90: With `middlewareMode: "edge"`, the app's middleware now runs once per request, in the middleware compute. Astro keeps the middleware wired into the server bundle even in edge mode, so the render compute ran it a second time: headers were set twice, `Set-Cookie` was duplicated, and any side effect repeated. The render compute's copy of the middleware module is now replaced with a pass-through, and the build fails if Astro reports a middleware module outside `dist/server/`.
+- 2f162f2: Bundling the compute's `node_modules` no longer prints a warning for every optional package that is not installed. A dependency is optional when the package declaring it says so (`optionalDependencies`, or a peer marked `optional` in `peerDependenciesMeta`), or when only the import scan of copied third-party code found it. Those are now reported as one summary line, while a missing required package still warns, once. An Astro 7 app using unstorage and `@supabase/server` went from 273 warnings to none under npm, and from 268 to 1 under pnpm. Dependencies are also resolved from the package that declares them before the app root, so under pnpm a package's unhoisted dependencies (e.g. `@astrojs/internal-helpers` for `astro`) are bundled instead of being skipped.
+- Updated dependencies [8d049a4]
+- Updated dependencies [d93d3f9]
+  - @aws-amplifygen3/nodejs-server-runtime@0.1.1
+
+## 0.1.2
+
+### Patch Changes
+
+- 7a0d33b: A page Astro reports in a route's `distURL` but does not write — an i18n `fallback` page whose path is owned by a real `src/pages/<locale>/` file, which Astro skips with "conflicts with higher priority route" — is no longer registered. Previously the static copy step failed the whole build with `ENOENT` for that file; the owning route is served by the compute as it already was.
+
+## 0.1.1
+
+### Patch Changes
+
+- 99df4e9: Requests now carry the public host and scheme the client used. The Node.js launcher sets `Host` from `X-Forwarded-Host`, and the Astro and SvelteKit runtimes build the request URL from `X-Forwarded-Proto` and `X-Forwarded-Host`, so absolute URLs and origin checks such as CSRF protection on form posts match the viewer's origin.
+
+## 0.1.0
+
+### Minor Changes
+
+- 98c956b: Initial public release of the AWS Amplify Gen 3 framework adapters.
+
+### Patch Changes
+
+- Updated dependencies [98c956b]
+  - @aws-amplifygen3/deployment-manifest@0.1.0
+  - @aws-amplifygen3/nodejs-server-runtime@0.1.0

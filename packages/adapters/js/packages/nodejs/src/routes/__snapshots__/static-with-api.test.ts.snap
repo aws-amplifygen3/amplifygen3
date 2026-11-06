@@ -1,0 +1,37 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`buildStaticWithApiRoutes > matches the complete static-plus-API route snapshot 1`] = `
+[
+  {
+    "fallback": {
+      "computeName": "api",
+      "kind": "compute",
+    },
+    "source": "^/api(?:/.*)?$",
+    "target": {
+      "computeName": "api",
+      "kind": "compute",
+    },
+  },
+  {
+    "fallback": {
+      "computeName": "api",
+      "kind": "compute",
+    },
+    "source": "^/graphql(?:/.*)?$",
+    "target": {
+      "computeName": "api",
+      "kind": "compute",
+    },
+  },
+  {
+    "fallback": {
+      "kind": "static",
+    },
+    "source": "^/.*$",
+    "target": {
+      "kind": "static",
+    },
+  },
+]
+`;

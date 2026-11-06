@@ -1,0 +1,76 @@
+{
+  "name": "@aws-amplifygen3/adapter-nextjs",
+  "version": "0.1.6",
+  "description": "Amplify hosting adapter and build command for Next.js (native deployment adapters API, with an OpenNext compatibility path for older Next.js versions)",
+  "keywords": [
+    "aws",
+    "amplify",
+    "hosting",
+    "nextjs",
+    "opennext",
+    "adapter",
+    "ssr",
+    "isr"
+  ],
+  "license": "Apache-2.0",
+  "author": "Amazon Web Services",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "adapter-nextjs": "./dist/bundle/opennext/cli.mjs"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./build": {
+      "types": "./dist/opennext/index.d.ts",
+      "default": "./dist/opennext/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/",
+    "LICENSE",
+    "NOTICE",
+    "!**/*.test.*",
+    "!dist/scripts/**"
+  ],
+  "scripts": {
+    "clean": "rm -rf dist && rm -rf node_modules",
+    "build": "tsc && node dist/scripts/esbuild-bundle.js",
+    "watch": "tsc -w",
+    "test": "vitest run",
+    "test:integration": "TEST_INTEGRATION=true vitest run",
+    "test:e2e": "TEST_E2E=true vitest run"
+  },
+  "dependencies": {
+    "@ast-grep/napi": "^0.40.5",
+    "@aws-amplifygen3/deployment-manifest": "^0.1.2",
+    "@aws-amplifygen3/nodejs-server-runtime": "^0.1.2",
+    "@opennextjs/aws": "^3.0.0",
+    "@vercel/nft": "^0.30.4",
+    "esbuild": "0.25.4",
+    "fs-extra": "^11.2.0",
+    "path-to-regexp": "~8.3.0"
+  },
+  "peerDependencies": {
+    "next": ">=15.5.15 <16 || >=16.2.0"
+  },
+  "peerDependenciesMeta": {
+    "next": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/fs-extra": "^11.0.4",
+    "@types/node": "^20.0.0",
+    "typescript": "~5.4.5",
+    "vitest": "^2.1.0"
+  }
+}

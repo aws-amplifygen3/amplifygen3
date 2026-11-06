@@ -1,0 +1,16 @@
+node_modules/
+dist/
+/build
+coverage/
+.DS_Store
+*.log
+**/.amplify/
+**/.next/
+**/.open-next/
+**/.nuxt/
+**/.output/
+**/.svelte-kit/
+**/.astro/
+
+# Local-only deny-list rules for scripts/repo-checks (never committed)
+.deny-local.json

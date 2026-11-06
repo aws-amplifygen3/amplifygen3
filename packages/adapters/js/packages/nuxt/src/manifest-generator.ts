@@ -1,0 +1,304 @@
+import type {
+  HostingManifest,
+  RouteConfiguration,
+  ManagedCompute,
+  ImageSettings,
+} from "@aws-amplifygen3/deployment-manifest";
+import type { NuxtBuildInfo } from "./types.js";
+import { RouteRuleParser } from "./route-rule-parser.js";
+import { globToRegex } from "./glob-to-regex.js";
+import { prependBaseURL } from "./fs-utils.js";
+
+const COMPUTE_NAME = "default";
+const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
+const PRERENDER_CACHE_CONTROL = "public, max-age=3600";
+
+/**
+ * Produces the complete Amplify HostingManifest from analyzed Nuxt build info.
+ *
+ * Route generation order (evaluated top-to-bottom by the data plane):
+ * 1. `_nuxt/*` — immutable hashed assets
+ * 2. Image optimization route (if IPX detected) — `/_ipx/**`
+ * 3. Route-rule-derived routes (from RouteRuleParser)
+ * 4. Prerendered page routes — static target with compute fallback
+ * 5. Error page routes (404.html, 500.html) — static target with status code
+ * 6. Catch-all — static target with compute fallback (SSR) or static-only
+ */
+export class ManifestGenerator {
+  constructor(private buildInfo: NuxtBuildInfo) {}
+
+  generate(): HostingManifest {
+    const routes = this.generateRoutes();
+    const compute = this.generateCompute();
+    const imageSettings = this.generateImageSettings();
+
+    const manifest: HostingManifest = {
+      version: 1,
+      routes,
+      compute,
+      staticAssets: "static",
+    };
+
+    if (imageSettings) {
+      manifest.imageSettings = imageSettings;
+    }
+
+    return manifest;
+  }
+
+  private generateRoutes(): RouteConfiguration[] {
+    const routes: RouteConfiguration[] = [];
+    const { nitroConfig, hasSSR } = this.buildInfo;
+    const baseURL = nitroConfig.baseURL;
+
+    // 1. _nuxt/* immutable hashed assets
+    routes.push(this.generateNuxtAssetsRoute(baseURL, nitroConfig.cdnURL));
+
+    // 2. Image optimization route (if IPX detected)
+    if (this.buildInfo.hasIPXImageOptimization && hasSSR) {
+      routes.push(this.generateIPXRoute(baseURL));
+    }
+
+    // 2b. Server handlers (`server/api/**`, `server/routes/**`) go straight to
+    // the compute. A static-first rule from routeRules (a `/**` headers rule)
+    // would otherwise reach them through the fallback, which the platform
+    // serves without the query string.
+    if (hasSSR) {
+      for (const route of this.buildInfo.serverRoutes ?? []) {
+        if (route === "/**" || route === "/") continue;
+        routes.push({
+          source: globToRegex(prependBaseURL(route, baseURL)),
+          target: { kind: "compute", computeName: COMPUTE_NAME },
+          fallback: { kind: "compute", computeName: COMPUTE_NAME },
+        });
+      }
+    }
+
+    // 3. Route-rule-derived routes
+    if (hasSSR) {
+      const parser = new RouteRuleParser(baseURL, COMPUTE_NAME);
+      const ruleRoutes = parser.parseAll(nitroConfig.routeRules);
+      routes.push(...ruleRoutes);
+    }
+
+    // 4. Prerendered page routes (excluding error pages handled separately)
+    // Sort by routePath for deterministic ordering across builds
+    const errorPagePaths = new Set(["404", "500", "/404", "/500"]);
+    const sortedPages = [...this.buildInfo.prerenderedPages].sort((a, b) =>
+      a.routePath.localeCompare(b.routePath),
+    );
+    for (const page of sortedPages) {
+      // Skip error pages — they get their own routes with statusCode
+      if (
+        errorPagePaths.has(page.routePath) ||
+        page.htmlPath === "404.html" ||
+        page.htmlPath === "500.html"
+      ) {
+        continue;
+      }
+      routes.push(this.generatePrerenderedPageRoute(page.routePath, baseURL));
+    }
+
+    // 5. Error page routes (404.html, 500.html)
+    const has404 = this.buildInfo.prerenderedPages.some(
+      (p) => p.htmlPath === "404.html",
+    );
+    const has500 = this.buildInfo.prerenderedPages.some(
+      (p) => p.htmlPath === "500.html",
+    );
+
+    if (has404) {
+      routes.push(this.generateErrorPageRoute(404, baseURL));
+    }
+    if (has500) {
+      routes.push(this.generateErrorPageRoute(500, baseURL));
+    }
+
+    // 6. Catch-all route(s)
+    routes.push(...this.generateCatchAllRoute(baseURL, hasSSR));
+
+    return routes;
+  }
+
+  private generateCompute(): Record<string, ManagedCompute> {
+    if (!this.buildInfo.hasSSR) {
+      return {};
+    }
+
+    return {
+      [COMPUTE_NAME]: {
+        runtime: "NodeJs-24.x",
+        directory: "compute/default",
+        entrypoint: "index.js",
+      },
+    };
+  }
+
+  private generateImageSettings(): ImageSettings | undefined {
+    if (
+      !this.buildInfo.hasIPXImageOptimization ||
+      !this.buildInfo.imageConfig
+    ) {
+      return undefined;
+    }
+
+    const config = this.buildInfo.imageConfig;
+
+    return {
+      sizes: config.sizes,
+      domains: config.domains ?? [],
+      remotePatterns: config.remotePatterns.map((rp) => ({
+        ...(rp.protocol ? { protocol: rp.protocol as "http" | "https" } : {}),
+        hostname: rp.hostname,
+        ...(rp.port ? { port: rp.port } : {}),
+        ...(rp.pathname ? { pathname: rp.pathname } : {}),
+      })),
+      formats: config.formats,
+      minimumCacheTTL: 60,
+      dangerouslyAllowSVG: false,
+    };
+  }
+
+  /**
+   * Generates the `_nuxt/*` immutable hashed assets route.
+   * If cdnURL is set, adjusts the pattern to account for CDN prefix.
+   */
+  private generateNuxtAssetsRoute(
+    baseURL: string,
+    cdnURL?: string,
+  ): RouteConfiguration {
+    let pattern: string;
+    if (cdnURL) {
+      // When CDN URL is configured, the _nuxt assets are served from the CDN.
+      // Remove trailing slash from cdnURL to avoid double slashes.
+      const cdn = cdnURL.endsWith("/") ? cdnURL.slice(0, -1) : cdnURL;
+      // Route sources are matched against the request path. A cdnURL with a
+      // scheme and host therefore only matches when the hosting platform also
+      // exposes the full URL to route matching; otherwise the path portion alone
+      // should be used.
+      pattern = `${cdn}/_nuxt/**`;
+    } else {
+      pattern = prependBaseURL("/_nuxt/**", baseURL);
+    }
+
+    const source = globToRegex(pattern);
+
+    return {
+      source,
+      target: {
+        kind: "static",
+        cacheControl: IMMUTABLE_CACHE_CONTROL,
+      },
+      fallback: {
+        kind: "static",
+      },
+    };
+  }
+
+  /**
+   * Publishes the image optimization route. The pattern is derived from the
+   * resolved optimizer endpoint (`imageConfig.baseURL`, already app-base
+   * prefixed by the module) so it matches the URL the runtime provider emits.
+   * Falls back to the base-prefixed `/_ipx` for stock detection paths that do
+   * not carry an endpoint.
+   */
+  private generateIPXRoute(baseURL: string): RouteConfiguration {
+    const endpoint =
+      this.buildInfo.imageConfig?.baseURL ?? prependBaseURL("/_ipx", baseURL);
+    const normalized = endpoint.endsWith("/")
+      ? endpoint.slice(0, -1)
+      : endpoint;
+    const source = globToRegex(`${normalized}/**`);
+
+    return {
+      source,
+      target: {
+        kind: "imageOptimization",
+      },
+      fallback: {
+        kind: "compute",
+        computeName: COMPUTE_NAME,
+      },
+    };
+  }
+
+  private generatePrerenderedPageRoute(
+    routePath: string,
+    baseURL: string,
+  ): RouteConfiguration {
+    const pattern = prependBaseURL(routePath, baseURL);
+    const source = globToRegex(pattern);
+
+    const route: RouteConfiguration = {
+      source,
+      target: {
+        kind: "static",
+        cacheControl: PRERENDER_CACHE_CONTROL,
+      },
+      fallback: this.buildInfo.hasSSR
+        ? { kind: "compute", computeName: COMPUTE_NAME }
+        : { kind: "static" },
+    };
+
+    return route;
+  }
+
+  private generateErrorPageRoute(
+    statusCode: 404 | 500,
+    baseURL: string,
+  ): RouteConfiguration {
+    const pattern = prependBaseURL(`/${statusCode}.html`, baseURL);
+    const source = globToRegex(pattern);
+
+    return {
+      source,
+      target: {
+        kind: "static",
+      },
+      statusCode,
+      fallback: this.buildInfo.hasSSR
+        ? { kind: "compute", computeName: COMPUTE_NAME }
+        : { kind: "static" },
+    };
+  }
+
+  /**
+   * Generates the catch-all route as the last entry.
+   * SSR: static target with compute fallback
+   * Static-only: static target with static fallback
+   *
+   * When baseURL is non-trivial (e.g., "/app"), also generates an exact-match
+   * route for the bare base path so requests to "/app" (no trailing slash)
+   * are not missed by the "/**" pattern.
+   */
+  private generateCatchAllRoute(
+    baseURL: string,
+    hasSSR: boolean,
+  ): RouteConfiguration[] {
+    const routes: RouteConfiguration[] = [];
+    const fallback = hasSSR
+      ? { kind: "compute" as const, computeName: COMPUTE_NAME }
+      : { kind: "static" as const };
+
+    // If baseURL is non-trivial, add an exact-match route for the bare path
+    if (baseURL && baseURL !== "/") {
+      const base = baseURL.endsWith("/") ? baseURL.slice(0, -1) : baseURL;
+      const bareSource = globToRegex(base);
+      routes.push({
+        source: bareSource,
+        target: { kind: "static" },
+        fallback,
+      });
+    }
+
+    const pattern = prependBaseURL("/**", baseURL);
+    const source = globToRegex(pattern);
+    routes.push({
+      source,
+      target: { kind: "static" },
+      fallback,
+    });
+
+    return routes;
+  }
+}

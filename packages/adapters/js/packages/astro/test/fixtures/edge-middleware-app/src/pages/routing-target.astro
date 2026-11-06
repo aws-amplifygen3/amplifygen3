@@ -1,0 +1,6 @@
+---
+export const prerender = false;
+const { stamp, chain } = Astro.locals;
+const auth = Astro.request.headers.get("x-auth") ?? "none";
+---
+<html><body>TARGET stamp=[{stamp ?? "NO-LOCALS"}] chain=[{chain ?? "-"}] auth=[{auth}]</body></html>

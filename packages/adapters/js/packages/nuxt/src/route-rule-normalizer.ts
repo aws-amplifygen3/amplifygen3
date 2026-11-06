@@ -1,0 +1,120 @@
+import type { NitroRouteRule } from "./types.js";
+import { buildCacheControlValue } from "./cache-control.js";
+
+/**
+ * Suffix of the route-rule keys Nuxt auto-generates for a page's extracted
+ * payload (e.g. `/swr/_payload.json`). These are synthesized by Nuxt's payload
+ * plumbing, not authored by the customer.
+ */
+const PAYLOAD_ROUTE_SUFFIX = "/_payload.json";
+
+/**
+ * Rewrites every `swr` route rule into the equivalent `isr` rule before the
+ * Nitro compute bundle is built.
+ *
+ * On the `node-server` preset (which this adapter extends) Nitro normalizes a
+ * `swr` rule into a `cache` block and wires a `cachedEventHandler`, so the
+ * compute server emits its own (bare, valueless) `stale-while-revalidate`
+ * directive and keeps a redundant in-process `useStorage` cache. That compute
+ * header overrides the standards-compliant directive the adapter writes into
+ * the deployment manifest, so the Amplify edge cache would see the bare
+ * token instead.
+ *
+ * `isr` rules, by contrast, are left raw by `node-server` (no `cache` block, no
+ * cached handler, no emitted header), which lets the manifest directive be the
+ * single authoritative `Cache-Control` at the edge. Mapping `swr` -> `isr`
+ * therefore makes `swr` and `isr` behave identically: one synthesized edge
+ * directive, no compute-side caching. This mirrors Nitro's own Vercel preset,
+ * which collapses `swr` into `isr`.
+ *
+ * Two forms are handled:
+ *
+ * 1. The author-facing `swr` keyword on a page route (e.g. `{ swr: 60 }`). At
+ *    this hook (`rollup:before`) these are still raw, so we rewrite the `swr`
+ *    value (number / `true` / `false`) to `isr` and drop any `cache` block.
+ *
+ * 2. The `swr`-derived `cache` block on Nuxt's auto-generated `_payload.json`
+ *    routes. Nuxt synthesizes these already-normalized into
+ *    `cache: { swr: true, maxAge?: N }` with no top-level `swr`, so form (1)
+ *    misses them and the compute would wire a `cachedEventHandler` backed by
+ *    in-memory `useStorage` for the payload. We convert those to `isr` too
+ *    (`maxAge` -> numeric `isr`, absent `maxAge` -> `isr: true`) so no route
+ *    uses compute-local memory for caching. Scoping to the `_payload.json`
+ *    suffix leaves a customer's explicit `cache` config on real routes
+ *    untouched.
+ *
+ * Mutates `routeRules` in place.
+ */
+export function convertSwrToIsr(
+  routeRules: Record<string, NitroRouteRule> | undefined,
+): void {
+  if (!routeRules) {
+    return;
+  }
+
+  for (const [pattern, rule] of Object.entries(routeRules)) {
+    if (rule.swr !== undefined) {
+      rule.isr = rule.swr;
+      delete rule.swr;
+      delete rule.cache;
+      continue;
+    }
+
+    if (
+      pattern.endsWith(PAYLOAD_ROUTE_SUFFIX) &&
+      isSwrDerivedCacheBlock(rule.cache)
+    ) {
+      rule.isr = cacheBlockToIsr(rule.cache);
+      delete rule.cache;
+    }
+  }
+}
+
+/**
+ * Stamps the computed ISR/SWR `Cache-Control` directive onto each caching
+ * route rule's `headers`, so Nitro's `node-server` preset emits it on the
+ * **compute (origin) response**.
+ *
+ * This is required because the Amplify edge caches based on the origin response's
+ * `Cache-Control`, not on the deployment-manifest route headers.
+ * Relying on the manifest header alone produces edge caching
+ * in the local emulator (which applies manifest headers)
+ * but NOT on the real platform, where a dynamic compute response
+ * without an origin `Cache-Control` is served uncached. Emitting the directive
+ * from the origin makes ISR/SWR take effect at the real edge.
+ *
+ * Runs after {@link convertSwrToIsr} (so `swr` has already become `isr`) and
+ * emits a concrete `s-maxage=N, stale-while-revalidate=M` value — never Nitro's
+ * bare `stale-while-revalidate` token. `RouteRuleParser` still writes the same
+ * directive into the manifest and strips any custom `cache-control` in favour
+ * of the computed one, so the manifest and origin directives stay identical.
+ *
+ * Mutates `routeRules` in place.
+ */
+export function stampIsrCacheControlHeaders(
+  routeRules: Record<string, NitroRouteRule> | undefined,
+): void {
+  if (!routeRules) {
+    return;
+  }
+
+  for (const [pattern, rule] of Object.entries(routeRules)) {
+    if (pattern.startsWith("/_nuxt")) {
+      continue;
+    }
+    const cacheControl = buildCacheControlValue(rule);
+    if (cacheControl) {
+      rule.headers = { ...rule.headers, "cache-control": cacheControl };
+    }
+  }
+}
+
+function isSwrDerivedCacheBlock(
+  cache: Record<string, unknown> | undefined,
+): cache is Record<string, unknown> {
+  return !!cache && cache.swr === true;
+}
+
+function cacheBlockToIsr(cache: Record<string, unknown>): number | boolean {
+  return typeof cache.maxAge === "number" ? cache.maxAge : true;
+}

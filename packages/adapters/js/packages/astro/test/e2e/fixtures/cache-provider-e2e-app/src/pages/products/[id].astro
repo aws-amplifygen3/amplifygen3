@@ -1,0 +1,28 @@
+---
+// On-demand rendered (SSR) route — `prerender = false` opts this route out of
+// static prerendering so it is rendered per request and is eligible for ISR.
+export const prerender = false;
+
+import Layout from "../../layouts/Layout.astro";
+
+const { id } = Astro.params;
+
+// Opt this response into ISR caching. The Amplify cache provider's setHeaders()
+// translates these directives into an edge Cache-Control directive
+// (s-maxage=60, stale-while-revalidate=600) plus the x-amplify-cache-tags header
+// (the sanitized tags below, augmented with the astro-path:{path} Path_Tag).
+// The e2e suite asserts these headers on the cached-route response.
+Astro.cache.set({
+  maxAge: 60,
+  swr: 600,
+  tags: ["products", `product:${id}`],
+});
+
+const renderedAt = new Date().toISOString();
+---
+<Layout title={`Product ${id}`}>
+  <h1>Product {id}</h1>
+  <p>Server-rendered on demand and cached via Astro.cache.set().</p>
+  <p>Rendered at: {renderedAt}</p>
+  <a href="/">Home</a>
+</Layout>

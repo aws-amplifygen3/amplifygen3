@@ -1,0 +1,27 @@
+name: astro-integration
+
+on:
+  pull_request:
+    paths:
+      - "packages/adapters/js/packages/astro/**"
+      - "packages/adapters/js/packages/deployment-manifest/**"
+      - "packages/adapters/js/packages/nodejs-server-runtime/**"
+      - "packages/adapters/js/scripts/output-tests/**"
+      - ".github/workflows/astro-integration.yml"
+      - ".github/workflows/_adapter-integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: astro
+      package-name: "@aws-amplifygen3/adapter-astro"
+      fixture-dir: packages/astro/test/fixtures/integration-test-fixture
+      output-test: astro.mjs
+      fixture-build-command: "build"
+      fixture-install-flags: ""
+      artifact-name: astro-amplify-output

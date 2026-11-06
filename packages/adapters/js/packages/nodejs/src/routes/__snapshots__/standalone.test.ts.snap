@@ -1,0 +1,17 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`buildStandaloneRoutes > matches the complete standalone route snapshot 1`] = `
+[
+  {
+    "fallback": {
+      "computeName": "standalone-server",
+      "kind": "compute",
+    },
+    "source": "^/.*$",
+    "target": {
+      "computeName": "standalone-server",
+      "kind": "compute",
+    },
+  },
+]
+`;

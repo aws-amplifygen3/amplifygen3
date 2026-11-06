@@ -1,0 +1,64 @@
+{
+  "name": "@aws-amplifygen3/deployment-manifest",
+  "version": "0.1.2",
+  "description": "Types, JSON Schema, validator, and local emulator for the Amplify hosting deployment manifest",
+  "keywords": [
+    "aws",
+    "amplify",
+    "hosting",
+    "deployment-manifest",
+    "json-schema"
+  ],
+  "license": "Apache-2.0",
+  "author": "Amazon Web Services",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./regex": {
+      "import": {
+        "types": "./dist/esm/regex.d.ts",
+        "default": "./dist/esm/regex.js"
+      },
+      "require": {
+        "types": "./dist/cjs/regex.d.ts",
+        "default": "./dist/cjs/regex.js"
+      }
+    }
+  },
+  "files": [
+    "dist/",
+    "LICENSE",
+    "NOTICE",
+    "!**/*.test.*"
+  ],
+  "scripts": {
+    "clean": "rm -rf dist && rm -rf node_modules",
+    "build": "tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && echo '{\"type\":\"commonjs\"}' > dist/cjs/package.json && node scripts/copy-wasm.mjs",
+    "watch": "tsc -w -p tsconfig.esm.json",
+    "test": "vitest run",
+    "generate-types": "tsx scripts/generate-types.ts && prettier --write src/types.ts"
+  },
+  "dependencies": {
+    "ajv": "^8.17.0",
+    "fast-uri": "^3.0.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.0.0",
+    "typescript": "~5.4.5"
+  }
+}

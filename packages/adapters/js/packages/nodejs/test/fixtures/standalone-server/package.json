@@ -1,0 +1,7 @@
+{
+  "name": "@aws-amplifygen3/amplify-e2e-standalone-server",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "main": "server.js"
+}

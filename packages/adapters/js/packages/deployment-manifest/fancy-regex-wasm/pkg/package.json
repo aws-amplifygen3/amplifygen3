@@ -1,0 +1,14 @@
+{
+  "name": "@aws-amplifygen3/fancy-regex-wasm",
+  "description": "WASM binding for fancy-regex validation, loaded by @aws-amplifygen3/deployment-manifest/regex",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "files": [
+    "fancy_regex_wasm_bg.wasm",
+    "fancy_regex_wasm.js",
+    "fancy_regex_wasm.d.ts"
+  ],
+  "main": "fancy_regex_wasm.js",
+  "types": "fancy_regex_wasm.d.ts"
+}

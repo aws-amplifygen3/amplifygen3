@@ -1,0 +1,14 @@
+{
+  "name": "@aws-amplifygen3/test-astro-hybrid-styled",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "astro build"
+  },
+  "dependencies": {
+    "astro": "^5.0.0",
+    "@astrojs/node": "^9.0.0",
+    "@astrojs/preact": "^4.0.0",
+    "preact": "^10.0.0"
+  }
+}

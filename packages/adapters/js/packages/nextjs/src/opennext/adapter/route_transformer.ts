@@ -1,0 +1,430 @@
+import { assertValidRegex } from "@aws-amplifygen3/deployment-manifest/regex";
+import { validateHeaderName, validateHeaderValue } from "node:http";
+import type {
+  LogicStatement,
+  MatcherCondition,
+  MatcherStatement,
+  MiddlewareSection,
+  RouteCondition,
+  RouteConfiguration,
+} from "@aws-amplifygen3/deployment-manifest";
+import logger from "@opennextjs/aws/logger.js";
+import { pathToRegexp } from "path-to-regexp";
+import { readMiddlewareManifest } from "./build_analyzer.js";
+import { MIDDLEWARE_COMPUTE_NAME, NEXT_DATA_PATTERN } from "./types.js";
+import type {
+  RouteHasCondition,
+  RoutesManifestRewrite,
+  RoutesManifestRedirect,
+  RoutesManifestHeader,
+  RoutesManifestHeaderEntry,
+  MiddlewareManifest,
+} from "./types.js";
+
+const VALID_DIRECTIVES =
+  /^(public|private|no-cache|no-store|must-revalidate|immutable|max-age=\d+|s-maxage=\d+|stale-while-revalidate=\d+)$/;
+
+export function validateCacheControl(value: string, routeSource: string): void {
+  if (!value || !value.trim()) {
+    throw new Error(`Empty cache-control value for route "${routeSource}"`);
+  }
+  const directives = value.split(",").map((d) => d.trim());
+  for (const directive of directives) {
+    if (!VALID_DIRECTIVES.test(directive)) {
+      throw new Error(
+        `Invalid cache-control directive "${directive}" in value "${value}" for route "${routeSource}"`,
+      );
+    }
+  }
+}
+
+/**
+ * Validates that a regex pattern compiles with Rust's fancy-regex engine,
+ * the same engine used by the Amplify data-plane at runtime.
+ *
+ * This uses a WASM build of the fancy-regex crate to perform real compilation
+ * at build time, catching incompatible patterns before deployment rather than
+ * at request time.
+ *
+ * @see https://docs.rs/fancy-regex/latest/fancy_regex/struct.Regex.html
+ */
+export function toFancyRegex(jsRegex: string): string {
+  assertValidRegex(jsRegex);
+  return jsRegex;
+}
+
+export function transformConditions(
+  conditions: RouteHasCondition[],
+): MatcherCondition {
+  const headers: Record<string, string> = {};
+  const query: Record<string, string> = {};
+  const cookiePatterns: string[] = [];
+
+  for (const condition of conditions) {
+    switch (condition.type) {
+      case "header":
+        headers[condition.key] = condition.value ?? ".+";
+        break;
+      case "query":
+        query[condition.key] = condition.value ?? ".+";
+        break;
+      case "cookie": {
+        const escapedName = condition.key.replace(
+          /[.*+?^${}()|[\]\\]/g,
+          "\\$&",
+        );
+        const value = condition.value ?? "[^;]+";
+        // Wrap value in (?:) to prevent alternation (|) from escaping the pattern boundary.
+        cookiePatterns.push(`(?:^|;\\s*)${escapedName}=(?:${value})(?:;|$)`);
+        break;
+      }
+      case "host":
+        headers["host"] = condition.value ?? ".+";
+        break;
+    }
+  }
+
+  if (cookiePatterns.length > 0) {
+    if (headers["Cookie"]) {
+      throw new Error(
+        "Conflicting conditions: both a 'header' condition for 'Cookie' and " +
+          "'cookie' type conditions are specified. Use one or the other.",
+      );
+    }
+    headers["Cookie"] =
+      cookiePatterns.length === 1
+        ? cookiePatterns[0]
+        : cookiePatterns.map((p) => `(?=.*${p})`).join("") + ".*";
+  }
+
+  const result: MatcherCondition = {};
+  if (Object.keys(headers).length > 0) result.headers = headers;
+  if (Object.keys(query).length > 0) result.query = query;
+  return result;
+}
+
+export function transformMiddlewareMatchers(
+  manifest: MiddlewareManifest,
+): MatcherStatement[] {
+  const statements: MatcherStatement[] = [];
+
+  for (const key of manifest.sortedMiddleware) {
+    const entry = manifest.middleware[key];
+    if (!entry) continue;
+
+    for (const matcher of entry.matchers) {
+      const statement: MatcherStatement = {
+        source: toFancyRegex(matcher.regexp),
+      };
+
+      if (matcher.has && matcher.has.length > 0) {
+        statement.has = [transformConditions(matcher.has)];
+      }
+      if (matcher.missing && matcher.missing.length > 0) {
+        statement.missing = [transformConditions(matcher.missing)];
+      }
+
+      statements.push(statement);
+    }
+  }
+
+  return statements;
+}
+
+export function generateMiddlewareSection(
+  appBuildOutputPath: string,
+): MiddlewareSection | undefined {
+  const manifest = readMiddlewareManifest(appBuildOutputPath);
+  if (!manifest) return undefined;
+
+  const matcher = transformMiddlewareMatchers(manifest);
+  if (matcher.length === 0) return undefined;
+
+  // Always append _next/data matcher per Amplify Middleware-Adapter API spec.
+  // A redundant matcher is harmless (first match wins), while missing it when
+  // a negative lookahead excludes _next/data is a correctness issue.
+  matcher.push({ source: toFancyRegex(NEXT_DATA_PATTERN) });
+
+  return {
+    preCache: {
+      computeName: MIDDLEWARE_COMPUTE_NAME,
+      includeBody: true,
+      matcher: matcher as [MatcherStatement, ...MatcherStatement[]],
+    },
+  };
+}
+
+export function mapCondition(
+  condition: RouteHasCondition,
+  isMissing: boolean,
+): RouteCondition | undefined {
+  // Base mapping shared by both isMissing and non-missing paths.
+  // Each type maps to its operationType, key, and a default value used for
+  // the "missing" case (where condition.value is ignored).
+  const baseMap: Record<
+    string,
+    {
+      operationType: RouteCondition["operationType"];
+      key: string;
+      value: string;
+    }
+  > = {
+    header: { operationType: "Header", key: condition.key, value: "" },
+    query: { operationType: "Query", key: condition.key, value: "" },
+    cookie: { operationType: "Header", key: "cookie", value: condition.key },
+    host: { operationType: "Header", key: "host", value: "" },
+  };
+
+  const base = baseMap[condition.type];
+  if (!base) {
+    logger.warn(`Unrecognized condition type: ${(condition as any).type}`);
+    return undefined;
+  }
+
+  if (isMissing) {
+    // Known limitation: For cookies, this checks whether the entire Cookie
+    // header is absent, NOT whether the specific cookie (e.g. "session") is
+    // missing. A request with Cookie: "other=value" (no "session" cookie)
+    // would incorrectly fail the Missing check because the Cookie header is
+    // present. A NotContains operation on the Cookie header would be more
+    // accurate, but RouteCondition does not currently support it.
+    //
+    // For a header, query or host, `missing` with a value means "absent or a
+    // different value", which is NotEq that value.
+    if (condition.type !== "cookie" && condition.value !== undefined) {
+      return { ...base, value: condition.value, operation: "NotEq" };
+    }
+    return { ...base, operation: "Missing" };
+  }
+
+  // Non-missing: determine operation and value based on type + whether
+  // condition.value is provided.
+  switch (condition.type) {
+    case "header":
+    case "query":
+      // `has` without a value means "is present", which is Contains "".
+      // NotEq "" also matched a request where the header/param is absent.
+      return condition.value !== undefined
+        ? { ...base, value: condition.value, operation: "Eq" }
+        : { ...base, value: "", operation: "Contains" };
+    case "cookie":
+      // Known limitation: Cookie matching uses a simple "Contains" check on
+      // the raw Cookie header. This can produce false positives — e.g. a
+      // condition for cookie "id" with value "1" would match a Cookie header
+      // containing "userid=1" or "id=10". Proper cookie parsing would require
+      // splitting on "; " and matching individual name=value pairs, which
+      // RouteCondition does not support.
+      return condition.value !== undefined
+        ? {
+            ...base,
+            value: `${condition.key}=${condition.value}`,
+            operation: "Contains",
+          }
+        : { ...base, value: condition.key, operation: "Contains" };
+    case "host":
+      // Same as header — see comment above.
+      return condition.value !== undefined
+        ? { ...base, value: condition.value, operation: "Eq" }
+        : { ...base, value: "", operation: "Contains" };
+    default:
+      return undefined;
+  }
+}
+
+export function buildCondition(
+  has?: RouteHasCondition[],
+  missing?: RouteHasCondition[],
+): LogicStatement | undefined {
+  const conditions: RouteCondition[] = [];
+
+  if (has) {
+    for (const c of has) {
+      const mapped = mapCondition(c, false);
+      if (mapped) conditions.push(mapped);
+    }
+  }
+
+  if (missing) {
+    for (const c of missing) {
+      const mapped = mapCondition(c, true);
+      if (mapped) conditions.push(mapped);
+    }
+  }
+
+  if (conditions.length === 0) return undefined;
+  if (conditions.length === 1) return conditions[0];
+  return { and: conditions };
+}
+
+export function transformRewriteRule(
+  rule: RoutesManifestRewrite,
+  computeName: string,
+): RouteConfiguration {
+  return withCondition(
+    { source: rule.regex, target: { kind: "compute", computeName } },
+    buildCondition(rule.has, rule.missing),
+  );
+}
+
+/**
+ * A headers() rule with any `has`/`missing` condition is skipped: route
+ * conditions do not reach the router yet, so the rule would apply its headers
+ * to every request.
+ */
+export function isConditionalHeaderRule(rule: RoutesManifestHeader): boolean {
+  const hasConditions = rule.has ?? [];
+  const missingConditions = rule.missing ?? [];
+  return hasConditions.length > 0 || missingConditions.length > 0;
+}
+
+export function flattenHeaders(
+  entries: RoutesManifestHeaderEntry[],
+  source: string,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const entry of entries) {
+    try {
+      validateHeaderName(entry.key);
+      validateHeaderValue(entry.key, entry.value);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `[Next.js] Invalid header "${entry.key}" in headers() rule (source: ${source}): ${reason}`,
+      );
+    }
+    result[entry.key.toLowerCase()] = entry.value;
+  }
+  return result;
+}
+
+export function transformHeaderRule(
+  rule: RoutesManifestHeader,
+): RouteConfiguration {
+  const route: RouteConfiguration = {
+    source: toFancyRegex(rule.regex),
+    target: { kind: "headers" },
+    headers: flattenHeaders(rule.headers, rule.source),
+  };
+  const condition = buildCondition(rule.has, rule.missing);
+  if (condition !== undefined) {
+    route.condition = condition;
+  }
+  return route;
+}
+
+export function transformRedirectRule(
+  rule: RoutesManifestRedirect,
+): RouteConfiguration {
+  const statusCode = rule.statusCode ?? (rule.permanent === true ? 308 : 307);
+  return withCondition(
+    {
+      source: rule.regex,
+      target: { kind: "redirect", statusCode, targetUri: rule.destination },
+    },
+    buildCondition(rule.has, rule.missing),
+  );
+}
+
+/**
+ * A conditioned route gets no fallback: when its condition fails the request
+ * must fall through to the routes below, and a fallback would catch it
+ * instead. An unconditioned route keeps the static fallback.
+ */
+function withCondition(
+  route: RouteConfiguration,
+  condition: LogicStatement | undefined,
+): RouteConfiguration {
+  if (condition) {
+    route.condition = condition;
+  } else {
+    route.fallback = { kind: "static" };
+  }
+  return route;
+}
+
+/**
+ * Adjusts the regex source to enforce or strip a trailing slash.
+ *
+ * ASSUMPTION: baseRegexSource (from path-to-regexp ~8.3.x) ends with `$`
+ * or `\/?$`. If path-to-regexp changes this format, this replace will
+ * silently produce incorrect regexes. The dependency is pinned to ~8.3.0
+ * in package.json to limit exposure to breaking output format changes.
+ */
+export function toTrailingSlashRegex(
+  baseRegexSource: string,
+  trailingSlash: boolean,
+): string {
+  if (trailingSlash) {
+    return baseRegexSource.replace(/\$\/?$/, "") + "\\/$";
+  }
+  return baseRegexSource;
+}
+
+/** Prepend basePath to a regex source that starts with `^`. */
+export function prependBasePath(basePath: string, regexSource: string): string {
+  return `^${basePath}${regexSource.slice(1)}`;
+}
+
+export function createSlashRedirect(
+  routePath: string,
+  basePath: string,
+  trailingSlash: boolean,
+): RouteConfiguration {
+  if (trailingSlash) {
+    // Match path WITHOUT trailing slash, redirect to path WITH trailing slash
+    return {
+      source: prependBasePath(basePath, toRegex(routePath)),
+      target: {
+        kind: "redirect",
+        statusCode: 308,
+        targetUri: `${basePath}${routePath}/`,
+      },
+      fallback: { kind: "static" },
+    };
+  } else {
+    // Match path WITH exactly one trailing slash, redirect to path WITHOUT trailing slash.
+    // We take the base route regex and replace the optional trailing slash group
+    // (?:\/$)?$ with a mandatory single slash \/$, because passing routePath + "/"
+    // to toRegex causes pathToRegexp to add its own optional trailing slash on top,
+    // which would also match double-slash paths like /about//.
+    const baseRegex = toRegex(routePath);
+    const optionalSlashSuffix = "(?:\\/$)?$";
+    const exactSlashRegex = baseRegex.endsWith(optionalSlashSuffix)
+      ? baseRegex.slice(0, -optionalSlashSuffix.length) + "\\/$"
+      : baseRegex.replace(/\$$/, "") + "\\/$";
+    return {
+      source: prependBasePath(basePath, exactSlashRegex),
+      target: {
+        kind: "redirect",
+        statusCode: 308,
+        targetUri: `${basePath}${routePath}`,
+      },
+      fallback: { kind: "static" },
+    };
+  }
+}
+
+export function buildComputeRoute(
+  routePath: string,
+  basePath: string,
+  trailingSlash: boolean,
+  computeName: string,
+): RouteConfiguration {
+  const baseRegex = toRegex(routePath);
+  return {
+    source: prependBasePath(
+      basePath,
+      toTrailingSlashRegex(baseRegex, trailingSlash),
+    ),
+    target: { kind: "compute", computeName },
+    fallback: { kind: "static" },
+  };
+}
+
+export function toRegex(routePath: string): string {
+  const converted = routePath
+    .replace(/\[\[\.\.\.(\w+)\]\]/g, "{*$1}")
+    .replace(/\[\.\.\.(\w+)\]/g, "*$1")
+    .replace(/\[(\w+)\]/g, ":$1");
+  return pathToRegexp(converted).regexp.source;
+}

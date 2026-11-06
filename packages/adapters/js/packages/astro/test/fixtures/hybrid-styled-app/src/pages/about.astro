@@ -1,0 +1,18 @@
+---
+export const prerender = true;
+
+import Layout from "../layouts/Layout.astro";
+---
+<Layout title="About">
+  <h1>About</h1>
+  <p>This is the about page (pre-rendered with styles).</p>
+  <a href="/">Home</a>
+</Layout>
+
+<style>
+  h1 {
+    color: var(--color-primary);
+    border-bottom: 2px solid var(--color-primary);
+    padding-bottom: 0.5rem;
+  }
+</style>

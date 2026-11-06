@@ -1,0 +1,59 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Hosting manifest snapshot (sveltekit2) > should produce a valid manifest structure (@sveltejs/kit@^2.0.0) 1`] = `
+{
+  "compute": {
+    "default": {
+      "directory": "compute/default",
+      "entrypoint": "index.js",
+      "runtime": "NodeJs-24.x",
+    },
+  },
+  "routes": [
+    {
+      "fallback": {
+        "kind": "static",
+      },
+      "source": "^/_app/.*$",
+      "target": {
+        "cacheControl": "public, max-age=31536000, immutable",
+        "kind": "static",
+      },
+    },
+    {
+      "fallback": {
+        "computeName": "default",
+        "kind": "compute",
+      },
+      "source": "^\\/favicon\\.png$",
+      "target": {
+        "cacheControl": "public, max-age=0, s-maxage=3600",
+        "kind": "static",
+      },
+    },
+    {
+      "fallback": {
+        "computeName": "default",
+        "kind": "compute",
+      },
+      "source": "^/about$",
+      "target": {
+        "cacheControl": "public, max-age=3600",
+        "kind": "static",
+      },
+    },
+    {
+      "fallback": {
+        "kind": "static",
+      },
+      "source": "^/.*$",
+      "target": {
+        "computeName": "default",
+        "kind": "compute",
+      },
+    },
+  ],
+  "staticAssets": "static",
+  "version": 1,
+}
+`;

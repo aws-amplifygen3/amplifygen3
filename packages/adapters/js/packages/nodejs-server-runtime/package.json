@@ -1,0 +1,62 @@
+{
+  "name": "@aws-amplifygen3/nodejs-server-runtime",
+  "version": "0.1.2",
+  "description": "Shared Node.js server runtime for Amplify hosting compute: startup, readiness, and graceful shutdown",
+  "keywords": [
+    "aws",
+    "amplify",
+    "hosting",
+    "runtime",
+    "ssr"
+  ],
+  "license": "Apache-2.0",
+  "author": "Amazon Web Services",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./builder": {
+      "import": {
+        "types": "./dist/esm/builder.d.ts",
+        "default": "./dist/esm/builder.js"
+      },
+      "require": {
+        "types": "./dist/cjs/builder.d.ts",
+        "default": "./dist/cjs/builder.js"
+      }
+    }
+  },
+  "files": [
+    "dist/",
+    "LICENSE",
+    "NOTICE",
+    "!**/*.test.*"
+  ],
+  "scripts": {
+    "clean": "rm -rf dist && rm -rf node_modules",
+    "build": "tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && echo '{\"type\":\"commonjs\"}' > dist/cjs/package.json",
+    "watch": "tsc -w -p tsconfig.esm.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "esbuild": "0.25.4"
+  },
+  "devDependencies": {
+    "typescript": "~5.4.5",
+    "vitest": "^2.1.0"
+  }
+}

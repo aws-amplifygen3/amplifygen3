@@ -1,0 +1,16 @@
+[package]
+name = "fancy-regex-wasm"
+version = "0.1.0"
+edition = "2021"
+description = "WASM binding for fancy-regex validation, used by the Amplify adapter"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+fancy-regex = "0.14"
+wasm-bindgen = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true

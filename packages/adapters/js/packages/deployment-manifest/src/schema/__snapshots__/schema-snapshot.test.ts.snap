@@ -1,0 +1,528 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`deployment-specification schema snapshot > should match the committed schema snapshot 1`] = `
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "Compute": {
+      "oneOf": [
+        {
+          "$ref": "#/definitions/ManagedCompute",
+        },
+        {
+          "$ref": "#/definitions/CustomerProvidedCompute",
+        },
+      ],
+    },
+    "ComputeRuntime": {
+      "enum": [
+        "NodeJs-24.x",
+      ],
+      "type": "string",
+    },
+    "CustomerProvidedCompute": {
+      "properties": {
+        "arn": {
+          "type": "string",
+        },
+        "type": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "type",
+        "arn",
+      ],
+      "type": "object",
+    },
+    "ImageSettings": {
+      "properties": {
+        "dangerouslyAllowSVG": {
+          "type": "boolean",
+        },
+        "domains": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "formats": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "minimumCacheTTL": {
+          "minimum": 0,
+          "type": "integer",
+        },
+        "remotePatterns": {
+          "items": {
+            "$ref": "#/definitions/RemotePattern",
+          },
+          "type": "array",
+        },
+        "sizes": {
+          "items": {
+            "maximum": 32767,
+            "minimum": 1,
+            "type": "integer",
+          },
+          "type": "array",
+        },
+      },
+      "required": [
+        "sizes",
+        "domains",
+        "remotePatterns",
+        "formats",
+        "minimumCacheTTL",
+        "dangerouslyAllowSVG",
+      ],
+      "type": "object",
+    },
+    "LogicStatement": {
+      "oneOf": [
+        {
+          "$ref": "#/definitions/RouteCondition",
+        },
+        {
+          "properties": {
+            "and": {
+              "items": {
+                "$ref": "#/definitions/LogicStatement",
+              },
+              "type": "array",
+            },
+          },
+          "required": [
+            "and",
+          ],
+          "type": "object",
+        },
+        {
+          "properties": {
+            "or": {
+              "items": {
+                "$ref": "#/definitions/LogicStatement",
+              },
+              "type": "array",
+            },
+          },
+          "required": [
+            "or",
+          ],
+          "type": "object",
+        },
+      ],
+    },
+    "ManagedCompute": {
+      "properties": {
+        "directory": {
+          "minLength": 1,
+          "type": "string",
+        },
+        "entrypoint": {
+          "minLength": 1,
+          "type": "string",
+        },
+        "runtime": {
+          "$ref": "#/definitions/ComputeRuntime",
+        },
+      },
+      "required": [
+        "runtime",
+        "directory",
+        "entrypoint",
+      ],
+      "type": "object",
+    },
+    "Middleware": {
+      "additionalProperties": false,
+      "properties": {
+        "preCache": {
+          "$ref": "#/definitions/MiddlewareConfig",
+        },
+      },
+      "type": "object",
+    },
+    "MiddlewareConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "computeName": {
+          "minLength": 1,
+          "type": "string",
+        },
+        "includeBody": {
+          "type": "boolean",
+        },
+        "matcher": {
+          "items": {
+            "$ref": "#/definitions/MiddlewareMatcher",
+          },
+          "minItems": 1,
+          "type": "array",
+        },
+      },
+      "required": [
+        "computeName",
+        "matcher",
+        "includeBody",
+      ],
+      "type": "object",
+    },
+    "MiddlewareMatcher": {
+      "additionalProperties": false,
+      "properties": {
+        "has": {
+          "items": {
+            "$ref": "#/definitions/MiddlewareMatcherCondition",
+          },
+          "minItems": 1,
+          "type": "array",
+        },
+        "missing": {
+          "items": {
+            "$ref": "#/definitions/MiddlewareMatcherCondition",
+          },
+          "minItems": 1,
+          "type": "array",
+        },
+        "source": {
+          "minLength": 1,
+          "type": "string",
+        },
+      },
+      "required": [
+        "source",
+      ],
+      "type": "object",
+    },
+    "MiddlewareMatcherCondition": {
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "headers": {
+          "additionalProperties": {
+            "type": "string",
+          },
+          "type": "object",
+        },
+        "query": {
+          "additionalProperties": {
+            "type": "string",
+          },
+          "type": "object",
+        },
+      },
+      "type": "object",
+    },
+    "Operation": {
+      "enum": [
+        "Contains",
+        "StartsWith",
+        "EndsWith",
+        "Eq",
+        "NotEq",
+        "Missing",
+      ],
+      "type": "string",
+    },
+    "Protocol": {
+      "enum": [
+        "http",
+        "https",
+      ],
+      "type": "string",
+    },
+    "RemotePattern": {
+      "properties": {
+        "hostname": {
+          "type": "string",
+        },
+        "pathname": {
+          "type": "string",
+        },
+        "port": {
+          "type": "string",
+        },
+        "protocol": {
+          "$ref": "#/definitions/Protocol",
+        },
+      },
+      "required": [
+        "hostname",
+      ],
+      "type": "object",
+    },
+    "RouteCondition": {
+      "properties": {
+        "key": {
+          "type": "string",
+        },
+        "operation": {
+          "$ref": "#/definitions/Operation",
+        },
+        "operationType": {
+          "$ref": "#/definitions/RouteConditionType",
+        },
+        "value": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "operationType",
+        "key",
+        "value",
+        "operation",
+      ],
+      "type": "object",
+    },
+    "RouteConditionType": {
+      "enum": [
+        "Header",
+        "Path",
+        "Query",
+      ],
+      "type": "string",
+    },
+    "RouteConfiguration": {
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "target": {
+                "properties": {
+                  "kind": {
+                    "const": "headers",
+                  },
+                },
+                "required": [
+                  "kind",
+                ],
+              },
+            },
+            "required": [
+              "target",
+            ],
+          },
+          "then": {
+            "properties": {
+              "headers": {
+                "minProperties": 1,
+                "type": "object",
+              },
+            },
+            "required": [
+              "headers",
+            ],
+          },
+        },
+        {
+          "if": {
+            "required": [
+              "fallback",
+            ],
+          },
+          "then": {
+            "properties": {
+              "fallback": {
+                "properties": {
+                  "kind": {
+                    "not": {
+                      "const": "headers",
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+      "properties": {
+        "condition": {
+          "$ref": "#/definitions/LogicStatement",
+        },
+        "fallback": {
+          "$ref": "#/definitions/RouteTarget",
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string",
+          },
+          "type": "object",
+        },
+        "lifecycle": {
+          "$ref": "#/definitions/RouteLifecycle",
+        },
+        "methods": {
+          "items": {
+            "enum": [
+              "GET",
+              "HEAD",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE",
+              "OPTIONS",
+            ],
+            "type": "string",
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true,
+        },
+        "source": {
+          "type": "string",
+        },
+        "statusCode": {
+          "maximum": 599,
+          "minimum": 100,
+          "type": "integer",
+        },
+        "target": {
+          "$ref": "#/definitions/RouteTarget",
+        },
+      },
+      "required": [
+        "source",
+      ],
+      "type": "object",
+    },
+    "RouteLifecycle": {
+      "default": "postCache",
+      "enum": [
+        "preCache",
+        "postCache",
+      ],
+      "type": "string",
+    },
+    "RouteTarget": {
+      "oneOf": [
+        {
+          "properties": {
+            "cacheControl": {
+              "type": "string",
+            },
+            "kind": {
+              "const": "imageOptimization",
+            },
+          },
+          "required": [
+            "kind",
+          ],
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "redirect",
+            },
+            "statusCode": {
+              "type": "integer",
+            },
+            "targetUri": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "kind",
+            "statusCode",
+            "targetUri",
+          ],
+        },
+        {
+          "properties": {
+            "cacheControl": {
+              "type": "string",
+            },
+            "kind": {
+              "const": "rewrite",
+            },
+            "targetUri": {
+              "minLength": 1,
+              "type": "string",
+            },
+          },
+          "required": [
+            "kind",
+            "targetUri",
+          ],
+        },
+        {
+          "properties": {
+            "computeName": {
+              "type": "string",
+            },
+            "kind": {
+              "const": "compute",
+            },
+          },
+          "required": [
+            "kind",
+            "computeName",
+          ],
+        },
+        {
+          "properties": {
+            "cacheControl": {
+              "type": "string",
+            },
+            "kind": {
+              "const": "static",
+            },
+          },
+          "required": [
+            "kind",
+          ],
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "headers",
+            },
+          },
+          "required": [
+            "kind",
+          ],
+        },
+      ],
+      "type": "object",
+    },
+  },
+  "properties": {
+    "compute": {
+      "additionalProperties": {
+        "$ref": "#/definitions/Compute",
+      },
+      "type": "object",
+    },
+    "imageSettings": {
+      "$ref": "#/definitions/ImageSettings",
+    },
+    "middleware": {
+      "$ref": "#/definitions/Middleware",
+    },
+    "routes": {
+      "items": {
+        "$ref": "#/definitions/RouteConfiguration",
+      },
+      "type": "array",
+    },
+    "staticAssets": {
+      "type": "string",
+    },
+    "version": {
+      "minimum": 0,
+      "type": "integer",
+    },
+  },
+  "required": [
+    "version",
+    "routes",
+    "compute",
+    "staticAssets",
+  ],
+  "title": "HostingManifest",
+  "type": "object",
+}
+`;

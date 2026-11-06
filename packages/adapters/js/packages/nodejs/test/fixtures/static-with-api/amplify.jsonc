@@ -1,0 +1,16 @@
+{
+  // Mirrors the configuration the CLI e2e suite writes for this fixture.
+  "name": "static-with-api",
+  "servers": {
+    "api": {
+      "entrypoint": "api/server.js",
+      "routes": ["/api"],
+      "static_directory": "public",
+    },
+  },
+  "deploy": {
+    "install": "npm ci",
+    "build": "npm run build:amplify",
+    "output_directory": ".amplify",
+  },
+}

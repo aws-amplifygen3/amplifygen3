@@ -1,0 +1,27 @@
+name: nodejs-integration
+
+on:
+  pull_request:
+    paths:
+      - "packages/adapters/js/packages/nodejs/**"
+      - "packages/adapters/js/packages/deployment-manifest/**"
+      - "packages/adapters/js/packages/nodejs-server-runtime/**"
+      - "packages/adapters/js/scripts/output-tests/**"
+      - ".github/workflows/nodejs-integration.yml"
+      - ".github/workflows/_adapter-integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: nodejs
+      package-name: "@aws-amplifygen3/adapter-nodejs"
+      fixture-dir: packages/nodejs/test/fixtures/static-with-api
+      output-test: nodejs.mjs
+      fixture-build-command: "build:amplify"
+      fixture-install-flags: ""
+      artifact-name: nodejs-amplify-output

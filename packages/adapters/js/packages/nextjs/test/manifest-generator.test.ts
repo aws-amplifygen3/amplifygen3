@@ -1,0 +1,2188 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  generateHostingManifest,
+  generateStaticExportManifest,
+  computeRouteOwnedUrlPaths,
+  prerenderDestFilename,
+  transformConditions,
+  toFancyRegex,
+  toRegex,
+  usesBuiltInImageLoader,
+  readRoutesManifestHeaders,
+  isConditionalHeaderRule,
+  flattenHeaders,
+} from "../src/manifest-generator.js";
+import { validateHostingManifest } from "@aws-amplifygen3/deployment-manifest";
+import type {
+  BuildContext,
+  RouteHas,
+  RoutesManifestHeader,
+} from "../src/types.js";
+
+vi.mock("@aws-amplifygen3/deployment-manifest/regex", () => ({
+  assertValidRegex: (pattern: string) => {
+    if (pattern.includes("(?P<")) {
+      throw new Error(
+        `Regex pattern rejected by Amplify's fancy-regex engine: "${pattern}" — unsupported named capture`,
+      );
+    }
+  },
+}));
+
+function createMinimalBuildContext(
+  overrides: Partial<BuildContext> = {},
+): BuildContext {
+  return {
+    routing: {
+      beforeMiddleware: [],
+      beforeFiles: [],
+      afterFiles: [],
+      dynamicRoutes: [],
+      onMatch: [],
+      fallback: [],
+      shouldNormalizeNextData: false,
+      rsc: {
+        header: "RSC",
+        varyHeader: "RSC",
+        contentTypeHeader: "text/x-component",
+        prefetchHeader: "Next-Router-Prefetch",
+        suffixes: {
+          static: ".rsc",
+          dynamic: ".rsc",
+          prefetch: ".prefetch.rsc",
+        },
+      },
+    },
+    outputs: {
+      pages: [],
+      appPages: [],
+      pagesApi: [],
+      appRoutes: [],
+      prerenders: [],
+      staticFiles: [],
+    },
+    projectDir: "/project",
+    repoRoot: "/",
+    distDir: "/project/.next",
+    config: {},
+    nextVersion: "16.2.0",
+    buildId: "test-build-id",
+    ...overrides,
+  };
+}
+
+describe("generateHostingManifest", () => {
+  it("generates a minimal manifest with static and catch-all routes", () => {
+    const ctx = createMinimalBuildContext();
+    const manifest = generateHostingManifest(ctx);
+
+    expect(manifest.version).toBe(1);
+    expect(manifest.staticAssets).toBe("static");
+    expect(manifest.compute["default"]).toEqual({
+      runtime: "NodeJs-24.x",
+      directory: "compute/default",
+      entrypoint: "index.js",
+    });
+
+    // First route is always immutable static assets
+    expect(manifest.routes[0].source).toBe("^/_next/static/.*$");
+    expect(manifest.routes[0].target).toEqual({
+      kind: "static",
+      cacheControl: "public, max-age=31536000, immutable",
+    });
+    expect(manifest.routes[0].headers).toEqual({
+      "cache-control": "public, max-age=31536000, immutable",
+    });
+
+    // Last route is always the catch-all
+    const lastRoute = manifest.routes[manifest.routes.length - 1];
+    expect(lastRoute.source).toBe("^/.*$");
+    expect(lastRoute.target).toEqual({
+      kind: "static",
+      cacheControl: "public, max-age=3600",
+    });
+    expect(lastRoute.fallback).toEqual({
+      kind: "compute",
+      computeName: "default",
+    });
+  });
+
+  describe("compute entrypoint", () => {
+    it("declares the compute-root index.js entrypoint for a monorepo app", () => {
+      // The compute runtime starts index.js at the artifact root, so a monorepo
+      // bundle gets a root shim (see generateCompute) rather than a nested path.
+      const ctx = createMinimalBuildContext({
+        projectDir: "/repo/apps/web",
+        repoRoot: "/repo",
+        distDir: "/repo/apps/web/.next",
+      });
+      expect(generateHostingManifest(ctx).compute["default"]).toEqual({
+        runtime: "NodeJs-24.x",
+        directory: "compute/default",
+        entrypoint: "index.js",
+      });
+    });
+
+    it("keeps the middleware compute entrypoint at its root", () => {
+      const ctx = createMinimalBuildContext({
+        projectDir: "/repo/apps/web",
+        repoRoot: "/repo",
+        distDir: "/repo/apps/web/.next",
+        outputs: {
+          pages: [],
+          appPages: [],
+          pagesApi: [],
+          appRoutes: [],
+          prerenders: [],
+          staticFiles: [],
+          middleware: {
+            type: "MIDDLEWARE",
+            id: "middleware",
+            pathname: "/",
+            filePath: "/repo/apps/web/.next/server/middleware.js",
+            assets: {},
+            config: { matchers: [{ sourceRegex: "^/.*$" }] },
+          } as any,
+        },
+      });
+      expect(
+        generateHostingManifest(ctx).compute["middleware"].entrypoint,
+      ).toBe("index.js");
+    });
+  });
+
+  it("respects basePath in static asset route", () => {
+    const ctx = createMinimalBuildContext({ config: { basePath: "/docs" } });
+    const manifest = generateHostingManifest(ctx);
+
+    expect(manifest.routes[0].source).toBe("^/docs/_next/static/.*$");
+  });
+
+  it("does not double-prepend basePath for literal-pathname routes", () => {
+    // Real Next reports outputs.*.pathname WITH basePath baked in (/docs/faq).
+    // The manifest must not prepend basePath again — the served URL is /docs/faq,
+    // not /docs/docs/faq.
+    const ctx = createMinimalBuildContext({
+      config: { basePath: "/docs" },
+      outputs: {
+        pages: [],
+        appPages: [{ pathname: "/docs/faq" } as any],
+        pagesApi: [],
+        appRoutes: [{ pathname: "/docs/api/health" } as any],
+        prerenders: [],
+        staticFiles: [],
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+    const sources = manifest.routes.map((r) => r.source);
+
+    // The faq compute route matches /docs/faq (single basePath), never /docs/docs.
+    expect(sources.some((s) => /\^\/docs\(\?:\\\/faq\)/.test(s))).toBe(true);
+    expect(
+      sources.some(
+        (s) => s.includes("/docs/docs") || s.includes("docs\\/docs"),
+      ),
+    ).toBe(false);
+    expect(sources.some((s) => s.includes("api\\/health"))).toBe(true);
+  });
+
+  it("materializes a prerender rewrite whose targetUri carries basePath exactly once", () => {
+    const ctx = createMinimalBuildContext({
+      config: { basePath: "/docs" },
+      outputs: {
+        pages: [],
+        appPages: [],
+        pagesApi: [],
+        appRoutes: [],
+        prerenders: [
+          {
+            type: "PRERENDER",
+            id: "p",
+            pathname: "/docs/about",
+            parentOutputId: "x",
+            groupId: 1,
+            config: { renderingMode: "STATIC" },
+            fallback: {
+              filePath: "/tmp/about.html",
+              initialRevalidate: false,
+              postponedState: undefined,
+            },
+          } as any,
+        ],
+        staticFiles: [],
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+    const rewrite = manifest.routes.find((r) => r.target.kind === "rewrite");
+
+    // Served-from path is /docs/about.html, not /docs/docs/about.html.
+    expect((rewrite?.target as any).targetUri).toBe("/docs/about.html");
+  });
+
+  it("includes image optimization route when images config is present", () => {
+    const ctx = createMinimalBuildContext({
+      config: {
+        images: {
+          deviceSizes: [640, 1080],
+          imageSizes: [16, 32],
+          domains: ["example.com"],
+          formats: ["image/webp"],
+        },
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+
+    const imageRoute = manifest.routes.find((r) =>
+      r.source.includes("/_next/image"),
+    );
+    expect(imageRoute).toBeDefined();
+    expect(imageRoute!.target).toEqual({ kind: "imageOptimization" });
+    expect(manifest.imageSettings).toBeDefined();
+    expect(manifest.imageSettings!.sizes).toEqual([16, 32, 640, 1080]);
+    expect(manifest.imageSettings!.domains).toEqual(["example.com"]);
+  });
+
+  it("matches the trailing-slash image path when trailingSlash is enabled", () => {
+    // Next serves images from `/_next/image/` under trailingSlash, so a
+    // `/_next/image$` route never matches.
+    const ctx = createMinimalBuildContext({
+      config: {
+        trailingSlash: true,
+        images: { deviceSizes: [640], formats: ["image/webp"] },
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+
+    const imageRoute = manifest.routes.find(
+      (r) => r.target?.kind === "imageOptimization",
+    );
+    expect(imageRoute).toBeDefined();
+    expect(new RegExp(imageRoute!.source).test("/_next/image/")).toBe(true);
+  });
+
+  it("matches the image path with basePath and trailingSlash combined", () => {
+    const ctx = createMinimalBuildContext({
+      config: {
+        basePath: "/docs",
+        trailingSlash: true,
+        images: { deviceSizes: [640], formats: ["image/webp"] },
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+
+    const imageRoute = manifest.routes.find(
+      (r) => r.target?.kind === "imageOptimization",
+    );
+    expect(new RegExp(imageRoute!.source).test("/docs/_next/image/")).toBe(
+      true,
+    );
+  });
+
+  it.each(["imgix", "cloudinary", "akamai", "custom"])(
+    "omits image optimization when a %s loader is configured",
+    (loader) => {
+      const ctx = createMinimalBuildContext({
+        config: {
+          images: { loader, path: "https://example.provider.net" },
+        },
+      });
+      const manifest = generateHostingManifest(ctx);
+
+      expect(manifest.imageSettings).toBeUndefined();
+      expect(
+        manifest.routes.find((r) => r.target?.kind === "imageOptimization"),
+      ).toBeUndefined();
+    },
+  );
+
+  it("omits image optimization when a loaderFile is configured", () => {
+    const ctx = createMinimalBuildContext({
+      config: {
+        images: { loader: "custom", loaderFile: "/app/my-loader.js" },
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+
+    expect(manifest.imageSettings).toBeUndefined();
+    expect(
+      manifest.routes.find((r) => r.target?.kind === "imageOptimization"),
+    ).toBeUndefined();
+  });
+
+  it("keeps image optimization for the default loader", () => {
+    const ctx = createMinimalBuildContext({
+      config: {
+        images: { loader: "default", deviceSizes: [640], formats: [] },
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+
+    expect(manifest.imageSettings).toBeDefined();
+    expect(
+      manifest.routes.find((r) => r.target?.kind === "imageOptimization"),
+    ).toBeDefined();
+  });
+
+  it("does not include imageSettings when images.unoptimized is true", () => {
+    const ctx = createMinimalBuildContext({
+      config: { images: { unoptimized: true } },
+    });
+    const manifest = generateHostingManifest(ctx);
+
+    expect(manifest.imageSettings).toBeUndefined();
+    const imageRoute = manifest.routes.find((r) =>
+      r.source.includes("/_next/image"),
+    );
+    expect(imageRoute).toBeUndefined();
+  });
+
+  it("generates routes for app pages", () => {
+    const ctx = createMinimalBuildContext({
+      outputs: {
+        pages: [],
+        appPages: [
+          {
+            type: "APP_PAGE",
+            id: "app-page-about",
+            filePath: "/project/.next/server/app/about.js",
+            pathname: "/about",
+            sourcePage: "/about/page",
+            runtime: "nodejs",
+            assets: {},
+            config: {},
+          },
+        ],
+        pagesApi: [],
+        appRoutes: [],
+        prerenders: [],
+        staticFiles: [],
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+
+    const aboutRoute = manifest.routes.find(
+      (r) => r.target.kind === "compute" && r.source.includes("about"),
+    );
+    expect(aboutRoute).toBeDefined();
+    expect(aboutRoute!.target).toEqual({
+      kind: "compute",
+      computeName: "default",
+    });
+  });
+
+  it("generates routes for pages API endpoints", () => {
+    const ctx = createMinimalBuildContext({
+      outputs: {
+        pages: [],
+        appPages: [],
+        pagesApi: [
+          {
+            type: "PAGES_API",
+            id: "api-hello",
+            filePath: "/project/.next/server/pages/api/hello.js",
+            pathname: "/api/hello",
+            sourcePage: "/api/hello",
+            runtime: "nodejs",
+            assets: {},
+            config: {},
+          },
+        ],
+        appRoutes: [],
+        prerenders: [],
+        staticFiles: [],
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+
+    const apiRoute = manifest.routes.find(
+      (r) => r.target.kind === "compute" && r.source.includes("api"),
+    );
+    expect(apiRoute).toBeDefined();
+  });
+
+  it("generates middleware section when middleware is present", () => {
+    const ctx = createMinimalBuildContext({
+      outputs: {
+        pages: [],
+        appPages: [],
+        pagesApi: [],
+        appRoutes: [],
+        prerenders: [],
+        staticFiles: [],
+        middleware: {
+          type: "MIDDLEWARE",
+          id: "middleware",
+          filePath: "/project/.next/server/middleware.js",
+          pathname: "/",
+          sourcePage: "/middleware",
+          runtime: "edge",
+          assets: {},
+          config: {
+            matchers: [
+              {
+                source: "/dashboard/:path*",
+                sourceRegex: "^/dashboard(?:/.*)?$",
+                has: undefined,
+                missing: undefined,
+              },
+            ],
+          },
+        },
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+
+    expect(manifest.middleware).toBeDefined();
+    expect(manifest.middleware!.preCache.computeName).toBe("middleware");
+    expect(manifest.compute["middleware"]).toEqual({
+      runtime: "NodeJs-24.x",
+      directory: "compute/middleware",
+      entrypoint: "index.js",
+    });
+  });
+
+  it("converts beforeMiddleware redirects to redirect routes", () => {
+    const ctx = createMinimalBuildContext({
+      routing: {
+        beforeMiddleware: [
+          {
+            sourceRegex: "^/old-path$",
+            destination: "/new-path",
+            status: 301,
+          },
+        ],
+        beforeFiles: [],
+        afterFiles: [],
+        dynamicRoutes: [],
+        onMatch: [],
+        fallback: [],
+        shouldNormalizeNextData: false,
+        rsc: {
+          header: "RSC",
+          varyHeader: "RSC",
+          contentTypeHeader: "text/x-component",
+          prefetchHeader: "Next-Router-Prefetch",
+          suffixes: {
+            static: ".rsc",
+            dynamic: ".rsc",
+            prefetch: ".prefetch.rsc",
+          },
+        },
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+
+    const redirect = manifest.routes.find(
+      (r) => r.target.kind === "redirect" && r.source === "^/old-path$",
+    );
+    expect(redirect).toBeDefined();
+    expect(redirect!.target).toEqual({
+      kind: "redirect",
+      statusCode: 301,
+      targetUri: "/new-path",
+    });
+    // Unconditioned: keeps the static fallback.
+    expect(redirect!.fallback).toEqual({ kind: "static" });
+  });
+
+  it("resolves redirect target from headers.Location when destination is missing", () => {
+    const ctx = createMinimalBuildContext({
+      routing: {
+        beforeMiddleware: [
+          {
+            source: "/:notfile((?!\\.well-known(?:/.*)?)(?:[^/]+/)*[^/\\.]+)",
+            sourceRegex:
+              "^(?:\\/((?!\\.well-known(?:\\/.*)?)(?:[^/]+\\/)*[^/\\.]+))$",
+            headers: { Location: "/$1/" },
+            status: 308,
+          },
+        ],
+        beforeFiles: [],
+        afterFiles: [],
+        dynamicRoutes: [],
+        onMatch: [],
+        fallback: [],
+        shouldNormalizeNextData: false,
+        rsc: {
+          header: "RSC",
+          varyHeader: "RSC",
+          contentTypeHeader: "text/x-component",
+          prefetchHeader: "Next-Router-Prefetch",
+          suffixes: {
+            static: ".rsc",
+            dynamic: ".rsc",
+            prefetch: ".prefetch.rsc",
+          },
+        },
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+
+    const redirect = manifest.routes.find(
+      (r) => r.target.kind === "redirect" && r.source.includes("well-known"),
+    );
+    expect(redirect).toBeDefined();
+    expect(redirect!.target).toEqual({
+      kind: "redirect",
+      statusCode: 308,
+      targetUri: "/$1/",
+    });
+  });
+
+  it("resolves redirect target from headers.Location for strip-trailing-slash rule", () => {
+    const ctx = createMinimalBuildContext({
+      routing: {
+        beforeMiddleware: [
+          {
+            source: "/:file((?!\\.well-known(?:/.*)?)(?:[^/]+/)*[^/]+\\.\\w+)/",
+            sourceRegex:
+              "^(?:\\/((?!\\.well-known(?:\\/.*)?)(?:[^/]+\\/)*[^/]+\\.\\w+))\\/$",
+            headers: { Location: "/$1" },
+            status: 308,
+            missing: [{ type: "header", key: "x-nextjs-data" }],
+          },
+        ],
+        beforeFiles: [],
+        afterFiles: [],
+        dynamicRoutes: [],
+        onMatch: [],
+        fallback: [],
+        shouldNormalizeNextData: false,
+        rsc: {
+          header: "RSC",
+          varyHeader: "RSC",
+          contentTypeHeader: "text/x-component",
+          prefetchHeader: "Next-Router-Prefetch",
+          suffixes: {
+            static: ".rsc",
+            dynamic: ".rsc",
+            prefetch: ".prefetch.rsc",
+          },
+        },
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+
+    const redirect = manifest.routes.find(
+      (r) => r.target.kind === "redirect" && r.source.includes("\\w+"),
+    );
+    expect(redirect).toBeDefined();
+    expect(redirect!.target).toEqual({
+      kind: "redirect",
+      statusCode: 308,
+      targetUri: "/$1",
+    });
+    // Should also have condition from the missing header
+    expect(redirect!.condition).toBeDefined();
+    // A conditioned route has no fallback: when the condition fails the
+    // request falls through instead of being caught by this route.
+    expect(redirect!.fallback).toBeUndefined();
+  });
+
+  it("falls back to / when neither destination nor headers.Location is present", () => {
+    const ctx = createMinimalBuildContext({
+      routing: {
+        beforeMiddleware: [
+          {
+            sourceRegex: "^/some-path$",
+            status: 301,
+          },
+        ],
+        beforeFiles: [],
+        afterFiles: [],
+        dynamicRoutes: [],
+        onMatch: [],
+        fallback: [],
+        shouldNormalizeNextData: false,
+        rsc: {
+          header: "RSC",
+          varyHeader: "RSC",
+          contentTypeHeader: "text/x-component",
+          prefetchHeader: "Next-Router-Prefetch",
+          suffixes: {
+            static: ".rsc",
+            dynamic: ".rsc",
+            prefetch: ".prefetch.rsc",
+          },
+        },
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+
+    const redirect = manifest.routes.find(
+      (r) => r.target.kind === "redirect" && r.source === "^/some-path$",
+    );
+    expect(redirect).toBeDefined();
+    expect(redirect!.target).toEqual({
+      kind: "redirect",
+      statusCode: 301,
+      targetUri: "/",
+    });
+  });
+
+  it("generates prerendered page routes as rewrites with cache control", () => {
+    const ctx = createMinimalBuildContext({
+      outputs: {
+        pages: [],
+        appPages: [],
+        pagesApi: [],
+        appRoutes: [],
+        prerenders: [
+          {
+            type: "PRERENDER",
+            id: "prerender-about",
+            pathname: "/about",
+            parentOutputId: "app-page-about",
+            groupId: 1,
+            config: {
+              renderingMode: "STATIC",
+            },
+            fallback: {
+              filePath: "/project/.next/server/app/about.html",
+              initialRevalidate: false,
+              postponedState: undefined,
+            },
+          },
+        ],
+        staticFiles: [],
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+
+    const rewriteRoute = manifest.routes.find(
+      (r) => r.target.kind === "rewrite",
+    );
+    expect(rewriteRoute).toBeDefined();
+    expect(rewriteRoute!.methods).toEqual(["GET", "HEAD"]);
+    expect(rewriteRoute!.target).toMatchObject({
+      kind: "rewrite",
+      targetUri: "/about.html",
+      cacheControl: "public, max-age=3600",
+    });
+    expect(rewriteRoute!.fallback).toEqual({
+      kind: "compute",
+      computeName: "default",
+    });
+
+    const rewriteIdx = manifest.routes.indexOf(rewriteRoute!);
+    const postRoute = manifest.routes[rewriteIdx + 1];
+    expect(postRoute).toBeDefined();
+    expect(postRoute.source).toBe(rewriteRoute!.source);
+    expect(postRoute.methods).toEqual(["POST"]);
+    expect(postRoute.target).toEqual({
+      kind: "compute",
+      computeName: "default",
+    });
+    expect(postRoute.fallback).toBeUndefined();
+  });
+
+  it("skips partially static prerenders", () => {
+    const ctx = createMinimalBuildContext({
+      outputs: {
+        pages: [],
+        appPages: [],
+        pagesApi: [],
+        appRoutes: [],
+        prerenders: [
+          {
+            type: "PRERENDER",
+            id: "prerender-partial",
+            pathname: "/partial",
+            parentOutputId: "app-page-partial",
+            groupId: 1,
+            config: {
+              renderingMode: "PARTIALLY_STATIC",
+            },
+            fallback: {
+              filePath: "/project/.next/server/app/partial.html",
+              initialRevalidate: false,
+              postponedState: undefined,
+            },
+          },
+        ],
+        staticFiles: [],
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+
+    const rewriteRoute = manifest.routes.find(
+      (r) => r.target.kind === "rewrite",
+    );
+    expect(rewriteRoute).toBeUndefined();
+  });
+
+  it("does not loop the slash redirect onto its own target when trailingSlash is true", () => {
+    const ctx = createMinimalBuildContext({
+      config: { trailingSlash: true },
+      outputs: {
+        pages: [],
+        appPages: [],
+        pagesApi: [],
+        appRoutes: [],
+        prerenders: [
+          {
+            type: "PRERENDER",
+            id: "prerender-en",
+            pathname: "/en",
+            parentOutputId: "app-page-en",
+            groupId: 1,
+            config: { renderingMode: "STATIC" },
+            fallback: {
+              filePath: "/project/.next/server/app/en.html",
+              initialRevalidate: false,
+              postponedState: undefined,
+            },
+          },
+        ],
+        staticFiles: [],
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+
+    const slashRedirect = manifest.routes.find(
+      (r) =>
+        r.target.kind === "redirect" &&
+        r.target.targetUri === "/en/" &&
+        r.target.statusCode === 308,
+    );
+    expect(slashRedirect).toBeDefined();
+
+    const sourceRegex = new RegExp(slashRedirect!.source);
+    // The redirect source should match the non-slashed form...
+    expect(sourceRegex.test("/en")).toBe(true);
+    // ...but NOT the slashed target — otherwise the redirect would loop.
+    expect(sourceRegex.test("/en/")).toBe(false);
+  });
+});
+
+describe("transformConditions", () => {
+  it("maps header conditions to headers", () => {
+    const conditions: RouteHas[] = [
+      { type: "header", key: "x-custom", value: "foo" },
+    ];
+    const result = transformConditions(conditions);
+
+    expect(result.headers).toEqual({ "x-custom": "foo" });
+    expect(result.query).toBeUndefined();
+  });
+
+  it("maps header without value to .+ pattern", () => {
+    const conditions: RouteHas[] = [{ type: "header", key: "x-present" }];
+    const result = transformConditions(conditions);
+
+    expect(result.headers).toEqual({ "x-present": ".+" });
+  });
+
+  it("maps query conditions", () => {
+    const conditions: RouteHas[] = [
+      { type: "query", key: "page", value: "\\d+" },
+    ];
+    const result = transformConditions(conditions);
+
+    expect(result.query).toEqual({ page: "\\d+" });
+  });
+
+  it("maps cookie conditions to Cookie header pattern", () => {
+    const conditions: RouteHas[] = [
+      { type: "cookie", key: "session", value: "abc123" },
+    ];
+    const result = transformConditions(conditions);
+
+    expect(result.headers).toBeDefined();
+    expect(result.headers!["Cookie"]).toContain("session");
+    expect(result.headers!["Cookie"]).toContain("abc123");
+  });
+
+  it("maps host condition to host header", () => {
+    const conditions: RouteHas[] = [
+      { type: "host", key: "host", value: "example.com" },
+    ];
+    const result = transformConditions(conditions);
+
+    expect(result.headers).toEqual({ host: "example.com" });
+  });
+
+  it("combines multiple conditions", () => {
+    const conditions: RouteHas[] = [
+      { type: "header", key: "x-auth", value: "bearer" },
+      { type: "query", key: "debug", value: "true" },
+    ];
+    const result = transformConditions(conditions);
+
+    expect(result.headers).toEqual({ "x-auth": "bearer" });
+    expect(result.query).toEqual({ debug: "true" });
+  });
+
+  it("escapes special regex characters in cookie names", () => {
+    const conditions: RouteHas[] = [
+      { type: "cookie", key: "my.cookie", value: "val" },
+    ];
+    const result = transformConditions(conditions);
+
+    expect(result.headers!["Cookie"]).toContain("my\\.cookie");
+  });
+});
+
+describe("toFancyRegex", () => {
+  it("returns the regex if valid", () => {
+    expect(toFancyRegex("^/test/.*$")).toBe("^/test/.*$");
+  });
+
+  it("throws for regexes rejected by the engine", () => {
+    expect(() => toFancyRegex("(?P<name>abc)")).toThrow(
+      /Regex pattern rejected/,
+    );
+  });
+});
+
+describe("toRegex", () => {
+  it("converts a simple static path", () => {
+    const result = toRegex("/about");
+    expect(result).toMatch(/about/);
+    expect(result.startsWith("^")).toBe(true);
+  });
+
+  it("converts a single dynamic segment", () => {
+    const result = toRegex("/blog/[slug]");
+    expect(result).toMatch(/blog/);
+    // Should have a capture group pattern for the dynamic segment
+    expect(result).not.toContain("[slug]");
+  });
+
+  it("converts a catch-all segment", () => {
+    const result = toRegex("/docs/[...path]");
+    expect(result).toMatch(/docs/);
+    expect(result).not.toContain("[...path]");
+  });
+
+  it("converts an optional catch-all segment", () => {
+    const result = toRegex("/shop/[[...slug]]");
+    expect(result).toMatch(/shop/);
+    expect(result).not.toContain("[[...slug]]");
+  });
+});
+
+describe("generateStaticExportManifest", () => {
+  function ctx(config: Record<string, any> = {}) {
+    return {
+      routing: {} as any,
+      outputs: {
+        pages: [],
+        appPages: [],
+        pagesApi: [],
+        appRoutes: [],
+        prerenders: [],
+        staticFiles: [],
+      },
+      projectDir: "/p",
+      repoRoot: "/",
+      distDir: "/p/.next",
+      config: { output: "export", ...config },
+      nextVersion: "16.2.0",
+      buildId: "b",
+    } as any;
+  }
+
+  it("emits a compute-less, all-static manifest that validates", () => {
+    const manifest = generateStaticExportManifest(ctx());
+
+    expect(manifest.compute).toEqual({});
+    expect(manifest.staticAssets).toBe("static");
+    // No route targets or falls back to compute.
+    for (const r of manifest.routes) {
+      expect(r.target?.kind).not.toBe("compute");
+      expect(r.fallback?.kind).not.toBe("compute");
+    }
+    // Immutable _next/static route + a catch-all static route.
+    expect(manifest.routes[0].source).toBe("^/_next/static/.*$");
+    expect(manifest.routes[manifest.routes.length - 1].source).toBe("^/.*$");
+    // Schema-valid.
+    expect(() => validateHostingManifest(manifest)).not.toThrow();
+  });
+
+  it("carries basePath in the _next/static route", () => {
+    const manifest = generateStaticExportManifest(ctx({ basePath: "/docs" }));
+    expect(manifest.routes[0].source).toBe("^/docs/_next/static/.*$");
+  });
+
+  it("does not advertise image optimization (no server to optimize)", () => {
+    const manifest = generateStaticExportManifest(
+      ctx({ images: { deviceSizes: [640], formats: ["image/webp"] } }),
+    );
+    expect(manifest.imageSettings).toBeUndefined();
+    expect(manifest.routes.some((r) => r.source.includes("/_next/image"))).toBe(
+      false,
+    );
+  });
+});
+
+describe("computeRouteOwnedUrlPaths", () => {
+  // distDir points nowhere, so hasUserCacheTags reads no .meta files and every
+  // otherwise-static prerender counts as fully static (owned).
+  const distDir = "/nonexistent/.next";
+
+  it("claims literal pathnames from prerenders, app pages/routes, pages, and API", () => {
+    const owned = computeRouteOwnedUrlPaths(
+      {
+        pages: [{ pathname: "/legacy" } as any],
+        appPages: [{ pathname: "/about" } as any],
+        pagesApi: [{ pathname: "/api/legacy" } as any],
+        appRoutes: [{ pathname: "/api/health" } as any],
+        prerenders: [
+          {
+            type: "PRERENDER",
+            id: "p1",
+            pathname: "/blog",
+            parentOutputId: "x",
+            groupId: 1,
+            config: { renderingMode: "STATIC" },
+            fallback: {
+              filePath: "/tmp/blog.html",
+              initialRevalidate: false,
+              postponedState: undefined,
+            },
+          } as any,
+        ],
+        staticFiles: [],
+      },
+      distDir,
+    );
+
+    expect([...owned].sort()).toEqual([
+      "/about",
+      "/api/health",
+      "/api/legacy",
+      "/blog",
+      "/legacy",
+    ]);
+  });
+
+  it("strips the .rsc suffix from app page pathnames when claiming", () => {
+    const owned = computeRouteOwnedUrlPaths(
+      {
+        pages: [],
+        appPages: [{ pathname: "/about.rsc" } as any],
+        pagesApi: [],
+        appRoutes: [],
+        prerenders: [],
+        staticFiles: [],
+      },
+      distDir,
+    );
+
+    expect(owned.has("/about")).toBe(true);
+    expect(owned.has("/about.rsc")).toBe(false);
+  });
+
+  it("excludes dynamic and internal pathnames", () => {
+    const owned = computeRouteOwnedUrlPaths(
+      {
+        pages: [],
+        appPages: [
+          { pathname: "/blog/[slug]" } as any,
+          { pathname: "/_not-found" } as any,
+        ],
+        pagesApi: [],
+        // A raw .rsc/.segments appRoute pathname (not .rsc-stripped like
+        // appPages) is dropped by isRscOrSegmentPath.
+        appRoutes: [{ pathname: "/thing.segments/data" } as any],
+        prerenders: [],
+        staticFiles: [],
+      },
+      distDir,
+    );
+
+    expect(owned.size).toBe(0);
+  });
+
+  it("strips basePath so owned paths are basePath-relative", () => {
+    // Under basePath, outputs pathnames carry it baked in (/docs/about). The
+    // returned set must be basePath-relative (/about) to match how public assets
+    // are keyed, and the internal-route filter must still catch /docs/_not-found.
+    const owned = computeRouteOwnedUrlPaths(
+      {
+        pages: [],
+        appPages: [
+          { pathname: "/docs/about.rsc" } as any,
+          { pathname: "/docs/about" } as any,
+          { pathname: "/docs/_not-found" } as any,
+        ],
+        pagesApi: [],
+        appRoutes: [{ pathname: "/docs/api/health" } as any],
+        prerenders: [],
+        staticFiles: [],
+      },
+      distDir,
+      "/docs",
+    );
+
+    expect(owned.has("/about")).toBe(true);
+    expect(owned.has("/api/health")).toBe(true);
+    // basePath-carrying and internal paths must NOT appear.
+    expect(owned.has("/docs/about")).toBe(false);
+    expect(owned.has("/_not-found")).toBe(false);
+    expect(owned.has("/docs/_not-found")).toBe(false);
+  });
+
+  it("correctly handles a real route whose path itself starts with the basePath segment", () => {
+    // Edge case: basePath is "/docs" AND the app has a page at app/docs/faq.
+    // Verified against a real `next build`: outputs.*.pathname carry basePath as
+    // a prefix, so a NORMAL /faq page is reported as "/docs/faq", while the
+    // app/docs/faq page is reported as "/docs/docs/faq". Stripping exactly one
+    // basePath segment yields the correct basePath-relative URL for each, so
+    // public/faq (served at /docs/faq) and public/docs/faq (served at
+    // /docs/docs/faq) are each shadowed by the right route and neither is
+    // mangled.
+    const owned = computeRouteOwnedUrlPaths(
+      {
+        pages: [],
+        appPages: [
+          { pathname: "/docs/faq" } as any, // normal /faq page
+          { pathname: "/docs/docs/faq" } as any, // app/docs/faq page
+        ],
+        pagesApi: [],
+        appRoutes: [],
+        prerenders: [],
+        staticFiles: [],
+      },
+      distDir,
+      "/docs",
+    );
+
+    expect(owned.has("/faq")).toBe(true); // shadows public/faq
+    expect(owned.has("/docs/faq")).toBe(true); // shadows public/docs/faq
+    // The double segment is NOT collapsed away or left un-stripped.
+    expect(owned.has("/docs/docs/faq")).toBe(false);
+    expect(owned.size).toBe(2);
+  });
+
+  it("maps the basePath root to '/'", () => {
+    const owned = computeRouteOwnedUrlPaths(
+      {
+        pages: [],
+        appPages: [{ pathname: "/docs" } as any],
+        pagesApi: [],
+        appRoutes: [],
+        prerenders: [],
+        staticFiles: [],
+      },
+      distDir,
+      "/docs",
+    );
+
+    expect(owned.has("/")).toBe(true);
+  });
+
+  it("excludes prerenders that are not fully static (ISR)", () => {
+    const owned = computeRouteOwnedUrlPaths(
+      {
+        pages: [],
+        appPages: [],
+        pagesApi: [],
+        appRoutes: [],
+        prerenders: [
+          {
+            type: "PRERENDER",
+            id: "isr",
+            pathname: "/isr",
+            parentOutputId: "x",
+            groupId: 1,
+            config: { renderingMode: "STATIC" },
+            fallback: {
+              filePath: "/tmp/isr.html",
+              initialRevalidate: 60,
+              postponedState: undefined,
+            },
+          } as any,
+        ],
+        staticFiles: [],
+      },
+      distDir,
+    );
+
+    // We only claim FULLY static prerenders here, mirroring the manifest's
+    // step-5 filter. Not claiming an ISR-only prerender URL is the conservative
+    // direction: at worst a same-URL public file is copied as a few dead bytes
+    // (an ISR page normally also appears in appPages and would be claimed
+    // there). Under-claiming never drops a reachable asset, so it is the safe
+    // failure mode; pin it.
+    expect(owned.has("/isr")).toBe(false);
+  });
+});
+
+describe("usesBuiltInImageLoader", () => {
+  it("accepts the default loader and an unset loader", () => {
+    expect(usesBuiltInImageLoader({})).toBe(true);
+    expect(usesBuiltInImageLoader({ loader: "default" })).toBe(true);
+  });
+
+  it.each(["imgix", "cloudinary", "akamai", "custom"])(
+    "rejects the %s loader",
+    (loader) => {
+      expect(usesBuiltInImageLoader({ loader })).toBe(false);
+    },
+  );
+
+  it("rejects any loaderFile regardless of loader value", () => {
+    // Next rejects loaderFile paired with a non-custom loader outright.
+    expect(
+      usesBuiltInImageLoader({ loader: "default", loaderFile: "/app/l.js" }),
+    ).toBe(false);
+  });
+});
+
+describe("generateHostingManifest — public/ filesystem routing", () => {
+  const createdDirs: string[] = [];
+
+  afterEach(() => {
+    while (createdDirs.length > 0) {
+      fs.rmSync(createdDirs.pop()!, { recursive: true, force: true });
+    }
+  });
+
+  function projectWithPublicFiles(files: string[]): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nextjs-public-"));
+    createdDirs.push(dir);
+    for (const file of files) {
+      const abs = path.join(dir, "public", ...file.split("/"));
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, "x");
+    }
+    return dir;
+  }
+
+  const indexOfSource = (
+    manifest: { routes: { source: string }[] },
+    needle: string,
+  ) => manifest.routes.findIndex((r) => r.source.includes(needle));
+
+  it("serves a public/ file ahead of a matching dynamic route", () => {
+    const ctx = createMinimalBuildContext({
+      projectDir: projectWithPublicFiles(["blog/press-kit.pdf"]),
+      routing: {
+        ...createMinimalBuildContext().routing,
+        dynamicRoutes: [{ sourceRegex: "^/blog/([^/]+?)$" }] as any,
+      },
+    });
+
+    const manifest = generateHostingManifest(ctx);
+    const publicIdx = indexOfSource(manifest, "press-kit");
+    const dynamicIdx = indexOfSource(manifest, "blog/([^/]");
+
+    expect(publicIdx).toBeGreaterThanOrEqual(0);
+    expect(dynamicIdx).toBeGreaterThanOrEqual(0);
+    expect(publicIdx).toBeLessThan(dynamicIdx);
+
+    const publicRoute = manifest.routes[publicIdx];
+    expect(publicRoute.source).toBe("^/blog/press-kit\\.pdf$");
+    expect(publicRoute.target).toEqual({
+      kind: "static",
+      cacheControl: "public, max-age=0, s-maxage=3600",
+    });
+    expect(publicRoute.methods).toEqual(["GET", "HEAD"]);
+  });
+
+  it("serves public/ files with a browser-revalidating, shared-cacheable Cache-Control", () => {
+    const ctx = createMinimalBuildContext({
+      projectDir: projectWithPublicFiles(["logo.svg"]),
+    });
+
+    const manifest = generateHostingManifest(ctx);
+    const logo = manifest.routes.find((r) => r.source === "^/logo\\.svg$");
+    expect(logo?.target).toEqual({
+      kind: "static",
+      cacheControl: "public, max-age=0, s-maxage=3600",
+    });
+  });
+
+  it("regex-escapes every regex metacharacter in a public/ file name", () => {
+    // Every character escapeRegExp handles: . * + ? ^ $ { } ( ) | [ ] \
+    const fileName = "m.a*b+c?d^e$f{g}h(i)j|k[l]n\\o.png";
+    const url = "/" + fileName;
+    const ctx = createMinimalBuildContext({
+      projectDir: projectWithPublicFiles([fileName]),
+    });
+
+    const manifest = generateHostingManifest(ctx);
+    // The only non-catch-all route that matches this URL is the public/ route.
+    // new RegExp() here also throws if an unescaped ( [ { slipped through.
+    const route = manifest.routes.find(
+      (r) => r.source !== "^/.*$" && new RegExp(r.source).test(url),
+    );
+    expect(route).toBeDefined();
+    expect(route!.target).toEqual({
+      kind: "static",
+      cacheControl: "public, max-age=0, s-maxage=3600",
+    });
+    // A near-miss at the first metachar position must not match, proving the
+    // "." was escaped to a literal rather than matching any character.
+    expect(new RegExp(route!.source).test(url.replace("m.a", "mXa"))).toBe(
+      false,
+    );
+  });
+
+  it("routes files reachable through a sibling directory symlink", () => {
+    // public/b is a symlink to public/a; copyPublicTree copies files under both
+    // names, so both must get routes (the walk must not dedup sibling aliases).
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nextjs-symlink-"));
+    createdDirs.push(dir);
+    const pub = path.join(dir, "public");
+    fs.mkdirSync(path.join(pub, "a"), { recursive: true });
+    fs.writeFileSync(path.join(pub, "a", "x.png"), "x");
+    fs.symlinkSync("a", path.join(pub, "b"));
+
+    const manifest = generateHostingManifest(
+      createMinimalBuildContext({ projectDir: dir }),
+    );
+    const sources = manifest.routes.map((r) => r.source);
+    expect(sources).toContain("^/a/x\\.png$");
+    expect(sources).toContain("^/b/x\\.png$");
+  });
+
+  it("serves a public/ file ahead of a fallback rewrite", () => {
+    const ctx = createMinimalBuildContext({
+      projectDir: projectWithPublicFiles(["logo.svg"]),
+      routing: {
+        ...createMinimalBuildContext().routing,
+        fallback: [{ sourceRegex: "^/.*$" }] as any,
+      },
+    });
+
+    const manifest = generateHostingManifest(ctx);
+    const logoIdx = indexOfSource(manifest, "logo\\.svg");
+    const fallbackIdx = manifest.routes.findIndex(
+      (r) => r.source === "^/.*$" && r.target?.kind === "compute",
+    );
+
+    expect(logoIdx).toBeGreaterThanOrEqual(0);
+    expect(fallbackIdx).toBeGreaterThanOrEqual(0);
+    expect(logoIdx).toBeLessThan(fallbackIdx);
+  });
+
+  it("does not emit a public route a generated page already owns", () => {
+    const ctx = createMinimalBuildContext({
+      projectDir: projectWithPublicFiles(["about"]),
+      outputs: {
+        ...createMinimalBuildContext().outputs,
+        pages: [{ pathname: "/about" } as any],
+      },
+    });
+
+    const manifest = generateHostingManifest(ctx);
+    const publicStaticAbout = manifest.routes.filter(
+      (r) => r.source === "^/about$" && r.target?.kind === "static",
+    );
+    expect(publicStaticAbout).toHaveLength(0);
+  });
+
+  it("prepends basePath to the public route source", () => {
+    const ctx = createMinimalBuildContext({
+      projectDir: projectWithPublicFiles(["logo.svg"]),
+      config: { basePath: "/docs" },
+    });
+
+    const manifest = generateHostingManifest(ctx);
+    const logo = manifest.routes.find((r) => r.source.includes("logo\\.svg"));
+    expect(logo?.source).toBe("^/docs/logo\\.svg$");
+  });
+
+  it("emits no public routes when public/ is absent", () => {
+    const ctx = createMinimalBuildContext({ projectDir: "/does-not-exist" });
+    const manifest = generateHostingManifest(ctx);
+    const staticGetHead = manifest.routes.filter(
+      (r) =>
+        r.target?.kind === "static" &&
+        r.methods?.length === 2 &&
+        r.methods.includes("GET") &&
+        r.methods.includes("HEAD"),
+    );
+    expect(staticGetHead).toHaveLength(0);
+  });
+
+  it("serves a symlinked public/ file, dereferencing it like the copy side", () => {
+    const projectDir = projectWithPublicFiles(["real-logo.svg"]);
+    const publicDir = path.join(projectDir, "public");
+    fs.symlinkSync(
+      path.join(publicDir, "real-logo.svg"),
+      path.join(publicDir, "logo.svg"),
+    );
+
+    const manifest = generateHostingManifest(
+      createMinimalBuildContext({ projectDir }),
+    );
+    const symlinked = manifest.routes.find((r) => r.source === "^/logo\\.svg$");
+    expect(symlinked?.target).toEqual({
+      kind: "static",
+      cacheControl: "public, max-age=0, s-maxage=3600",
+    });
+  });
+
+  it("skips a public/ symlink that fails to stat instead of crashing", () => {
+    const projectDir = projectWithPublicFiles(["logo.svg"]);
+    const cyclic = path.join(projectDir, "public", "cyclic.svg");
+    fs.symlinkSync(cyclic, cyclic);
+
+    const manifest = generateHostingManifest(
+      createMinimalBuildContext({ projectDir }),
+    );
+    expect(
+      manifest.routes.find((r) => r.source === "^/logo\\.svg$"),
+    ).toBeDefined();
+    expect(
+      manifest.routes.find((r) => r.source === "^/cyclic\\.svg$"),
+    ).toBeUndefined();
+  });
+
+  it("does not recurse into a directory symlink that points at an ancestor", () => {
+    const projectDir = projectWithPublicFiles(["logo.svg"]);
+    const publicDir = path.join(projectDir, "public");
+    fs.mkdirSync(path.join(publicDir, "sub"));
+    fs.symlinkSync(publicDir, path.join(publicDir, "sub", "loop"));
+
+    const manifest = generateHostingManifest(
+      createMinimalBuildContext({ projectDir }),
+    );
+    expect(
+      manifest.routes.find((r) => r.source === "^/logo\\.svg$"),
+    ).toBeDefined();
+    expect(manifest.routes.some((r) => r.source.includes("loop"))).toBe(false);
+  });
+
+  it("routes files under a followed directory symlink, agreeing with the copy side", () => {
+    const projectDir = projectWithPublicFiles(["placeholder.txt"]);
+    const external = fs.mkdtempSync(path.join(os.tmpdir(), "nextjs-ext-"));
+    createdDirs.push(external);
+    fs.writeFileSync(path.join(external, "brochure.pdf"), "x");
+    fs.symlinkSync(external, path.join(projectDir, "public", "docs"));
+
+    const manifest = generateHostingManifest(
+      createMinimalBuildContext({ projectDir }),
+    );
+    expect(
+      manifest.routes.find((r) => r.source === "^/docs/brochure\\.pdf$"),
+    ).toBeDefined();
+  });
+
+  it("serves a public/ file ahead of an afterFiles rewrite", () => {
+    const ctx = createMinimalBuildContext({
+      projectDir: projectWithPublicFiles(["logo.svg"]),
+      routing: {
+        ...createMinimalBuildContext().routing,
+        afterFiles: [{ sourceRegex: "^/.*$" }] as any,
+      },
+    });
+
+    const manifest = generateHostingManifest(ctx);
+    const logoIdx = indexOfSource(manifest, "logo\\.svg");
+    const afterFilesIdx = manifest.routes.findIndex(
+      (r) => r.source === "^/.*$" && r.target?.kind === "compute",
+    );
+
+    expect(logoIdx).toBeGreaterThanOrEqual(0);
+    expect(afterFilesIdx).toBeGreaterThanOrEqual(0);
+    expect(logoIdx).toBeLessThan(afterFilesIdx);
+  });
+
+  it("keeps public/ routes behind redirects and beforeFiles rewrites", () => {
+    const ctx = createMinimalBuildContext({
+      projectDir: projectWithPublicFiles(["logo.svg"]),
+      routing: {
+        ...createMinimalBuildContext().routing,
+        beforeMiddleware: [
+          { sourceRegex: "^/old$", destination: "/new", status: 308 },
+        ] as any,
+        beforeFiles: [{ sourceRegex: "^/bf-rewrite$" }] as any,
+      },
+    });
+
+    const manifest = generateHostingManifest(ctx);
+    const publicIdx = indexOfSource(manifest, "logo\\.svg");
+    const redirectIdx = manifest.routes.findIndex(
+      (r) => r.source === "^/old$" && r.target?.kind === "redirect",
+    );
+    const beforeFilesIdx = manifest.routes.findIndex(
+      (r) => r.source === "^/bf-rewrite$" && r.target?.kind === "compute",
+    );
+
+    expect(publicIdx).toBeGreaterThanOrEqual(0);
+    expect(redirectIdx).toBeGreaterThanOrEqual(0);
+    expect(beforeFilesIdx).toBeGreaterThanOrEqual(0);
+    expect(redirectIdx).toBeLessThan(publicIdx);
+    expect(beforeFilesIdx).toBeLessThan(publicIdx);
+  });
+});
+
+describe("prerenderDestFilename", () => {
+  it("names pages .html and keeps an existing matching extension", () => {
+    expect(prerenderDestFilename("/", undefined)).toBe("index.html");
+    expect(prerenderDestFilename("/about", "text/html; charset=utf-8")).toBe(
+      "about.html",
+    );
+    expect(prerenderDestFilename("/sitemap.xml", "application/xml")).toBe(
+      "sitemap.xml",
+    );
+    expect(prerenderDestFilename("/robots.txt", "text/plain")).toBe(
+      "robots.txt",
+    );
+  });
+
+  it("keeps a route's own extension when it is one the type allows", () => {
+    expect(prerenderDestFilename("/photo.jpeg", "image/jpeg")).toBe(
+      "photo.jpeg",
+    );
+    expect(prerenderDestFilename("/photo", "image/jpeg")).toBe("photo.jpg");
+  });
+
+  it("names a prerendered image route by its content type", () => {
+    // The static origin derives Content-Type from the extension, so an
+    // opengraph-image route saved as .html was served as text/html.
+    expect(prerenderDestFilename("/lab/opengraph-image", "image/png")).toBe(
+      "lab/opengraph-image.png",
+    );
+  });
+
+  it("keeps RSC payloads at <route>.rsc.html", () => {
+    expect(prerenderDestFilename("/about.rsc", "text/x-component")).toBe(
+      "about.rsc.html",
+    );
+  });
+
+  it("returns null for a content type the static origin cannot label", () => {
+    // Saved as .html it would be served as text/html; the compute serves it.
+    expect(prerenderDestFilename("/brochure", "application/pdf")).toBeNull();
+  });
+});
+
+describe("prerendered route handlers", () => {
+  function prerender(pathname: string, contentType: string) {
+    return {
+      type: "PRERENDER",
+      id: pathname,
+      pathname,
+      parentOutputId: pathname,
+      groupId: 1,
+      config: {},
+      fallback: {
+        filePath: `/tmp${pathname}.body`,
+        initialRevalidate: false,
+        initialHeaders: { "content-type": contentType },
+      },
+    } as any;
+  }
+
+  it("rewrites known types by extension and leaves unknown types on the compute", () => {
+    const ctx = createMinimalBuildContext({
+      outputs: {
+        pages: [],
+        appPages: [],
+        pagesApi: [],
+        appRoutes: [
+          { type: "APP_ROUTE", id: "/brochure", pathname: "/brochure" } as any,
+        ],
+        prerenders: [
+          prerender("/lab/opengraph-image", "image/png"),
+          prerender("/feed", "application/rss+xml"),
+          prerender("/brochure", "application/pdf"),
+        ],
+        staticFiles: [],
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+    const target = (source: string) =>
+      (
+        manifest.routes.find(
+          (r) => r.target.kind === "rewrite" && r.source.includes(source),
+        )?.target as any
+      )?.targetUri;
+    expect(target("opengraph")).toBe("/lab/opengraph-image.png");
+    expect(target("feed")).toBe("/feed.xml");
+    expect(target("brochure")).toBeUndefined();
+    expect(
+      manifest.routes.some(
+        (r) => r.source.includes("brochure") && r.target.kind === "compute",
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("draft mode", () => {
+  let distDir: string;
+  afterEach(() => {
+    if (distDir)
+      fs.rmSync(path.dirname(distDir), { recursive: true, force: true });
+  });
+
+  it("routes requests carrying the bypass cookie to the compute before the cache", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "draft-mode-"));
+    distDir = path.join(root, ".next");
+    fs.mkdirSync(distDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(distDir, "prerender-manifest.json"),
+      JSON.stringify({
+        version: 4,
+        routes: {},
+        dynamicRoutes: {},
+        preview: { previewModeId: "abc123" },
+      }),
+    );
+    const manifest = generateHostingManifest(
+      createMinimalBuildContext({ distDir }),
+    );
+    const draft = manifest.routes.find((r) => r.lifecycle === "preCache");
+    expect(draft).toBeDefined();
+    expect(draft!.target).toEqual({ kind: "compute", computeName: "default" });
+    expect(draft!.condition).toEqual({
+      operationType: "Header",
+      key: "cookie",
+      value: "__prerender_bypass=abc123",
+      operation: "Contains",
+    });
+    // A request without the cookie must fall through to the routes below;
+    // a fallback here would send every non-draft request to its target.
+    expect(draft!.fallback).toBeUndefined();
+    // After the hashed asset route, before anything a page could resolve to.
+    expect(manifest.routes.indexOf(draft!)).toBe(1);
+    const re = new RegExp(draft!.source);
+    expect(re.test("/lab/draft")).toBe(true);
+    expect(re.test("/")).toBe(true);
+    expect(re.test("/_next/static/chunks/a.js")).toBe(false);
+    expect(re.test("/_next/image")).toBe(false);
+    expect(re.test("/_next/data/x.json")).toBe(true);
+    expect(() => validateHostingManifest(manifest)).not.toThrow();
+  });
+
+  it("emits no draft route without a prerender manifest", () => {
+    const manifest = generateHostingManifest(createMinimalBuildContext());
+    expect(manifest.routes.some((r) => r.lifecycle === "preCache")).toBe(false);
+  });
+});
+
+describe("generateHostingManifest — redirect has/missing condition mapping", () => {
+  it.each([
+    {
+      name: "has header w/ value",
+      has: [{ type: "header", key: "x-f", value: "beta" }],
+      expected: {
+        operationType: "Header",
+        key: "x-f",
+        value: "beta",
+        operation: "Eq",
+      },
+    },
+    {
+      name: "has header no value",
+      has: [{ type: "header", key: "x-f" }],
+      expected: {
+        operationType: "Header",
+        key: "x-f",
+        value: "",
+        operation: "Contains",
+      },
+    },
+    {
+      name: "missing header w/ value",
+      missing: [{ type: "header", key: "x-f", value: "beta" }],
+      expected: {
+        operationType: "Header",
+        key: "x-f",
+        value: "beta",
+        operation: "NotEq",
+      },
+    },
+    {
+      name: "missing header no value",
+      missing: [{ type: "header", key: "x-f" }],
+      expected: {
+        operationType: "Header",
+        key: "x-f",
+        value: "",
+        operation: "Missing",
+      },
+    },
+    {
+      name: "has query w/ value",
+      has: [{ type: "query", key: "utm", value: "google" }],
+      expected: {
+        operationType: "Query",
+        key: "utm",
+        value: "google",
+        operation: "Eq",
+      },
+    },
+    {
+      name: "has query no value",
+      has: [{ type: "query", key: "debug" }],
+      expected: {
+        operationType: "Query",
+        key: "debug",
+        value: "",
+        operation: "Contains",
+      },
+    },
+    {
+      name: "missing query w/ value",
+      missing: [{ type: "query", key: "utm", value: "google" }],
+      expected: {
+        operationType: "Query",
+        key: "utm",
+        value: "google",
+        operation: "NotEq",
+      },
+    },
+    {
+      name: "missing query no value",
+      missing: [{ type: "query", key: "debug" }],
+      expected: {
+        operationType: "Query",
+        key: "debug",
+        value: "",
+        operation: "Missing",
+      },
+    },
+    {
+      name: "has host w/ value",
+      has: [{ type: "host", key: "", value: "example.com" }],
+      expected: {
+        operationType: "Header",
+        key: "host",
+        value: "example.com",
+        operation: "Eq",
+      },
+    },
+    {
+      name: "has host no value",
+      has: [{ type: "host", key: "" }],
+      expected: {
+        operationType: "Header",
+        key: "host",
+        value: "",
+        operation: "Contains",
+      },
+    },
+    {
+      name: "missing host w/ value",
+      missing: [{ type: "host", key: "", value: "example.com" }],
+      expected: {
+        operationType: "Header",
+        key: "host",
+        value: "example.com",
+        operation: "NotEq",
+      },
+    },
+    {
+      name: "missing host no value",
+      missing: [{ type: "host", key: "" }],
+      expected: {
+        operationType: "Header",
+        key: "host",
+        value: "",
+        operation: "Missing",
+      },
+    },
+    {
+      name: "has cookie w/ value",
+      has: [{ type: "cookie", key: "session", value: "abc" }],
+      expected: {
+        operationType: "Header",
+        key: "cookie",
+        value: "session=abc",
+        operation: "Contains",
+      },
+    },
+    {
+      name: "has cookie no value",
+      has: [{ type: "cookie", key: "session" }],
+      expected: {
+        operationType: "Header",
+        key: "cookie",
+        value: "session",
+        operation: "Contains",
+      },
+    },
+    {
+      name: "missing cookie",
+      missing: [{ type: "cookie", key: "session", value: "abc" }],
+      expected: {
+        operationType: "Header",
+        key: "cookie",
+        value: "session",
+        operation: "Missing",
+      },
+    },
+  ] as {
+    name: string;
+    has?: RouteHas[];
+    missing?: RouteHas[];
+    expected: unknown;
+  }[])("$name", ({ has, missing, expected }) => {
+    const ctx = createMinimalBuildContext({
+      routing: {
+        ...createMinimalBuildContext().routing,
+        beforeMiddleware: [
+          {
+            sourceRegex: "^/old$",
+            destination: "/new",
+            status: 307,
+            ...(has !== undefined ? { has } : {}),
+            ...(missing !== undefined ? { missing } : {}),
+          },
+        ] as any,
+      },
+    });
+
+    const manifest = generateHostingManifest(ctx);
+    const redirect = manifest.routes.find(
+      (r) => r.target.kind === "redirect" && r.source === "^/old$",
+    );
+
+    expect(redirect!.condition).toEqual(expected);
+  });
+});
+
+describe("generateHostingManifest — headers() rules", () => {
+  const createdDirs: string[] = [];
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    while (createdDirs.length > 0) {
+      fs.rmSync(createdDirs.pop()!, { recursive: true, force: true });
+    }
+  });
+
+  function distDirWithHeaders(headers: unknown[]): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nextjs-headers-"));
+    createdDirs.push(dir);
+    const distDir = path.join(dir, ".next");
+    fs.mkdirSync(distDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(distDir, "routes-manifest.json"),
+      JSON.stringify({ headers }),
+    );
+    return distDir;
+  }
+
+  it("emits a headers-kind route with the flattened headers map", () => {
+    const ctx = createMinimalBuildContext({
+      distDir: distDirWithHeaders([
+        {
+          source: "/(.*)",
+          regex: "^/(?:(.*))$",
+          headers: [
+            { key: "x-frame-options", value: "DENY" },
+            { key: "content-security-policy", value: "default-src 'self'" },
+          ],
+        },
+      ]),
+    });
+
+    const manifest = generateHostingManifest(ctx);
+    const headerRoute = manifest.routes.find(
+      (r) => r.target.kind === "headers",
+    );
+
+    expect(headerRoute).toBeDefined();
+    expect(headerRoute!.source).toBe("^/(?:(.*))$");
+    expect(headerRoute!.target).toEqual({ kind: "headers" });
+    expect(headerRoute!.headers).toEqual({
+      "x-frame-options": "DENY",
+      "content-security-policy": "default-src 'self'",
+    });
+    expect(headerRoute!.fallback).toBeUndefined();
+    expect(() => validateHostingManifest(manifest)).not.toThrow();
+  });
+
+  it("positions header routes after redirects and before content routes", () => {
+    const ctx = createMinimalBuildContext({
+      distDir: distDirWithHeaders([
+        {
+          source: "/(.*)",
+          regex: "^/header-rule$",
+          headers: [{ key: "x-site", value: "on" }],
+        },
+      ]),
+      routing: {
+        ...createMinimalBuildContext().routing,
+        beforeMiddleware: [
+          { sourceRegex: "^/old$", destination: "/new", status: 308 },
+        ] as any,
+      },
+      outputs: {
+        ...createMinimalBuildContext().outputs,
+        appPages: [{ pathname: "/about" } as any],
+      },
+    });
+
+    const manifest = generateHostingManifest(ctx);
+    const redirectIdx = manifest.routes.findIndex(
+      (r) => r.target.kind === "redirect" && r.source === "^/old$",
+    );
+    const headerIdx = manifest.routes.findIndex(
+      (r) => r.target.kind === "headers",
+    );
+    const contentIdx = manifest.routes.findIndex(
+      (r) => r.target.kind === "compute" && r.source.includes("about"),
+    );
+
+    expect(redirectIdx).toBeGreaterThanOrEqual(0);
+    expect(headerIdx).toBeGreaterThanOrEqual(0);
+    expect(contentIdx).toBeGreaterThanOrEqual(0);
+    expect(redirectIdx).toBeLessThan(headerIdx);
+    expect(headerIdx).toBeLessThan(contentIdx);
+  });
+
+  it("positions header routes after redirects and before the _next/static and _next/image routes", () => {
+    const ctx = createMinimalBuildContext({
+      distDir: distDirWithHeaders([
+        {
+          source: "/(.*)",
+          regex: "^(?:/(.*))(?:/)?$",
+          headers: [{ key: "x-frame-options", value: "DENY" }],
+        },
+      ]),
+      config: {
+        images: { deviceSizes: [640], formats: ["image/webp"] },
+      },
+      routing: {
+        ...createMinimalBuildContext().routing,
+        beforeMiddleware: [
+          { sourceRegex: "^/old$", destination: "/new", status: 308 },
+        ] as any,
+      },
+    });
+
+    const manifest = generateHostingManifest(ctx);
+    const redirectIdx = manifest.routes.findIndex(
+      (r) => r.target.kind === "redirect" && r.source === "^/old$",
+    );
+    const headerIdx = manifest.routes.findIndex(
+      (r) => r.target.kind === "headers",
+    );
+    const staticIdx = manifest.routes.findIndex(
+      (r) => r.source === "^/_next/static/.*$",
+    );
+    const imageIdx = manifest.routes.findIndex(
+      (r) => r.target.kind === "imageOptimization",
+    );
+
+    expect(redirectIdx).toBeGreaterThanOrEqual(0);
+    expect(headerIdx).toBeGreaterThanOrEqual(0);
+    expect(staticIdx).toBeGreaterThanOrEqual(0);
+    expect(imageIdx).toBeGreaterThanOrEqual(0);
+    expect(redirectIdx).toBeLessThan(headerIdx);
+    expect(headerIdx).toBeLessThan(staticIdx);
+    expect(headerIdx).toBeLessThan(imageIdx);
+  });
+
+  it.each([
+    {
+      name: "a header has",
+      condition: { has: [{ type: "header", key: "x-enabled", value: "true" }] },
+    },
+    {
+      name: "a cookie missing",
+      condition: { missing: [{ type: "cookie", key: "session" }] },
+    },
+    {
+      name: "a query has",
+      condition: { has: [{ type: "query", key: "preview" }] },
+    },
+    {
+      name: "a query missing",
+      condition: { missing: [{ type: "query", key: "preview" }] },
+    },
+  ])("skips and warns on a rule with $name", ({ condition }) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ctx = createMinimalBuildContext({
+      distDir: distDirWithHeaders([
+        {
+          source: "/conditional",
+          regex: "^/conditional$",
+          headers: [{ key: "x-flag", value: "1" }],
+          ...condition,
+        },
+      ]),
+    });
+
+    const manifest = generateHostingManifest(ctx);
+
+    expect(manifest.routes.some((r) => r.target.kind === "headers")).toBe(
+      false,
+    );
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain("[nextjs]");
+    expect(warn.mock.calls[0][0]).toContain("(source: /conditional)");
+    expect(warn.mock.calls[0][0]).toContain(
+      "conditional headers() rules are not supported yet",
+    );
+  });
+
+  it("emits an unconditional rule without warning", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ctx = createMinimalBuildContext({
+      distDir: distDirWithHeaders([
+        {
+          source: "/plain",
+          regex: "^/plain$",
+          headers: [{ key: "x-flag", value: "1" }],
+        },
+      ]),
+    });
+
+    const manifest = generateHostingManifest(ctx);
+
+    expect(
+      manifest.routes.filter((r) => r.target.kind === "headers"),
+    ).toHaveLength(1);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("carries basePath baked into the compiled regex through to the source", () => {
+    const ctx = createMinimalBuildContext({
+      config: { basePath: "/docs" },
+      distDir: distDirWithHeaders([
+        {
+          source: "/(.*)",
+          regex: "^/docs(?:/(.*))?$",
+          headers: [{ key: "x-flag", value: "1" }],
+        },
+      ]),
+    });
+
+    const manifest = generateHostingManifest(ctx);
+    const headerRoute = manifest.routes.find(
+      (r) => r.target.kind === "headers",
+    );
+
+    expect(headerRoute!.source).toBe("^/docs(?:/(.*))?$");
+  });
+
+  it("preserves source order across multiple header rules", () => {
+    const ctx = createMinimalBuildContext({
+      distDir: distDirWithHeaders([
+        { source: "/a", regex: "^/a$", headers: [{ key: "x-a", value: "1" }] },
+        { source: "/b", regex: "^/b$", headers: [{ key: "x-b", value: "2" }] },
+        { source: "/c", regex: "^/c$", headers: [{ key: "x-c", value: "3" }] },
+      ]),
+    });
+
+    const manifest = generateHostingManifest(ctx);
+    const headerSources = manifest.routes
+      .filter((r) => r.target.kind === "headers")
+      .map((r) => r.source);
+
+    expect(headerSources).toEqual(["^/a$", "^/b$", "^/c$"]);
+  });
+
+  it("emits no header routes when routes-manifest.json is absent", () => {
+    const ctx = createMinimalBuildContext({ distDir: "/does-not-exist/.next" });
+    const manifest = generateHostingManifest(ctx);
+    expect(manifest.routes.some((r) => r.target.kind === "headers")).toBe(
+      false,
+    );
+  });
+});
+
+describe("readRoutesManifestHeaders", () => {
+  const createdDirs: string[] = [];
+
+  afterEach(() => {
+    while (createdDirs.length > 0) {
+      fs.rmSync(createdDirs.pop()!, { recursive: true, force: true });
+    }
+  });
+
+  function distDirWith(content: string): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nextjs-rm-"));
+    createdDirs.push(dir);
+    const distDir = path.join(dir, ".next");
+    fs.mkdirSync(distDir, { recursive: true });
+    fs.writeFileSync(path.join(distDir, "routes-manifest.json"), content);
+    return distDir;
+  }
+
+  it("returns [] when the manifest is absent", () => {
+    expect(readRoutesManifestHeaders("/nope/.next")).toEqual([]);
+  });
+
+  it("returns [] when the manifest has no headers lane", () => {
+    expect(readRoutesManifestHeaders(distDirWith("{}"))).toEqual([]);
+  });
+
+  it("returns the headers array when present", () => {
+    const distDir = distDirWith(
+      JSON.stringify({
+        headers: [{ source: "/a", regex: "^/a$", headers: [] }],
+      }),
+    );
+    expect(readRoutesManifestHeaders(distDir)).toHaveLength(1);
+  });
+
+  it("throws with the file path on malformed JSON", () => {
+    const distDir = distDirWith("{invalid");
+    expect(() => readRoutesManifestHeaders(distDir)).toThrow(
+      /Failed to read or parse routes-manifest\.json/,
+    );
+  });
+});
+
+describe("isConditionalHeaderRule", () => {
+  const rule = (
+    partial: Partial<RoutesManifestHeader>,
+  ): RoutesManifestHeader => ({
+    source: "/x",
+    regex: "^/x$",
+    headers: [{ key: "k", value: "v" }],
+    ...partial,
+  });
+
+  it.each([
+    { name: "a header has", partial: { has: [{ type: "header", key: "h" }] } },
+    {
+      name: "a host has",
+      partial: { has: [{ type: "host", key: "", value: "a.com" }] },
+    },
+    { name: "a query has", partial: { has: [{ type: "query", key: "q" }] } },
+    {
+      name: "a cookie missing",
+      partial: { missing: [{ type: "cookie", key: "c" }] },
+    },
+  ] as { name: string; partial: Partial<RoutesManifestHeader> }[])(
+    "is true for $name",
+    ({ partial }) => {
+      expect(isConditionalHeaderRule(rule(partial))).toBe(true);
+    },
+  );
+
+  it("is false when has and missing are absent or empty", () => {
+    expect(isConditionalHeaderRule(rule({}))).toBe(false);
+    expect(isConditionalHeaderRule(rule({ has: [], missing: [] }))).toBe(false);
+  });
+});
+
+describe("flattenHeaders", () => {
+  it("flattens key/value entries into a map", () => {
+    expect(
+      flattenHeaders(
+        [
+          { key: "a", value: "1" },
+          { key: "b", value: "2" },
+        ],
+        "/x",
+      ),
+    ).toEqual({ a: "1", b: "2" });
+  });
+
+  it("keeps the last value when a key repeats", () => {
+    expect(
+      flattenHeaders(
+        [
+          { key: "a", value: "first" },
+          { key: "a", value: "last" },
+        ],
+        "/x",
+      ),
+    ).toEqual({ a: "last" });
+  });
+
+  it("lowercases names so a repeated name in another case keeps the last value", () => {
+    expect(
+      flattenHeaders(
+        [
+          { key: "Cache-Control", value: "first" },
+          { key: "cache-control", value: "last" },
+        ],
+        "/x",
+      ),
+    ).toEqual({ "cache-control": "last" });
+  });
+
+  it("returns an empty map for no entries", () => {
+    expect(flattenHeaders([], "/x")).toEqual({});
+  });
+});
+
+describe("flattenHeaders validation", () => {
+  it("accepts every RFC 9110 token character in a name", () => {
+    const name = "!#$%&'*+-.^_`|~09AZaz";
+    expect(flattenHeaders([{ key: name, value: "v" }], "/x")).toEqual({
+      [name.toLowerCase()]: "v",
+    });
+  });
+
+  it.each([
+    { name: "a space", key: "x bad" },
+    { name: "a colon", key: "x:bad" },
+    { name: "an empty name", key: "" },
+  ])("rejects a name with $name, naming the header and source", ({ key }) => {
+    expect(() => flattenHeaders([{ key, value: "v" }], "/secure")).toThrow(
+      `Invalid header "${key}" in headers() rule (source: /secure): Header name must be a valid HTTP token`,
+    );
+  });
+
+  it.each([
+    { name: "CRLF", value: "a\r\nset-cookie: x=1" },
+    { name: "LF", value: "a\nb" },
+    { name: "NUL", value: "a\0b" },
+  ])("rejects a value containing $name", ({ value }) => {
+    expect(() => flattenHeaders([{ key: "x-a", value }], "/secure")).toThrow(
+      'Invalid header "x-a" in headers() rule (source: /secure): Invalid character in header content',
+    );
+  });
+});
+
+describe("generateHostingManifest — headers() rule validation", () => {
+  const createdDirs: string[] = [];
+
+  afterEach(() => {
+    while (createdDirs.length > 0) {
+      fs.rmSync(createdDirs.pop()!, { recursive: true, force: true });
+    }
+  });
+
+  function distDirWithHeaders(headers: unknown[]): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nextjs-headers-v-"));
+    createdDirs.push(dir);
+    const distDir = path.join(dir, ".next");
+    fs.mkdirSync(distDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(distDir, "routes-manifest.json"),
+      JSON.stringify({ headers }),
+    );
+    return distDir;
+  }
+
+  it("rejects a source regex the fancy-regex engine cannot compile", () => {
+    const ctx = createMinimalBuildContext({
+      distDir: distDirWithHeaders([
+        {
+          source: "/(?P<name>x)",
+          regex: "^/(?P<name>x)$",
+          headers: [{ key: "x-flag", value: "1" }],
+        },
+      ]),
+    });
+
+    expect(() => generateHostingManifest(ctx)).toThrow(
+      /Regex pattern rejected by Amplify's fancy-regex engine/,
+    );
+  });
+
+  it("rejects an invalid header name, naming the rule source", () => {
+    const ctx = createMinimalBuildContext({
+      distDir: distDirWithHeaders([
+        {
+          source: "/secure",
+          regex: "^/secure$",
+          headers: [{ key: "x bad", value: "1" }],
+        },
+      ]),
+    });
+
+    expect(() => generateHostingManifest(ctx)).toThrow(
+      'Invalid header "x bad" in headers() rule (source: /secure): Header name must be a valid HTTP token',
+    );
+  });
+});

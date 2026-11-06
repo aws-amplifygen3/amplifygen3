@@ -1,0 +1,27 @@
+name: nuxt-integration
+
+on:
+  pull_request:
+    paths:
+      - "packages/adapters/js/packages/nuxt/**"
+      - "packages/adapters/js/packages/deployment-manifest/**"
+      - "packages/adapters/js/packages/nodejs-server-runtime/**"
+      - "packages/adapters/js/scripts/output-tests/**"
+      - ".github/workflows/nuxt-integration.yml"
+      - ".github/workflows/_adapter-integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: nuxt
+      package-name: "@aws-amplifygen3/adapter-nuxt"
+      fixture-dir: packages/nuxt/test/fixtures/integration-test-fixture
+      output-test: nuxt.mjs
+      fixture-build-command: "build"
+      fixture-install-flags: ""
+      artifact-name: nuxt-amplify-output

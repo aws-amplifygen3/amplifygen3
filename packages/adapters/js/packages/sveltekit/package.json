@@ -1,0 +1,56 @@
+{
+  "name": "@aws-amplifygen3/adapter-sveltekit",
+  "version": "0.1.5",
+  "description": "Amplify hosting adapter for SvelteKit",
+  "keywords": [
+    "aws",
+    "amplify",
+    "hosting",
+    "sveltekit",
+    "svelte",
+    "adapter",
+    "ssr"
+  ],
+  "license": "Apache-2.0",
+  "author": "Amazon Web Services",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/",
+    "LICENSE",
+    "NOTICE",
+    "!**/*.test.*",
+    "!dist/scripts/**"
+  ],
+  "scripts": {
+    "clean": "rm -rf dist && rm -rf node_modules",
+    "build": "tsc && node dist/scripts/esbuild-bundle.js",
+    "watch": "tsc -w",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "@sveltejs/kit": "^2.0.0"
+  },
+  "dependencies": {
+    "esbuild": "0.25.4"
+  },
+  "devDependencies": {
+    "@aws-amplifygen3/deployment-manifest": "^0.1.2",
+    "@aws-amplifygen3/nodejs-server-runtime": "^0.1.2",
+    "@sveltejs/kit": "^2.0.0",
+    "@types/fs-extra": "^11.0.4",
+    "@types/node": "^20.0.0",
+    "fs-extra": "^11.2.0",
+    "typescript": "~5.4.5"
+  }
+}

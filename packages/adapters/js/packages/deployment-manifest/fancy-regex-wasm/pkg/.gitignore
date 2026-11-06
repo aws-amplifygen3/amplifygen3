@@ -1,0 +1,3 @@
+# wasm-pack generates this as `*` by default. We override it to check in the
+# built WASM artifacts so that consumers do not need a Rust toolchain.
+target/

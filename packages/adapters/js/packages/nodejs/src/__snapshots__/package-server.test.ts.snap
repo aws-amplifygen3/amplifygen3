@@ -1,0 +1,64 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`packageServer / standalone-server > matches the standalone manifest structure snapshot 1`] = `
+{
+  "compute": {
+    "default": {
+      "directory": "compute/default",
+      "entrypoint": "index.js",
+      "runtime": "NodeJs-24.x",
+    },
+  },
+  "routes": [
+    {
+      "fallback": {
+        "computeName": "default",
+        "kind": "compute",
+      },
+      "source": "^/.*$",
+      "target": {
+        "computeName": "default",
+        "kind": "compute",
+      },
+    },
+  ],
+  "staticAssets": "",
+  "version": 1,
+}
+`;
+
+exports[`packageServer / static-with-api > matches the static-plus-API manifest structure snapshot 1`] = `
+{
+  "compute": {
+    "api": {
+      "directory": "compute/api",
+      "entrypoint": "index.js",
+      "runtime": "NodeJs-24.x",
+    },
+  },
+  "routes": [
+    {
+      "fallback": {
+        "computeName": "api",
+        "kind": "compute",
+      },
+      "source": "^/api(?:/.*)?$",
+      "target": {
+        "computeName": "api",
+        "kind": "compute",
+      },
+    },
+    {
+      "fallback": {
+        "kind": "static",
+      },
+      "source": "^/.*$",
+      "target": {
+        "kind": "static",
+      },
+    },
+  ],
+  "staticAssets": "static",
+  "version": 1,
+}
+`;

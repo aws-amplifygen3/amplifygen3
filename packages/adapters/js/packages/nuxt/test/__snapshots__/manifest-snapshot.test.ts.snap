@@ -1,0 +1,95 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Hosting manifest snapshot (nuxt3) > should produce a valid manifest structure (nuxt@^3.14.0) 1`] = `
+{
+  "compute": {
+    "default": {
+      "directory": "compute/default",
+      "entrypoint": "index.js",
+      "runtime": "NodeJs-24.x",
+    },
+  },
+  "routes": [
+    {
+      "fallback": {
+        "kind": "static",
+      },
+      "source": "^/_nuxt(/.*)?$",
+      "target": {
+        "cacheControl": "public, max-age=31536000, immutable",
+        "kind": "static",
+      },
+    },
+    {
+      "fallback": {
+        "computeName": "default",
+        "kind": "compute",
+      },
+      "source": "^/about$",
+      "target": {
+        "cacheControl": "public, max-age=3600",
+        "kind": "static",
+      },
+    },
+    {
+      "fallback": {
+        "computeName": "default",
+        "kind": "compute",
+      },
+      "source": "^(/.*)?$",
+      "target": {
+        "kind": "static",
+      },
+    },
+  ],
+  "staticAssets": "static",
+  "version": 1,
+}
+`;
+
+exports[`Hosting manifest snapshot (nuxt4) > should produce a valid manifest structure (nuxt@^4.0.0) 1`] = `
+{
+  "compute": {
+    "default": {
+      "directory": "compute/default",
+      "entrypoint": "index.js",
+      "runtime": "NodeJs-24.x",
+    },
+  },
+  "routes": [
+    {
+      "fallback": {
+        "kind": "static",
+      },
+      "source": "^/_nuxt(/.*)?$",
+      "target": {
+        "cacheControl": "public, max-age=31536000, immutable",
+        "kind": "static",
+      },
+    },
+    {
+      "fallback": {
+        "computeName": "default",
+        "kind": "compute",
+      },
+      "source": "^/about$",
+      "target": {
+        "cacheControl": "public, max-age=3600",
+        "kind": "static",
+      },
+    },
+    {
+      "fallback": {
+        "computeName": "default",
+        "kind": "compute",
+      },
+      "source": "^(/.*)?$",
+      "target": {
+        "kind": "static",
+      },
+    },
+  ],
+  "staticAssets": "static",
+  "version": 1,
+}
+`;

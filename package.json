@@ -1,0 +1,12 @@
+{
+  "name": "amplifygen3",
+  "private": true,
+  "description": "AWS Amplify Gen 3 monorepo. Each package family under packages/ is its own npm workspace with its own lockfile and release process.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "adapters:install": "npm -C packages/adapters/js ci",
+    "adapters:build": "npm -C packages/adapters/js run build",
+    "adapters:test": "npm -C packages/adapters/js test",
+    "adapters:check": "npm -C packages/adapters/js run check"
+  }
+}

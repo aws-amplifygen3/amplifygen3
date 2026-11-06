@@ -1,0 +1,91 @@
+// Validates the `.amplify` bundle emitted by the Nuxt integration fixture.
+// Run by the nuxt-integration workflow after the fixture build.
+//
+//   node scripts/output-tests/nuxt.mjs [amplifyDir]
+//
+// The fixture (packages/nuxt/test/fixtures/integration-test-fixture) exercises
+// immutable /_nuxt assets, routeRules redirects (307 /old-home, 301 /promo),
+// ISR (/products, s-maxage=60), SWR (/blog, s-maxage=300), a custom header
+// route (/headers), and a prerendered /about page.
+
+import * as fs from "node:fs";
+import * as path from "node:path";
+import {
+  resolveAmplifyDir,
+  loadManifest,
+  runSharedManifestChecks,
+  redirectTargets,
+  findRoute,
+  test,
+  assert,
+  finish,
+} from "./lib.mjs";
+
+const amplifyDir = resolveAmplifyDir();
+const manifest = loadManifest(amplifyDir);
+
+console.log(`nuxt .amplify output — ${amplifyDir}`);
+runSharedManifestChecks(manifest, amplifyDir);
+
+test("serves hashed Nuxt assets immutably (/_nuxt)", () => {
+  const staticRoute = findRoute(
+    manifest,
+    (r) => /_nuxt/.test(r.source) && r.target?.kind === "static",
+  );
+  assert(staticRoute, "no /_nuxt static route");
+  assert(
+    staticRoute.target.cacheControl?.includes("immutable"),
+    "/_nuxt should be immutable",
+  );
+});
+
+test("emits the routeRules redirects (307 /old-home, 301 /promo)", () => {
+  const redirects = redirectTargets(manifest);
+  assert(
+    redirects.some((r) => r.code === 307 && r.uri === "/"),
+    "missing 307 redirect to /",
+  );
+  assert(
+    redirects.some((r) => r.code === 301 && r.uri === "/products/1"),
+    "missing 301 redirect to /products/1",
+  );
+});
+
+test("applies ISR cache-control to /products (isr: 60)", () => {
+  const products = findRoute(manifest, (r) => /products/.test(r.source));
+  assert(products, "no /products route");
+  assert(
+    products.headers?.["cache-control"]?.includes("s-maxage=60"),
+    "/products should carry s-maxage=60",
+  );
+});
+
+test("applies SWR cache-control to /blog (swr: 300)", () => {
+  const blog = findRoute(manifest, (r) => /\^\/blog\$/.test(r.source));
+  assert(blog, "no /blog route");
+  assert(
+    blog.headers?.["cache-control"]?.includes("s-maxage=300"),
+    "/blog should carry s-maxage=300",
+  );
+});
+
+test("attaches the custom header to /headers", () => {
+  const headers = findRoute(manifest, (r) => /headers/.test(r.source));
+  assert(headers, "no /headers route");
+  assert(
+    headers.headers?.["x-fixture-header"] === "nuxt",
+    "/headers should carry x-fixture-header: nuxt",
+  );
+});
+
+test("prerenders /about as a static asset", () => {
+  const aboutHtml = path.join(
+    amplifyDir,
+    manifest.staticAssets,
+    "about",
+    "index.html",
+  );
+  assert(fs.existsSync(aboutHtml), `/about not prerendered: ${aboutHtml}`);
+});
+
+finish("nuxt");

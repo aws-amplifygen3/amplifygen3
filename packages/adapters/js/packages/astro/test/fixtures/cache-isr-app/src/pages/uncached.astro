@@ -1,0 +1,16 @@
+---
+// On-demand rendered (SSR) route that does NOT opt into caching. The Amplify
+// cache provider must NOT emit cache-control or x-amplify-cache-tags headers for
+// responses that never call cache.set().
+export const prerender = false;
+
+import Layout from "../layouts/Layout.astro";
+
+const renderedAt = new Date().toISOString();
+---
+<Layout title="Uncached">
+  <h1>Uncached</h1>
+  <p>Server-rendered on demand without opting into caching.</p>
+  <p>Rendered at: {renderedAt}</p>
+  <a href="/">Home</a>
+</Layout>

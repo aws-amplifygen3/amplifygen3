@@ -1,0 +1,31 @@
+// https://nuxt.com/docs/api/configuration/nuxt-config
+export default defineNuxtConfig({
+  compatibilityDate: "2024-11-01",
+  nitro: {
+    // The Amplify Nuxt adapter is a published npm package exposing its Nitro
+    // preset at the `nitro.config` subpath. `nuxt build` runs the preset,
+    // whose `compiled` hook emits `.amplify/deployment-manifest.json`.
+    preset: "@aws-amplifygen3/adapter-nuxt/nitro.config",
+
+    // Statically prerendered page. The Amplify preset detects prerendered pages
+    // from nitro.prerender.routes (it deliberately does not honor
+    // routeRules.*.prerender).
+    prerender: {
+      routes: ["/about"],
+    },
+  },
+  routeRules: {
+    // ISR: revalidate every 60s -> s-maxage=60 edge Cache-Control.
+    "/products/**": { isr: 60 },
+    // SWR: stale-while-revalidate caching for the blog index.
+    "/blog": { swr: 300 },
+    // Redirect: 307 to another route -> redirect route target.
+    "/old-home": { redirect: "/" },
+    "/promo": { redirect: { to: "/products/1", statusCode: 301 } },
+    // Custom response headers -> header route.
+    "/headers": { headers: { "x-fixture-header": "nuxt" } },
+  },
+  app: {
+    baseURL: "/",
+  },
+});

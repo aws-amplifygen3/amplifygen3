@@ -1,0 +1,611 @@
+import { describe, it, expect } from "vitest";
+import { ManifestGenerator } from "../src/manifest-generator.js";
+import { validateHostingManifest } from "@aws-amplifygen3/deployment-manifest";
+import type {
+  NuxtBuildInfo,
+  NitroConfig,
+  PrerenderedPage,
+} from "../src/types.js";
+
+function createBuildInfo(
+  overrides: Partial<NuxtBuildInfo> = {},
+): NuxtBuildInfo {
+  return {
+    outputDir: "/app/.output",
+    publicDir: "/app/.output/public",
+    serverDir: "/app/.output/server",
+    hasSSR: true,
+    nuxtVersion: "3.14.0",
+    nitroConfig: {
+      routeRules: {},
+      baseURL: "/",
+      publicAssets: [],
+      preset: "node-server",
+    },
+    prerenderedPages: [],
+    serverRoutes: [],
+    hasIPXImageOptimization: false,
+    ...overrides,
+  };
+}
+
+describe("ManifestGenerator", () => {
+  describe("server handler routes", () => {
+    it("sends server/api handlers to the compute ahead of a /** headers rule", () => {
+      const manifest = new ManifestGenerator(
+        createBuildInfo({
+          serverRoutes: ["/api/delivery-fee", "/api/time", "/**"],
+          nitroConfig: {
+            routeRules: { "/**": { headers: { "x-custom": "1" } } },
+            baseURL: "/",
+            publicAssets: [],
+            preset: "node-server",
+          },
+        }),
+      ).generate();
+      const first = manifest.routes.findIndex((r) =>
+        new RegExp(r.source).test("/api/delivery-fee"),
+      );
+      expect(first).toBeGreaterThan(-1);
+      expect(manifest.routes[first].target).toEqual({
+        kind: "compute",
+        computeName: "default",
+      });
+      // The catch-all handler route is not emitted; the headers rule still is.
+      expect(
+        manifest.routes.filter((r) => r.target.kind === "compute").length,
+      ).toBe(2);
+      expect(manifest.routes.some((r) => r.headers?.["x-custom"] === "1")).toBe(
+        true,
+      );
+    });
+  });
+
+  describe("SSR manifest generation", () => {
+    it("should generate a valid manifest with correct route ordering", () => {
+      const buildInfo = createBuildInfo({
+        prerenderedPages: [
+          { routePath: "/about", htmlPath: "about.html" },
+          { routePath: "/404", htmlPath: "404.html" },
+        ],
+      });
+
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      expect(manifest.version).toBe(1);
+      expect(manifest.staticAssets).toBe("static");
+      expect(manifest.routes.length).toBeGreaterThanOrEqual(3);
+
+      // Route ordering: _nuxt → prerendered → error → catch-all
+      const sources = manifest.routes.map((r) => r.source);
+      const nuxtIdx = sources.findIndex((s) => s.includes("_nuxt"));
+      const aboutIdx = sources.findIndex((s) => s.includes("about"));
+      const errorIdx = sources.findIndex((s) => s.includes("404"));
+      const catchAllIdx = sources.length - 1;
+
+      expect(nuxtIdx).toBe(0);
+      expect(aboutIdx).toBeGreaterThan(nuxtIdx);
+      expect(errorIdx).toBeGreaterThan(aboutIdx);
+      expect(catchAllIdx).toBeGreaterThan(errorIdx);
+    });
+
+    it("should include compute entry for SSR builds", () => {
+      const generator = new ManifestGenerator(createBuildInfo());
+      const manifest = generator.generate();
+
+      expect(manifest.compute).toEqual({
+        default: {
+          runtime: "NodeJs-24.x",
+          directory: "compute/default",
+          entrypoint: "index.js",
+        },
+      });
+    });
+  });
+
+  describe("static-only manifest generation", () => {
+    it("should generate manifest with no compute entries", () => {
+      const buildInfo = createBuildInfo({ hasSSR: false });
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      expect(manifest.compute).toEqual({});
+    });
+
+    it("should use static fallback for catch-all route", () => {
+      const buildInfo = createBuildInfo({ hasSSR: false });
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      const catchAll = manifest.routes[manifest.routes.length - 1];
+      expect(catchAll.fallback).toEqual({ kind: "static" });
+    });
+
+    it("should use static fallback for prerendered pages", () => {
+      const buildInfo = createBuildInfo({
+        hasSSR: false,
+        prerenderedPages: [{ routePath: "/about", htmlPath: "about.html" }],
+      });
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      const aboutRoute = manifest.routes.find((r) =>
+        r.source.includes("about"),
+      );
+      expect(aboutRoute?.fallback).toEqual({ kind: "static" });
+    });
+  });
+
+  describe("_nuxt/* route", () => {
+    it("should have immutable cache-control", () => {
+      const generator = new ManifestGenerator(createBuildInfo());
+      const manifest = generator.generate();
+
+      const nuxtRoute = manifest.routes[0];
+      expect(nuxtRoute.source).toBe("^/_nuxt(/.*)?$");
+      expect(nuxtRoute.target).toEqual({
+        kind: "static",
+        cacheControl: "public, max-age=31536000, immutable",
+      });
+      expect(nuxtRoute.fallback).toEqual({ kind: "static" });
+    });
+  });
+
+  describe("prerendered page routes", () => {
+    it("should generate routes with compute fallback for SSR builds", () => {
+      const buildInfo = createBuildInfo({
+        prerenderedPages: [
+          { routePath: "/about", htmlPath: "about.html" },
+          { routePath: "/contact", htmlPath: "contact.html" },
+        ],
+      });
+
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      const aboutRoute = manifest.routes.find((r) =>
+        r.source.includes("about"),
+      );
+      expect(aboutRoute).toBeDefined();
+      expect(aboutRoute!.target).toEqual({
+        kind: "static",
+        cacheControl: "public, max-age=3600",
+      });
+      expect(aboutRoute!.fallback).toEqual({
+        kind: "compute",
+        computeName: "default",
+      });
+
+      const contactRoute = manifest.routes.find((r) =>
+        r.source.includes("contact"),
+      );
+      expect(contactRoute).toBeDefined();
+      expect(contactRoute!.target).toEqual({
+        kind: "static",
+        cacheControl: "public, max-age=3600",
+      });
+    });
+
+    it("should not generate separate routes for error pages in prerendered section", () => {
+      const buildInfo = createBuildInfo({
+        prerenderedPages: [
+          { routePath: "/about", htmlPath: "about.html" },
+          { routePath: "/404", htmlPath: "404.html" },
+          { routePath: "/500", htmlPath: "500.html" },
+        ],
+      });
+
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      // Error pages should appear in the error section, not prerendered section
+      // Find routes between _nuxt and error routes
+      const prerenderedRoutes = manifest.routes.filter(
+        (r) =>
+          r.target &&
+          "cacheControl" in r.target &&
+          r.target.cacheControl === "public, max-age=3600",
+      );
+      // Only /about should be in prerendered, not 404/500
+      expect(prerenderedRoutes).toHaveLength(1);
+      expect(prerenderedRoutes[0].source).toContain("about");
+    });
+  });
+
+  describe("error page routes", () => {
+    it("should generate 404 route with statusCode 404 and static target", () => {
+      const buildInfo = createBuildInfo({
+        prerenderedPages: [{ routePath: "/404", htmlPath: "404.html" }],
+      });
+
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      const errorRoute = manifest.routes.find((r) => r.statusCode === 404);
+      expect(errorRoute).toBeDefined();
+      expect(errorRoute!.source).toBe("^/404\\.html$");
+      expect(errorRoute!.target).toEqual({ kind: "static" });
+      expect(errorRoute!.statusCode).toBe(404);
+    });
+
+    it("should generate 500 route with statusCode 500 and static target", () => {
+      const buildInfo = createBuildInfo({
+        prerenderedPages: [{ routePath: "/500", htmlPath: "500.html" }],
+      });
+
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      const errorRoute = manifest.routes.find((r) => r.statusCode === 500);
+      expect(errorRoute).toBeDefined();
+      expect(errorRoute!.source).toBe("^/500\\.html$");
+      expect(errorRoute!.target).toEqual({ kind: "static" });
+      expect(errorRoute!.statusCode).toBe(500);
+    });
+
+    it("should not generate error routes when no error pages exist", () => {
+      const buildInfo = createBuildInfo({ prerenderedPages: [] });
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      const errorRoutes = manifest.routes.filter(
+        (r) => r.statusCode !== undefined,
+      );
+      expect(errorRoutes).toHaveLength(0);
+    });
+
+    it("should place error routes after prerendered routes and before catch-all", () => {
+      const buildInfo = createBuildInfo({
+        prerenderedPages: [
+          { routePath: "/about", htmlPath: "about.html" },
+          { routePath: "/404", htmlPath: "404.html" },
+          { routePath: "/500", htmlPath: "500.html" },
+        ],
+      });
+
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      const sources = manifest.routes.map((r) => r.source);
+      const aboutIdx = sources.findIndex((s) => s.includes("about"));
+      const error404Idx = sources.findIndex((s) => s.includes("404"));
+      const error500Idx = sources.findIndex((s) => s.includes("500"));
+      const catchAllIdx = sources.length - 1;
+
+      expect(error404Idx).toBeGreaterThan(aboutIdx);
+      expect(error500Idx).toBeGreaterThan(aboutIdx);
+      expect(catchAllIdx).toBeGreaterThan(error404Idx);
+      expect(catchAllIdx).toBeGreaterThan(error500Idx);
+    });
+  });
+
+  describe("catch-all route", () => {
+    it("should be the last route", () => {
+      const buildInfo = createBuildInfo({
+        prerenderedPages: [
+          { routePath: "/about", htmlPath: "about.html" },
+          { routePath: "/404", htmlPath: "404.html" },
+        ],
+      });
+
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      const lastRoute = manifest.routes[manifest.routes.length - 1];
+      expect(lastRoute.source).toBe("^(/.*)?$");
+    });
+
+    it("should have compute fallback for SSR builds", () => {
+      const generator = new ManifestGenerator(
+        createBuildInfo({ hasSSR: true }),
+      );
+      const manifest = generator.generate();
+
+      const lastRoute = manifest.routes[manifest.routes.length - 1];
+      expect(lastRoute.target).toEqual({ kind: "static" });
+      expect(lastRoute.fallback).toEqual({
+        kind: "compute",
+        computeName: "default",
+      });
+    });
+
+    it("should have static fallback for static-only builds", () => {
+      const generator = new ManifestGenerator(
+        createBuildInfo({ hasSSR: false }),
+      );
+      const manifest = generator.generate();
+
+      const lastRoute = manifest.routes[manifest.routes.length - 1];
+      expect(lastRoute.target).toEqual({ kind: "static" });
+      expect(lastRoute.fallback).toEqual({ kind: "static" });
+    });
+  });
+
+  describe("baseURL prepending", () => {
+    it("should prepend baseURL to all routes", () => {
+      const buildInfo = createBuildInfo({
+        nitroConfig: {
+          routeRules: {},
+          baseURL: "/app",
+          publicAssets: [],
+          preset: "node-server",
+        },
+        prerenderedPages: [{ routePath: "/about", htmlPath: "about.html" }],
+      });
+
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      // _nuxt route should have baseURL
+      expect(manifest.routes[0].source).toBe("^/app/_nuxt(/.*)?$");
+
+      // Prerendered route should have baseURL
+      const aboutRoute = manifest.routes.find((r) =>
+        r.source.includes("about"),
+      );
+      expect(aboutRoute!.source).toBe("^/app/about$");
+
+      // Catch-all should have baseURL
+      const lastRoute = manifest.routes[manifest.routes.length - 1];
+      expect(lastRoute.source).toBe("^/app(/.*)?$");
+    });
+
+    it("should not double-prepend when baseURL is /", () => {
+      const buildInfo = createBuildInfo({
+        nitroConfig: {
+          routeRules: {},
+          baseURL: "/",
+          publicAssets: [],
+          preset: "node-server",
+        },
+      });
+
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      expect(manifest.routes[0].source).toBe("^/_nuxt(/.*)?$");
+    });
+  });
+
+  describe("IPX image optimization", () => {
+    it("should generate IPX route when detected", () => {
+      const buildInfo = createBuildInfo({
+        hasIPXImageOptimization: true,
+        imageConfig: {
+          provider: "ipx",
+          sizes: [320, 640, 1024],
+          formats: ["webp", "jpeg"],
+          remotePatterns: [{ hostname: "example.com" }],
+        },
+      });
+
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      // IPX route should be second (after _nuxt)
+      const ipxRoute = manifest.routes[1];
+      expect(ipxRoute.source).toBe("^/_ipx(/.*)?$");
+      expect(ipxRoute.target).toEqual({ kind: "imageOptimization" });
+      expect(ipxRoute.fallback).toEqual({
+        kind: "compute",
+        computeName: "default",
+      });
+    });
+
+    it("should generate imageSettings when IPX is detected", () => {
+      const buildInfo = createBuildInfo({
+        hasIPXImageOptimization: true,
+        imageConfig: {
+          provider: "ipx",
+          sizes: [320, 640, 1024],
+          formats: ["webp", "jpeg"],
+          remotePatterns: [
+            {
+              protocol: "https",
+              hostname: "example.com",
+              pathname: "/images/**",
+            },
+          ],
+        },
+      });
+
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      expect(manifest.imageSettings).toBeDefined();
+      expect(manifest.imageSettings!.sizes).toEqual([320, 640, 1024]);
+      expect(manifest.imageSettings!.formats).toEqual(["webp", "jpeg"]);
+      expect(manifest.imageSettings!.domains).toEqual([]);
+      expect(manifest.imageSettings!.remotePatterns).toEqual([
+        { protocol: "https", hostname: "example.com", pathname: "/images/**" },
+      ]);
+      expect(manifest.imageSettings!.minimumCacheTTL).toBe(60);
+      expect(manifest.imageSettings!.dangerouslyAllowSVG).toBe(false);
+    });
+
+    it("should not generate imageSettings when IPX is not detected", () => {
+      const generator = new ManifestGenerator(createBuildInfo());
+      const manifest = generator.generate();
+
+      expect(manifest.imageSettings).toBeUndefined();
+    });
+
+    it("should not generate IPX route when not detected", () => {
+      const generator = new ManifestGenerator(createBuildInfo());
+      const manifest = generator.generate();
+
+      const ipxRoute = manifest.routes.find((r) => r.source.includes("_ipx"));
+      expect(ipxRoute).toBeUndefined();
+    });
+
+    it("should place IPX route after _nuxt and before route rules", () => {
+      const buildInfo = createBuildInfo({
+        hasIPXImageOptimization: true,
+        imageConfig: {
+          provider: "ipx",
+          sizes: [320],
+          formats: ["webp"],
+          remotePatterns: [],
+        },
+        nitroConfig: {
+          routeRules: { "/api/**": { cors: true } },
+          baseURL: "/",
+          publicAssets: [],
+          preset: "node-server",
+        },
+      });
+
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      const sources = manifest.routes.map((r) => r.source);
+      expect(sources[0]).toContain("_nuxt");
+      expect(sources[1]).toContain("_ipx");
+      // CORS route from route rules should come after IPX
+      const corsIdx = sources.findIndex((s) => s.includes("api"));
+      expect(corsIdx).toBeGreaterThan(1);
+    });
+  });
+
+  describe("CDN URL adjustment", () => {
+    it("should adjust _nuxt route pattern when cdnURL is set", () => {
+      const buildInfo = createBuildInfo({
+        nitroConfig: {
+          routeRules: {},
+          baseURL: "/",
+          publicAssets: [],
+          preset: "node-server",
+          cdnURL: "https://cdn.example.com",
+        },
+      });
+
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      const nuxtRoute = manifest.routes[0];
+      expect(nuxtRoute.source).toBe(
+        "^https://cdn\\.example\\.com/_nuxt(/.*)?$",
+      );
+    });
+
+    it("should handle cdnURL with trailing slash", () => {
+      const buildInfo = createBuildInfo({
+        nitroConfig: {
+          routeRules: {},
+          baseURL: "/",
+          publicAssets: [],
+          preset: "node-server",
+          cdnURL: "https://cdn.example.com/",
+        },
+      });
+
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      const nuxtRoute = manifest.routes[0];
+      expect(nuxtRoute.source).toBe(
+        "^https://cdn\\.example\\.com/_nuxt(/.*)?$",
+      );
+    });
+
+    it("should use default _nuxt path when cdnURL is not set", () => {
+      const generator = new ManifestGenerator(createBuildInfo());
+      const manifest = generator.generate();
+
+      const nuxtRoute = manifest.routes[0];
+      expect(nuxtRoute.source).toBe("^/_nuxt(/.*)?$");
+    });
+  });
+
+  describe("route-rule integration", () => {
+    it("should include route-rule-derived routes between IPX and prerendered routes", () => {
+      const buildInfo = createBuildInfo({
+        nitroConfig: {
+          routeRules: {
+            "/old-page": { redirect: { to: "/new-page", statusCode: 301 } },
+            "/api/**": { cors: true },
+          },
+          baseURL: "/",
+          publicAssets: [],
+          preset: "node-server",
+        },
+        prerenderedPages: [{ routePath: "/about", htmlPath: "about.html" }],
+      });
+
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      const sources = manifest.routes.map((r) => r.source);
+      const nuxtIdx = 0;
+      const redirectIdx = sources.findIndex((s) => s.includes("old-page"));
+      const corsIdx = sources.findIndex((s) => s.includes("api"));
+      const aboutIdx = sources.findIndex((s) => s.includes("about"));
+
+      expect(redirectIdx).toBeGreaterThan(nuxtIdx);
+      expect(corsIdx).toBeGreaterThan(nuxtIdx);
+      expect(aboutIdx).toBeGreaterThan(redirectIdx);
+      expect(aboutIdx).toBeGreaterThan(corsIdx);
+    });
+  });
+
+  describe("manifest validation", () => {
+    it("should produce a manifest that validates against validateHostingManifest for SSR", () => {
+      const buildInfo = createBuildInfo({
+        prerenderedPages: [
+          { routePath: "/about", htmlPath: "about.html" },
+          { routePath: "/404", htmlPath: "404.html" },
+          { routePath: "/500", htmlPath: "500.html" },
+        ],
+      });
+
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      // Should not throw
+      expect(() => validateHostingManifest(manifest)).not.toThrow();
+    });
+
+    it("should produce a manifest that validates for static-only builds", () => {
+      const buildInfo = createBuildInfo({ hasSSR: false });
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      expect(() => validateHostingManifest(manifest)).not.toThrow();
+    });
+
+    it("should produce a manifest that validates with IPX image settings", () => {
+      const buildInfo = createBuildInfo({
+        hasIPXImageOptimization: true,
+        imageConfig: {
+          provider: "ipx",
+          sizes: [320, 640, 1024],
+          formats: ["webp", "jpeg"],
+          remotePatterns: [{ hostname: "example.com" }],
+        },
+      });
+
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      expect(() => validateHostingManifest(manifest)).not.toThrow();
+    });
+
+    it("should produce a manifest that validates with baseURL", () => {
+      const buildInfo = createBuildInfo({
+        nitroConfig: {
+          routeRules: {},
+          baseURL: "/app",
+          publicAssets: [],
+          preset: "node-server",
+        },
+        prerenderedPages: [{ routePath: "/about", htmlPath: "about.html" }],
+      });
+
+      const generator = new ManifestGenerator(buildInfo);
+      const manifest = generator.generate();
+
+      expect(() => validateHostingManifest(manifest)).not.toThrow();
+    });
+  });
+});

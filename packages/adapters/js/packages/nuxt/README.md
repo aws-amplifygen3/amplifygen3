@@ -1,0 +1,78 @@
+# @aws-amplifygen3/adapter-nuxt
+
+Nuxt adapter for AWS Amplify hosting, delivered as a Nitro preset. Running
+`nuxt build` with the preset emits a deployable `.amplify/` bundle: a
+deployment manifest, the server compute, and static assets.
+
+## Install
+
+```bash
+npm install -D @aws-amplifygen3/adapter-nuxt
+```
+
+Requires `@nuxt/kit` 4.
+
+## Usage
+
+```ts
+// nuxt.config.ts
+export default defineNuxtConfig({
+  nitro: {
+    preset: "@aws-amplifygen3/adapter-nuxt/nitro.config",
+  },
+});
+```
+
+Then run `nuxt build`. Output lands in `.amplify/`:
+
+- `deployment-manifest.json` — routes, compute configuration, static assets
+- `static/` — prerendered pages and client assets
+- `compute/default/` — the Nitro server
+
+## Route rules
+
+Nitro route rules map onto the manifest:
+
+| `routeRules` entry             | Result                                     |
+| ------------------------------ | ------------------------------------------ |
+| `{ isr: 60 }` / `{ swr: 300 }` | Edge cache headers on the compute response |
+| `{ redirect: "/target" }`      | Redirect route (307, or the given status)  |
+| `{ headers: { ... } }`         | Response headers on the route              |
+| `nitro.prerender.routes`       | Static routes                              |
+
+Prerendering is driven by `nitro.prerender.routes`; `routeRules.*.prerender` is
+not honored.
+
+## Image optimization
+
+The package also ships a Nuxt module that points `@nuxt/image` at Amplify's
+image optimizer for the built-in providers. Add it if your app uses
+`@nuxt/image`:
+
+```ts
+export default defineNuxtConfig({
+  modules: ["@aws-amplifygen3/adapter-nuxt/module"],
+  amplify: {
+    // baseURL: "/_ipx",   // optional: endpoint the optimizer serves from
+    // enabled: false,     // opt out and keep your own provider
+  },
+});
+```
+
+Apps that configure their own image provider are left untouched.
+
+## Package contents
+
+The published package is compiled JavaScript with type declarations, plus the
+TypeScript sources under `src/runtime/`. Those are shipped on purpose: the
+Nitro preset points its `entry` at `src/runtime/proxy-entrypoint.ts`, and
+Nitro's own rollup build compiles it into your app's server output. They are
+written in plain JavaScript syntax so that build needs no TypeScript transform.
+
+## Development
+
+```bash
+npm run build
+npm test
+npm run test:integration  # scaffolds a real Nuxt app; needs network access
+```

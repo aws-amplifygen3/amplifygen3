@@ -1,0 +1,68 @@
+name: release
+
+# Publishes to npm from pending changesets. On every push to main the
+# changesets action either opens/updates a "Version Packages" pull request
+# (bumping versions and writing each package's CHANGELOG.md) or, when that pull
+# request has been merged, publishes the bumped packages.
+#
+# NPM_TOKEN is a granular access token scoped to the @aws-amplifygen3 packages
+# only, created on the team's shared npm account.
+
+# Disabled until the packages move to public npm: the job below publishes to
+# registry.npmjs.org on every push to main. Re-enable by restoring the push
+# trigger and adding NPM_TOKEN.
+on:
+  # push:
+  #    branches: [main]
+  workflow_dispatch:
+
+concurrency: ${{ github.workflow }}-${{ github.ref }}
+
+permissions:
+  contents: write
+  pull-requests: write
+  # id-token: write is needed only to mint the OIDC token for npm provenance.
+  # Grant it together with NPM_CONFIG_PROVENANCE below; see that comment.
+
+defaults:
+  run:
+    working-directory: packages/adapters/js
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/adapters/js/package-lock.json
+          registry-url: https://registry.npmjs.org
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm test
+      # posttest packed every publishable workspace for real and wrote the
+      # manifest — but only because the CI gate recognised this environment. If
+      # it ever stops doing so, the tarballs quietly do not appear while the
+      # tests still pass; fail here, naming the cause, instead of at publish.
+      # This is also the proof that every tarball assembles: no package has a
+      # prepublishOnly build, so `changeset publish` ships dist/ as tested.
+      - run: test -f build/registry-tarballs/manifest.json || { echo "posttest did not emit build/registry-tarballs/manifest.json"; exit 1; }
+      - name: Version or publish
+        uses: changesets/action@v1
+        with:
+          cwd: packages/adapters/js
+          version: npm run version
+          publish: npm run release
+          commit: "chore: version packages"
+          title: "chore: version packages"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          # Provenance needs a `repository` field in every published
+          # package.json that points at this repository. Once those fields
+          # are in place, set NPM_CONFIG_PROVENANCE: true here and grant
+          # `id-token: write` under `permissions` above, in the same change.

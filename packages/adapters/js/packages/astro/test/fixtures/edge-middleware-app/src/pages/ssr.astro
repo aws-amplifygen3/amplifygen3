@@ -1,0 +1,8 @@
+---
+export const prerender = false;
+const { stamp, chain } = Astro.locals;
+const auth = Astro.request.headers.get("x-auth") ?? "none";
+// The signed locals transport must not survive into application code.
+const leaked = Astro.request.headers.get("x-amplify-astro-locals") ? "LEAKED" : "clean";
+---
+<html><body>SSR stamp=[{stamp ?? "NO-LOCALS"}] chain=[{chain ?? "-"}] auth=[{auth}] transport=[{leaked}]</body></html>

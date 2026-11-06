@@ -1,0 +1,6 @@
+{
+  "name": "@aws-amplifygen3/image-ssr-app",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0"
+}

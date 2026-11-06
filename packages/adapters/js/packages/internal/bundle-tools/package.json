@@ -1,0 +1,28 @@
+{
+  "name": "@aws-amplifygen3/bundle-tools",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Build-time helpers shared by the adapters' bundle scripts: vendor a package and its dependencies, copying only their published files. Never published.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "clean": "rm -rf dist && rm -rf node_modules",
+    "build": "tsc -p tsconfig.json && npm run copy-probe",
+    "watch": "npm run copy-probe && tsc -w -p tsconfig.json",
+    "test": "vitest run",
+    "copy-probe": "mkdir -p dist && cp src/verify-outside-workspace.probe.mjs dist/"
+  },
+  "devDependencies": {
+    "typescript": "~5.4.5",
+    "vitest": "^2.1.0"
+  }
+}

@@ -1,0 +1,24 @@
+---
+// On-demand rendered (SSR) route opting into caching via Astro.cache.set().
+// Because this app declares its own cache.provider, these directives flow
+// through the customer's provider rather than the Amplify provider.
+export const prerender = false;
+
+import Layout from "../../layouts/Layout.astro";
+
+const { id } = Astro.params;
+
+Astro.cache.set({
+  maxAge: 60,
+  swr: 600,
+  tags: ["products", `product:${id}`],
+});
+
+const renderedAt = new Date().toISOString();
+---
+<Layout title={`Product ${id}`}>
+  <h1>Product {id}</h1>
+  <p>Server-rendered on demand and cached via Astro.cache.set().</p>
+  <p>Rendered at: {renderedAt}</p>
+  <a href="/">Home</a>
+</Layout>

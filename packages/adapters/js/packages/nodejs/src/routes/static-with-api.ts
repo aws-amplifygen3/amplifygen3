@@ -1,0 +1,159 @@
+import { assertValidRegex } from "@aws-amplifygen3/deployment-manifest/regex";
+import type { RouteConfiguration } from "@aws-amplifygen3/deployment-manifest";
+
+import type { NormalizedServer } from "../types.js";
+import { normalizePrefix, RoutePrefixError } from "./prefix.js";
+
+export { RoutePrefixError } from "./prefix.js";
+
+const ROOT_PREFIX = "/";
+const STATIC_CATCH_ALL_SOURCE = "^/.*$";
+const REGEX_METACHARACTERS = /[.*+?^${}()|[\]\\]/g;
+
+/**
+ * A declared route prefix that the compute routes place ahead of the static
+ * catch-all. Because matching is first-match-wins, every entry here takes
+ * precedence over static assets at or beneath `prefix`. `assertStaticNotShadowed`
+ * consumes this list to reject without re-deriving prefix semantics.
+ */
+export interface StaticShadowingPrefix {
+  declaredPrefix: string;
+  prefix: string;
+  source: string;
+  shadowsEntireStaticTree: boolean;
+}
+
+function escapeRegex(literal: string): string {
+  return literal.replace(REGEX_METACHARACTERS, "\\$&");
+}
+
+function isAncestorPrefix(candidate: string, descendant: string): boolean {
+  if (candidate === descendant) {
+    return false;
+  }
+  if (candidate === ROOT_PREFIX) {
+    return true;
+  }
+  return descendant.startsWith(`${candidate}/`);
+}
+
+function prefixToSource(prefix: string): string {
+  if (prefix === ROOT_PREFIX) {
+    return STATIC_CATCH_ALL_SOURCE;
+  }
+  return `^${escapeRegex(prefix)}(?:/.*)?$`;
+}
+
+interface NormalizedPrefix {
+  declaredPrefix: string;
+  prefix: string;
+}
+
+function assertNoPrefixConflicts(
+  computeName: string,
+  entries: readonly NormalizedPrefix[],
+): void {
+  for (const [index, left] of entries.entries()) {
+    for (const right of entries.slice(index + 1)) {
+      if (left.prefix === right.prefix) {
+        throw new RoutePrefixError(
+          `Server "${computeName}": route prefixes "${left.declaredPrefix}" and "${right.declaredPrefix}" both resolve to "${left.prefix}". Declare each prefix once.`,
+        );
+      }
+
+      if (isAncestorPrefix(left.prefix, right.prefix)) {
+        throw new RoutePrefixError(
+          `Server "${computeName}": route prefix "${left.declaredPrefix}" already matches every path beneath it, so nested prefix "${right.declaredPrefix}" is unreachable. Remove one of them.`,
+        );
+      }
+
+      if (isAncestorPrefix(right.prefix, left.prefix)) {
+        throw new RoutePrefixError(
+          `Server "${computeName}": route prefix "${right.declaredPrefix}" already matches every path beneath it, so nested prefix "${left.declaredPrefix}" is unreachable. Remove one of them.`,
+        );
+      }
+    }
+  }
+}
+
+/**
+ * Machine-readable view of the prefixes that take precedence over static
+ * assets. Validation and conflict detection are identical to
+ * `buildStaticWithApiRoutes`, so a caller that only needs to warn does not
+ * have to build routes first.
+ */
+export function listStaticShadowingPrefixes(
+  server: NormalizedServer,
+): StaticShadowingPrefix[] {
+  const normalized = server.routePrefixes.map((declaredPrefix) => ({
+    declaredPrefix,
+    prefix: normalizePrefix(server.computeName, declaredPrefix),
+  }));
+
+  assertNoPrefixConflicts(server.computeName, normalized);
+
+  return normalized.map(({ declaredPrefix, prefix }) => ({
+    declaredPrefix,
+    prefix,
+    source: prefixToSource(prefix),
+    shadowsEntireStaticTree: prefix === ROOT_PREFIX,
+  }));
+}
+
+/**
+ * Compute routes for one API server's declared prefixes, in declaration order.
+ *
+ * No static fallback is appended, so this is the half a caller uses when it owns
+ * its own static route: the returned routes must be inserted ahead of it,
+ * because route matching is first-match-wins, both in hosting and in the local
+ * emulator.
+ * The request path is never rewritten — the customer server receives
+ * `/api/users` exactly as the client sent it.
+ */
+export function buildApiPrefixRoutes(
+  server: NormalizedServer,
+): RouteConfiguration[] {
+  const routes: RouteConfiguration[] = listStaticShadowingPrefixes(server).map(
+    ({ source }) => ({
+      source,
+      target: { kind: "compute", computeName: server.computeName },
+      fallback: { kind: "compute", computeName: server.computeName },
+    }),
+  );
+
+  for (const route of routes) {
+    assertValidRegex(route.source);
+  }
+
+  return routes;
+}
+
+/**
+ * Compose the routes for a static site that is fronted by one API server.
+ *
+ * The prefix routes come from `buildApiPrefixRoutes`, so a caller that composes
+ * its own static route and a caller that wants the whole set share one
+ * definition of prefix semantics and ordering.
+ */
+export function buildStaticWithApiRoutes(
+  server: NormalizedServer,
+  staticAssetsDir: string,
+): RouteConfiguration[] {
+  if (staticAssetsDir.trim().length === 0) {
+    throw new RoutePrefixError(
+      `Server "${server.computeName}": staticAssetsDir must name the static output directory; "" is the platform's no-static-assets sentinel and cannot back a static route.`,
+    );
+  }
+
+  const routes = buildApiPrefixRoutes(server);
+
+  routes.push({
+    source: STATIC_CATCH_ALL_SOURCE,
+    target: { kind: "static" },
+    fallback: { kind: "static" },
+  });
+
+  assertValidRegex(STATIC_CATCH_ALL_SOURCE);
+
+  return routes;
+}

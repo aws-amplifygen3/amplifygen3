@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.amplify/
+package-lock.json
+.astro/

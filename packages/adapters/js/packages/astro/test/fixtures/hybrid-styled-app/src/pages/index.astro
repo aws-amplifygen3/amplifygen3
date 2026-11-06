@@ -1,0 +1,12 @@
+---
+export const prerender = true;
+
+import Layout from "../layouts/Layout.astro";
+import Counter from "../components/Counter";
+---
+<Layout title="Home">
+  <h1>Home</h1>
+  <p>Hybrid Astro app with styled pages — this page is pre-rendered.</p>
+  <Counter client:load />
+  <a href="/about">About</a>
+</Layout>

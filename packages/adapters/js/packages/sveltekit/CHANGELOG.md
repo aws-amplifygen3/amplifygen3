@@ -1,0 +1,37 @@
+# @aws-amplifygen3/adapter-sveltekit
+
+## 0.1.5
+
+### Patch Changes
+
+- 5a7c89c: Prerendered pages load again; 0.1.4 returned 404 for every one. The router resolves a rewrite target against the routes again, so the page file (`/about.html`, `/faq/index.html`) fell to the compute catch-all, and SvelteKit's server has no route for a prerendered page. Each page file now has a static route of its own ahead of the catch-all.
+
+## 0.1.4
+
+### Patch Changes
+
+- cbe6573: Prerendered pages are routed as a rewrite to the file SvelteKit wrote (`/about` → `/about.html`, `/faq` → `/faq/index.html`) with the compute as fallback. They were `static` routes on the page URL, and a static target cannot map a URL to a differently named file, so every prerendered page returned 404 from the edge and fell through to the compute. Prerendered endpoints such as `sitemap.xml`, whose URL is their file, keep their static route.
+
+## 0.1.3
+
+### Patch Changes
+
+- Bundled `@aws-amplifygen3/deployment-manifest` 0.1.1 and `@aws-amplifygen3/nodejs-server-runtime` 0.1.1 (the published 0.1.2 carried 0.1.0).
+
+## 0.1.2
+
+### Patch Changes
+
+- 7a0d33b: Paths the prerender crawler reached that answered with a redirect — for example a cookie-gated `/account` that a `handle` hook sends to `/login` — are no longer emitted as static routes. SvelteKit lists them in `prerendered.paths` and writes only a `<meta refresh>` stub for each, so they were served as `public, max-age=3600` static files and the compute, and with it the gate, never ran for that URL. Such paths now fall through to the compute catch-all and their stub files are removed from the static output. Prerendered pages and prerendered endpoints (`sitemap.xml`, feeds) keep their static routes.
+
+## 0.1.1
+
+### Patch Changes
+
+- 99df4e9: Requests now carry the public host and scheme the client used. The Node.js launcher sets `Host` from `X-Forwarded-Host`, and the Astro and SvelteKit runtimes build the request URL from `X-Forwarded-Proto` and `X-Forwarded-Host`, so absolute URLs and origin checks such as CSRF protection on form posts match the viewer's origin.
+
+## 0.1.0
+
+### Minor Changes
+
+- 98c956b: Initial public release of the AWS Amplify Gen 3 framework adapters.

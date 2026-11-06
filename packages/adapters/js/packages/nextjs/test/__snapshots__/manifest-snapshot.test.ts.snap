@@ -1,0 +1,151 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Hosting manifest snapshot (next16) > should produce a valid manifest structure (next@^16.2.0) 1`] = `
+{
+  "compute": {
+    "default": {
+      "directory": "compute/default",
+      "entrypoint": "index.js",
+      "runtime": "NodeJs-24.x",
+    },
+  },
+  "imageSettings": {
+    "dangerouslyAllowSVG": false,
+    "domains": [],
+    "formats": [
+      "image/webp",
+    ],
+    "minimumCacheTTL": 14400,
+    "remotePatterns": [],
+    "sizes": [
+      32,
+      48,
+      64,
+      96,
+      128,
+      256,
+      384,
+      640,
+      750,
+      828,
+      1080,
+      1200,
+      1920,
+      2048,
+      3840,
+    ],
+  },
+  "routes": [
+    {
+      "fallback": {
+        "kind": "static",
+      },
+      "source": "^(?:\\/((?:[^\\/]+?)(?:\\/(?:[^\\/]+?))*))\\/$",
+      "target": {
+        "kind": "redirect",
+        "statusCode": 308,
+        "targetUri": "/$1",
+      },
+    },
+    {
+      "fallback": {
+        "computeName": "default",
+        "kind": "compute",
+      },
+      "source": "^(?:\\/)(?:\\/$)?$",
+      "target": {
+        "cacheControl": "public, max-age=3600",
+        "kind": "rewrite",
+        "targetUri": "/index.html",
+      },
+    },
+    {
+      "fallback": {
+        "computeName": "default",
+        "kind": "compute",
+      },
+      "source": "^(?:\\/about)(?:\\/$)?$",
+      "target": {
+        "cacheControl": "public, max-age=3600",
+        "kind": "rewrite",
+        "targetUri": "/about.html",
+      },
+    },
+    {
+      "fallback": {
+        "kind": "static",
+      },
+      "source": "^(?:\\/about)\\/$",
+      "target": {
+        "kind": "redirect",
+        "statusCode": 308,
+        "targetUri": "/about",
+      },
+    },
+    {
+      "fallback": {
+        "kind": "static",
+      },
+      "source": "^(?:\\/api\\/hello)(?:\\/$)?$",
+      "target": {
+        "computeName": "default",
+        "kind": "compute",
+      },
+    },
+    {
+      "fallback": {
+        "kind": "static",
+      },
+      "source": "^(?:\\/isr)(?:\\/$)?$",
+      "target": {
+        "computeName": "default",
+        "kind": "compute",
+      },
+    },
+    {
+      "fallback": {
+        "kind": "static",
+      },
+      "source": "^(?:\\/isr)\\/$",
+      "target": {
+        "kind": "redirect",
+        "statusCode": 308,
+        "targetUri": "/isr",
+      },
+    },
+    {
+      "fallback": {
+        "computeName": "default",
+        "kind": "compute",
+      },
+      "source": "^/_next/image$",
+      "target": {
+        "kind": "imageOptimization",
+      },
+    },
+    {
+      "fallback": {
+        "kind": "static",
+      },
+      "source": "^/_next/static/.*$",
+      "target": {
+        "cacheControl": "public, max-age=31536000, immutable",
+        "kind": "static",
+      },
+    },
+    {
+      "fallback": {
+        "computeName": "default",
+        "kind": "compute",
+      },
+      "source": "^/.*$",
+      "target": {
+        "cacheControl": "public, max-age=3600",
+        "kind": "static",
+      },
+    },
+  ],
+  "staticAssets": "static",
+  "version": 1,
+}
+`;

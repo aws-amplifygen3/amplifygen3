@@ -1,0 +1,67 @@
+# @aws-amplifygen3/adapter-sveltekit
+
+SvelteKit adapter for AWS Amplify hosting. Running `vite build` with this
+adapter emits a deployable `.amplify/` bundle: a deployment manifest, the SSR
+compute server, and static assets.
+
+## Install
+
+```bash
+npm install -D @aws-amplifygen3/adapter-sveltekit
+```
+
+Requires `@sveltejs/kit` 2.
+
+## Usage
+
+```js
+// svelte.config.js
+import adapter from "@aws-amplifygen3/adapter-sveltekit";
+
+export default {
+  kit: {
+    adapter: adapter(),
+  },
+};
+```
+
+Then run `vite build`. Output lands in `.amplify/`:
+
+- `deployment-manifest.json` — routes, compute configuration, static assets
+- `static/` — prerendered pages and client assets
+- `compute/default/` — the SSR server bundle
+
+## Options
+
+```js
+adapter({
+  computeName: "default",
+  outputDir: ".amplify",
+});
+```
+
+- `computeName` — name of the compute in the manifest. Lowercase letters,
+  digits, and hyphens; defaults to `default`.
+- `outputDir` — where the bundle is written. Defaults to `.amplify`.
+
+## How routing works
+
+SvelteKit resolves SSR, redirects, and `setHeaders` inside its server at
+request time, so the manifest contains static routes for prerendered pages and
+assets plus a compute catch-all. Cache headers set with `setHeaders` (for
+example `s-maxage`) are honored by the edge cache.
+
+## Package contents
+
+The published package is compiled JavaScript with type declarations. The
+`.ts` file under `dist/runtime/` is a build-time template: the adapter bundles
+it into your app's compute output with esbuild during `vite build`. esbuild
+itself is a declared dependency, not vendored: its native binary is
+platform-specific, so your `npm install` provides the one for your platform.
+
+## Development
+
+```bash
+npm run build   # compile and bundle
+npm test
+```

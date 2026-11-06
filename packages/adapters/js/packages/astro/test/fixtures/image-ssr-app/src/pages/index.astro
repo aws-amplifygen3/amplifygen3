@@ -1,0 +1,24 @@
+---
+import { Image } from "astro:assets";
+import photo from "../assets/photo.png";
+export const prerender = false;
+---
+
+<html>
+  <body>
+    <h1>ssr image test</h1>
+    <Image src={photo} width={640} format="webp" alt="local" />
+    <Image
+      src="https://images.example.com/remote.png"
+      width={400}
+      height={300}
+      alt="remote allowed"
+    />
+    <Image
+      src="https://blocked.example.net/remote.png"
+      width={400}
+      height={300}
+      alt="remote blocked"
+    />
+  </body>
+</html>

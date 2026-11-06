@@ -1,0 +1,17 @@
+{
+  "name": "@aws-amplifygen3/nuxt-integration-test-fixture",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "nuxt build",
+    "dev": "nuxt dev",
+    "generate": "nuxt generate"
+  },
+  "dependencies": {
+    "nuxt": "^3.14.0"
+  },
+  "devDependencies": {
+    "@aws-amplifygen3/adapter-nuxt": "latest"
+  }
+}

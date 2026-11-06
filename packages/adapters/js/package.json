@@ -1,0 +1,67 @@
+{
+  "name": "@aws-amplifygen3/amplifygen3-adapters",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Framework adapters for AWS Amplify Gen 3 hosting",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/aws-amplifygen3/adapters",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aws-amplifygen3/adapters.git"
+  },
+  "bugs": {
+    "url": "https://github.com/aws-amplifygen3/adapters/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "packages/internal/bundle-tools",
+    "packages/deployment-manifest",
+    "packages/nodejs-server-runtime",
+    "packages/nextjs",
+    "packages/nuxt",
+    "packages/astro",
+    "packages/sveltekit",
+    "packages/nodejs"
+  ],
+  "scripts": {
+    "preinstall": "node scripts/preinstall.mjs",
+    "build": "node scripts/build-workspaces.mjs",
+    "watch": "npm run watch --workspaces",
+    "pretest": "npm run build",
+    "test": "npm run test --workspaces --if-present && npm run check",
+    "posttest": "node scripts/pack-registry-tarballs.mjs",
+    "test:integration": "npm run test:integration --workspaces --if-present",
+    "test:e2e": "npm run test:e2e --workspaces --if-present",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc -p test-utils/e2e",
+    "check:repo": "vitest run --root .",
+    "check": "npm run lint && npm run format:check && npm run typecheck && npm run check:repo",
+    "changeset": "changeset",
+    "version": "changeset version && npm install --package-lock-only --no-audit --no-fund && BUNDLED_INPUTS_RELEASING=1 npm run bundled-inputs:check && npm run bundled-inputs:update",
+    "release": "changeset publish",
+    "clean": "npm run clean --workspaces && rm -rf node_modules",
+    "pack:registry": "node scripts/pack-registry-tarballs.mjs --force",
+    "bundled-inputs:update": "node scripts/bundled-inputs.mjs --update",
+    "bundled-inputs:check": "vitest run --root . scripts/repo-checks/bundled-inputs.test.ts"
+  },
+  "optionalDependencies": {
+    "@rollup/rollup-linux-x64-gnu": "^4.0.0",
+    "@rollup/rollup-linux-arm64-gnu": "^4.0.0",
+    "@ast-grep/napi-linux-x64-gnu": "0.40.5",
+    "@ast-grep/napi-linux-arm64-gnu": "0.40.5"
+  },
+  "devDependencies": {
+    "@aws-amplifygen3/bundle-tools": "*",
+    "@changesets/cli": "^2.27.0",
+    "@types/node": "^20.17.50",
+    "@vitest/coverage-v8": "^2.1.0",
+    "eslint": "^8.57.0",
+    "prettier": "^3.2.5",
+    "vitest": "^2.1.0"
+  },
+  "packageManager": "npm@10.9.4"
+}

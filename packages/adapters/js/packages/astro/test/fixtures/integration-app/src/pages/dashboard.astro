@@ -1,0 +1,12 @@
+---
+import Layout from "../layouts/Layout.astro";
+
+// SSR page — no prerender export, so this is rendered on-demand
+const timestamp = new Date().toISOString();
+---
+<Layout title="Dashboard">
+  <h1>Dashboard</h1>
+  <p>This page is server-side rendered on every request.</p>
+  <p>Server time: {timestamp}</p>
+  <a href="/">Home</a>
+</Layout>
