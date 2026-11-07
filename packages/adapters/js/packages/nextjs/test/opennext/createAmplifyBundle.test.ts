@@ -523,34 +523,67 @@ describe("createAmplifyBundle - schema validation and file copies", () => {
     );
   });
 
-  it("declares a nested compute entrypoint for a monorepo (npm-workspaces) app", async () => {
-    // OpenNext nests the standalone server under the app package path, e.g.
-    // compute/default/apps/web. The manifest entrypoint must match that nesting,
-    // otherwise the Lambda handler cannot be loaded at runtime.
-    const options = makeMockOptions({
+  const monorepoOptions = () =>
+    makeMockOptions({
       monorepoRoot: "/repo",
       appBuildOutputPath: "/repo/apps/web",
       appPath: "/repo/apps/web",
       outputDir: "/repo/apps/web/.open-next",
       buildDir: "/repo/apps/web/.open-next/.build",
     });
+
+  // The compute-root index.js "exists" once the adapter has written it.
+  const rootShimWritten = () =>
+    vi
+      .mocked(fs.writeFileSync)
+      .mock.calls.some((call) =>
+        String(call[0]).endsWith(".amplify/compute/default/index.js"),
+      );
+
+  const monorepoExistsSync = (p: string) => {
+    if (p.includes(".amplify/compute/default/apps/web/index.js")) return true;
+    if (p.endsWith(".amplify/compute/default/index.js"))
+      return rootShimWritten();
+    return undefined;
+  };
+
+  it("writes a compute-root index.js that loads the nested monorepo entrypoint", async () => {
+    // The compute runtime starts <directory>/index.js and does not read the
+    // manifest entrypoint, so a monorepo bundle needs a root shim.
+    setupHappyPathMocks({ existsSync: monorepoExistsSync });
+
+    await createAmplifyBundle(monorepoOptions());
+
+    const shim = vi
+      .mocked(fs.writeFileSync)
+      .mock.calls.find((call) =>
+        String(call[0]).endsWith(".amplify/compute/default/index.js"),
+      );
+    expect(shim).toBeDefined();
+    expect(String(shim![1])).toContain('import("./apps/web/index.js")');
+  });
+
+  it("fails rather than overwrite a repo-root index.js copied into the bundle", async () => {
     setupHappyPathMocks({
       existsSync: (p) => {
-        // Static/source stubs live under the app path in this layout.
-        if (p.includes(".open-next/assets")) return true;
-        if (p.includes("server-functions")) return true;
-        if (p.includes("server.js")) return true;
-        if (p.includes(".amplify/static")) return true;
-        // The real, nested entrypoint the adapter should declare.
         if (p.includes(".amplify/compute/default/apps/web/index.js"))
           return true;
-        // A bare compute-root index.js must NOT exist in this layout.
-        if (p.endsWith(".amplify/compute/default/index.js")) return false;
+        if (p.endsWith(".amplify/compute/default/index.js")) return true;
         return undefined;
       },
     });
 
-    await createAmplifyBundle(options);
+    await expect(createAmplifyBundle(monorepoOptions())).rejects.toThrow(
+      /compute\/default\/index\.js already exists/,
+    );
+  });
+
+  it("declares a nested compute entrypoint for a monorepo (npm-workspaces) app", async () => {
+    // OpenNext nests the standalone server under the app package path, e.g.
+    // compute/default/apps/web. The manifest entrypoint matches that nesting.
+    setupHappyPathMocks({ existsSync: monorepoExistsSync });
+
+    await createAmplifyBundle(monorepoOptions());
 
     const writeCall = vi
       .mocked(fs.writeFileSync)

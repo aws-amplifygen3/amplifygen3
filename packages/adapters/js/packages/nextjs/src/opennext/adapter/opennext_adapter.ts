@@ -19,6 +19,7 @@ import {
   copyServerFunction,
   copyStandaloneServer,
   bundleComputeProxyEntrypoint,
+  writeRootEntrypoint,
   clearMiddlewareManifest,
   disableResponseCompression,
   injectIsrCacheHandler,
@@ -88,6 +89,9 @@ export async function createAmplifyBundle(options: buildHelper.BuildOptions) {
       const result = copyServerFunction(options, computeName, amplifyOutputDir);
       copyStandaloneServer(options, result.computePackagePath);
       await bundleComputeProxyEntrypoint(result.computePackagePath);
+      if (result.packagePath) {
+        writeRootEntrypoint(result.computeDest, result.packagePath);
+      }
       return result;
     },
   );
@@ -159,22 +163,26 @@ export async function createAmplifyBundle(options: buildHelper.BuildOptions) {
     }
 
     // Assert every managed compute entrypoint declared in the manifest actually
-    // exists on disk. Without this, a directory/entrypoint mismatch (e.g. the
-    // monorepo nesting bug) produces a manifest that validates and deploys
-    // "SUCCEEDED" but 404s every request because the Lambda handler cannot load.
+    // exists on disk, along with <directory>/index.js, which is what the compute
+    // runtime starts (it does not read the manifest entrypoint). Without this, a
+    // layout mismatch (e.g. the monorepo nesting bug) produces a manifest that
+    // validates and deploys "SUCCEEDED" but whose handler cannot load.
     for (const [name, compute] of Object.entries(manifest.compute)) {
       if (!("directory" in compute && "entrypoint" in compute)) continue;
-      const entrypointPath = path.join(
-        amplifyOutputDir,
-        compute.directory,
-        compute.entrypoint,
-      );
-      if (!fs.existsSync(entrypointPath)) {
-        throw new Error(
-          `[Next.js] Compute validation failed: entrypoint "${compute.entrypoint}" for compute "${name}" ` +
-            `does not exist at "${entrypointPath}". The manifest directory/entrypoint must match the ` +
-            `actual compute bundle layout, otherwise the deploy reports success but the handler fails to load.`,
+      for (const entrypoint of new Set([compute.entrypoint, "index.js"])) {
+        const entrypointPath = path.join(
+          amplifyOutputDir,
+          compute.directory,
+          entrypoint,
         );
+        if (!fs.existsSync(entrypointPath)) {
+          throw new Error(
+            `[Next.js] Compute validation failed: entrypoint "${entrypoint}" for compute "${name}" ` +
+              `does not exist at "${entrypointPath}". The compute runtime starts <directory>/index.js, ` +
+              `and the manifest directory/entrypoint must match the actual compute bundle layout, ` +
+              `otherwise the deploy reports success but the handler fails to load.`,
+          );
+        }
       }
     }
 

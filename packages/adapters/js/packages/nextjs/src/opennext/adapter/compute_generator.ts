@@ -162,6 +162,44 @@ export async function bundleComputeProxyEntrypoint(
   logger.info(`Bundled runtime proxy entrypoint as ${PROXY_BUNDLE_FILENAME}`);
 }
 
+/**
+ * Write `index.js` at the compute root that loads the app's nested entrypoint.
+ *
+ * The compute runtime starts `index.js` at the root of the compute artifact and
+ * does not read the manifest's `entrypoint`. In a monorepo the server sits at
+ * `<packagePath>/index.js` and nothing would exist at the root (the root
+ * `index.mjs` OpenNext writes only re-exports its Lambda `handler`). The shim
+ * uses only a relative dynamic `import()`, which loads the same way whether the
+ * root is treated as CommonJS or as ESM.
+ */
+export function writeRootEntrypoint(
+  computeDest: string,
+  packagePath: string,
+): void {
+  if (packagePath.startsWith("..") || path.isAbsolute(packagePath)) {
+    throw new Error(
+      `[Next.js] compute generation failed: project directory is not inside the repository root (package path "${packagePath}").`,
+    );
+  }
+  const rootEntrypoint = path.join(computeDest, "index.js");
+  if (fs.existsSync(rootEntrypoint)) {
+    throw new Error(
+      `[Next.js] compute generation failed: ${rootEntrypoint} already exists. ` +
+        `A repo-root index.js was copied into the bundle, so the compute root ` +
+        `entrypoint cannot be written.`,
+    );
+  }
+  const nestedEntrypoint = `./${packagePath.split(path.sep).join("/")}/index.js`;
+  fs.writeFileSync(
+    rootEntrypoint,
+    `import(${JSON.stringify(nestedEntrypoint)}).catch((err) => {\n` +
+      `  console.error(err);\n` +
+      `  process.exit(1);\n` +
+      `});\n`,
+  );
+  logger.info(`Wrote compute root index.js loading ${nestedEntrypoint}`);
+}
+
 export function injectIsrCacheHandler(
   computePackagePath: string,
   appBuildOutputPath: string,

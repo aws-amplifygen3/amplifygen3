@@ -1,5 +1,11 @@
 # @aws-amplifygen3/adapter-nextjs
 
+## 0.1.8
+
+### Patch Changes
+
+- 589a157: Next.js 14.2–16.1 apps (OpenNext path) in a monorepo now boot after deploy. The compute runtime starts `index.js` at the root of the compute bundle and does not read the manifest `entrypoint`, but the server sat at `compute/default/<packagePath>/index.js` with only OpenNext's Lambda `handler` re-export (`index.mjs`) at the root, so the deploy succeeded and every request failed. The adapter now writes a root `index.js` that loads the nested entrypoint, and the build fails if any managed compute is missing its root `index.js`.
+
 ## 0.1.7
 
 ### Patch Changes
