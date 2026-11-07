@@ -2,6 +2,9 @@
 # references. GitHub's built-in secret scanning (a repository setting) covers
 # known token formats; this adds the patterns specific to this repository,
 # from .gitleaks.toml, and runs on forks too.
+#
+# The gitleaks binary is run directly: it is MIT-licensed and free. The
+# gitleaks-action wrapper requires a paid license for organization repos.
 name: gitleaks
 
 on:
@@ -13,6 +16,10 @@ on:
 permissions:
   contents: read
 
+env:
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+
 jobs:
   gitleaks:
     runs-on: ubuntu-latest
@@ -21,9 +28,15 @@ jobs:
         with:
           # Full history so a secret removed in a later commit is still found.
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_CONFIG: .gitleaks.toml
-          GITLEAKS_ENABLE_COMMENTS: "false"
-          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          curl -sSfL -o gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          sudo install -m 0755 gitleaks /usr/local/bin/gitleaks
+          rm -f gitleaks gitleaks.tar.gz
+          gitleaks version
+      - name: Scan history
+        run: gitleaks git --config .gitleaks.toml --redact --verbose --exit-code 1 .
