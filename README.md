@@ -26,7 +26,7 @@ The root `package.json` only carries convenience scripts (`npm run adapters:test
 
 Workflows live in [`.github/workflows`](.github/workflows) and are path-filtered
 to the family they cover. For the adapters: `ci` runs the unit suites and repo
-checks on Node 20 and 22; `<adapter>-integration` builds a fixture app with the
+checks on Node 22 and 24; `<adapter>-integration` builds a fixture app with the
 packed adapter and verifies the emitted `.amplify` output. No credentials are
 needed, so pull requests from forks run the same checks.
 

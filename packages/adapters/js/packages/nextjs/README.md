@@ -56,7 +56,7 @@ is a declared dependency that your `npm install` provides for your platform.
 
 ## Prerequisites
 
-- Node.js >= 20
+- Node.js >= 22
 - npm (installed via workspace root)
 
 ## Setup

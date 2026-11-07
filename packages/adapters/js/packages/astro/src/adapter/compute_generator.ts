@@ -3,6 +3,7 @@ import * as path from "path";
 import { fileURLToPath } from "node:url";
 import { createRequire, builtinModules } from "node:module";
 import { build as esbuildBuild } from "esbuild";
+import { nodeFileTrace } from "@vercel/nft";
 import { bundleProxyEntrypoint } from "@aws-amplifygen3/nodejs-server-runtime/builder";
 import { AstroBuildOutput } from "../types/astro_types.js";
 import { isStaticBuildOutput } from "./build_output.js";
@@ -369,7 +370,35 @@ export const handler = async (request) => {
     const targetNodeModules = path.join(computeDir, "node_modules");
     await fs.ensureDir(targetNodeModules);
 
+    // Trace the server output's real runtime closure first. The server build
+    // imports only a few small packages at runtime; copying each one's
+    // DECLARED dependency tree instead ships the build tooling that Astro's own
+    // manifest declares (vite, rolldown, shiki, esbuild: over 190 MB for a
+    // two-page app, past the compute size limit on some hosts). A package the
+    // trace reached is copied file by file from what the trace found; a
+    // package it did not reach (a dynamic import with a computed specifier,
+    // a driver loaded by name) falls back to the declared-tree copy below.
+    const traced = await this.traceServerClosure(
+      path.join(this.appRoot, "dist", "server"),
+    );
+    for (const [pkg, files] of traced) {
+      await this.copyTracedPackage(pkg, files, targetNodeModules);
+    }
+
+    // A package the trace did not reach, or that the trace could not run for
+    // at all, is copied with its declared tree when the server output names
+    // it: the server's imports are mostly the framework's own transitive
+    // dependencies, which the app does not declare, so what the server names
+    // is the only signal. The scan is textual (comments stripped), so a name
+    // quoted in a string can still match; the cost is an extra package, where
+    // a miss would be a package absent at init. Build-time packages are never
+    // copied: Vite compiles the framework's runtime into the server chunks
+    // (`astro:*` are virtual modules), this adapter runs only at build, and
+    // the declared tree of either is the build toolchain.
+    const isBuildTime = (pkg: string) =>
+      pkg === "astro" || pkg.startsWith("@aws-amplifygen3/");
     for (const pkg of externalPackages) {
+      if (traced.has(pkg) || isBuildTime(pkg)) continue;
       await this.copyPackageWithDeps(pkg, targetNodeModules, false);
     }
 
@@ -403,6 +432,128 @@ export const handler = async (request) => {
         `[astro] Skipped ${skipped} optional package(s) that are not installed ` +
           "(platform-specific binaries, optional peers); this is expected.",
       );
+    }
+  }
+
+  /**
+   * Files under node_modules that the server output reaches at runtime,
+   * grouped by package, from a file trace rooted at every module in
+   * `serverDir` (absolute paths). Returns an empty map when the trace cannot run, so the caller
+   * falls back to the declared-tree copy for everything.
+   */
+  private async traceServerClosure(
+    serverDir: string,
+  ): Promise<Map<string, Set<string>>> {
+    const byPackage = new Map<string, Set<string>>();
+    if (!(await fs.pathExists(serverDir))) return byPackage;
+    const roots = await this.collectJSFiles(serverDir);
+    if (roots.length === 0) return byPackage;
+
+    let fileList: Set<string>;
+    try {
+      // Absolute paths against the filesystem root: the app's node_modules may
+      // sit above the app directory (a workspace), and the output directory
+      // may sit outside it.
+      const result = await nodeFileTrace(roots, {
+        base: path.parse(this.appRoot).root,
+        processCwd: this.appRoot,
+      });
+      fileList = new Set(
+        [...result.fileList].map((f) =>
+          path.join(path.parse(this.appRoot).root, f),
+        ),
+      );
+      // A bare import the trace could not resolve from the server output is a
+      // package that will be missing at init. Relative paths and other
+      // platforms' bindings (reached from inside a package, not the server)
+      // are the trace's own noise and not reported.
+      for (const warning of result.warnings) {
+        const m = /Failed to resolve dependency "([^"]+)"/.exec(
+          warning.message,
+        );
+        const specifier = m?.[1];
+        if (
+          !specifier ||
+          specifier.startsWith(".") ||
+          specifier.startsWith("/")
+        )
+          continue;
+        const pkg = packageNameFromSpecifier(specifier);
+        if (!pkg || builtinModules.includes(pkg)) continue;
+        if (!toPosix(warning.message).includes("/node_modules/")) {
+          this.missingRequired.add(pkg);
+        }
+      }
+    } catch (err) {
+      console.warn(
+        `[astro] Dependency trace failed; copying declared dependency trees instead: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return byPackage;
+    }
+
+    for (const file of fileList) {
+      const pkg = packageNameFromPath(file);
+      if (!pkg) continue;
+      let files = byPackage.get(pkg);
+      if (!files) byPackage.set(pkg, (files = new Set()));
+      files.add(file);
+    }
+    return byPackage;
+  }
+
+  /**
+   * Copies the traced files of one package into the target node_modules, at
+   * the same `node_modules/<pkg>/...` path they were found at, plus the
+   * package's `package.json` so `exports` and `main` resolve. A traced file is
+   * a real path (symlinks resolved), so a pnpm store layout copies correctly.
+   */
+  private async copyTracedPackage(
+    pkg: string,
+    files: Set<string>,
+    targetNodeModules: string,
+  ): Promise<void> {
+    // The package directories the trace reached, derived from the traced paths
+    // themselves: resolving the name from the app root could name a different
+    // copy (a hoisted version when a nested one was reached, or nothing under
+    // a pnpm store), and the manifest and binaries must come from the same
+    // directory as the code.
+    const marker = `node_modules/${pkg}/`;
+    const roots = new Set<string>();
+    for (const src of files) {
+      const posix = toPosix(src);
+      const idx = posix.lastIndexOf(marker);
+      if (idx < 0) continue;
+      roots.add(src.slice(0, idx + marker.length - 1));
+      const inside = posix.slice(idx + marker.length);
+      const dest = path.join(targetNodeModules, pkg, ...inside.split("/"));
+      await fs.ensureDir(path.dirname(dest));
+      await fs.copy(src, dest, { dereference: true, overwrite: false });
+    }
+    const manifestDest = path.join(targetNodeModules, pkg, "package.json");
+    for (const root of roots) {
+      const manifestSrc = path.join(root, "package.json");
+      if (
+        !(await fs.pathExists(manifestDest)) &&
+        (await fs.pathExists(manifestSrc))
+      ) {
+        await fs.copy(manifestSrc, manifestDest, { dereference: true });
+      }
+      // Binaries a reached package loads through a computed path, which the
+      // trace cannot follow: sharp's wasm fallback opens its .wasm by a name
+      // it builds from the version at runtime. Never build tooling, so copying
+      // every such file of a reached package is cheap and complete.
+      for (const file of await collectFiles(root, NATIVE_ASSET)) {
+        const dest = path.join(
+          targetNodeModules,
+          pkg,
+          path.relative(root, file),
+        );
+        if (await fs.pathExists(dest)) continue;
+        await fs.ensureDir(path.dirname(dest));
+        await fs.copy(file, dest, { dereference: true });
+      }
     }
   }
 
@@ -533,7 +684,9 @@ export const handler = async (request) => {
     const files = await this.collectJSFiles(dir);
 
     for (const file of files) {
-      const content = await fs.readFile(file, "utf-8");
+      // Comments are dropped first: Astro's error text quotes
+      // `from "astro/config"` in a JSDoc block, which is not an import.
+      const content = stripComments(await fs.readFile(file, "utf-8"));
 
       // Match ESM: from "pkg", import("pkg")
       // Match CJS: require("pkg")
@@ -606,6 +759,60 @@ export const handler = async (request) => {
 }
 
 /** The real path of `dir`, or `dir` itself when it cannot be resolved. */
+/**
+ * The package a `node_modules/...` path belongs to: the LAST `node_modules`
+ * segment decides, so a nested or pnpm-store path names the inner package.
+ * `null` for a path outside node_modules.
+ */
+function packageNameFromPath(rel: string): string | null {
+  const parts = toPosix(rel).split("/");
+  const idx = parts.lastIndexOf("node_modules");
+  if (idx < 0 || idx + 1 >= parts.length) return null;
+  const first = parts[idx + 1];
+  if (first.startsWith("@")) {
+    return idx + 2 < parts.length ? `${first}/${parts[idx + 2]}` : null;
+  }
+  return first;
+}
+
+/**
+ * Removes block and full-line comments from source text. Approximate on
+ * purpose (a `/*` inside a string would also match): the result feeds a
+ * textual import scan whose misses are backed by the file trace, and whose
+ * false positives are what this guards against.
+ */
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+}
+
+/** `p` with the platform separator replaced by `/`, so segment matching is the same on every OS. */
+function toPosix(p: string): string {
+  return path.sep === "/" ? p : p.split(path.sep).join("/");
+}
+
+/** Native and WebAssembly artifacts a package loads by a computed path. */
+const NATIVE_ASSET = /\.(wasm|node|so(\.\d+)*|dylib|dll)$/;
+
+/** Files under `dir` (recursively, skipping nested node_modules) matching `pattern`. */
+async function collectFiles(dir: string, pattern: RegExp): Promise<string[]> {
+  const out: string[] = [];
+  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+    if (entry.name === "node_modules") continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...(await collectFiles(full, pattern)));
+    else if (pattern.test(entry.name)) out.push(full);
+  }
+  return out;
+}
+
+/** The package name of a bare import specifier (`@scope/name/sub` → `@scope/name`). */
+function packageNameFromSpecifier(specifier: string): string | null {
+  const parts = specifier.replace(/^node:/, "").split("/");
+  if (parts[0].startsWith("@"))
+    return parts.length > 1 ? `${parts[0]}/${parts[1]}` : null;
+  return parts[0] || null;
+}
+
 function realpathOrSelf(dir: string): string {
   try {
     return fs.realpathSync(dir);

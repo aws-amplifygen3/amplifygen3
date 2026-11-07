@@ -432,4 +432,4 @@ Native addons keep working either way: a `.node` file reached by a static
 `require` is traced and copied unprocessed (the adapter never runs customer code
 through a bundler).
 
-Requires Node.js 20 or newer to invoke the packaging API.
+Requires Node.js 22 or newer to invoke the packaging API.

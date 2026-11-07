@@ -54,11 +54,9 @@ jobs:
   build-fixture:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      # Node 22: Astro 7 refuses to build on Node 20 (astro requires >= 22.12),
-      # and 22 is what the release workflow publishes from.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -143,7 +141,7 @@ jobs:
             || { echo "::error::.amplify/deployment-manifest.json not produced"; exit 1; }
           node "$GITHUB_WORKSPACE/$ADAPTERS_ROOT/scripts/output-tests/${{ inputs.output-test }}" .amplify
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.artifact-name }}
           path: packages/adapters/js/${{ inputs.fixture-dir }}/.amplify

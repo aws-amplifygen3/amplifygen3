@@ -1,5 +1,15 @@
 # @aws-amplifygen3/adapter-astro
 
+## 0.1.7
+
+### Patch Changes
+
+- 3a228f6: The compute bundle's `node_modules` are now assembled from a file trace of the server output rather than from each imported package's declared dependency tree. For an Astro 7 app the declared tree of `astro` is its build toolchain (vite, rolldown, shiki, esbuild), and the import that pulled it in was a line quoted inside Astro's own error text: a two-page app shipped a 233 MB compute bundle, 315 MB on a host with more platform binaries installed, past the 250 MB limit. The same app now ships 32 MB. A package the trace reaches is copied file by file plus its native and WebAssembly artifacts (sharp's wasm fallback loads its `.wasm` by a computed name); a package the server output names but the trace could not reach is still copied with its declared tree; `astro` and this adapter are never copied, as the framework's runtime is compiled into the server chunks and both run only at build time. A server import that is not installed still warns once.
+- 701736c: The supported Node.js range is now `>=22`. Node 20 reached end of life in April 2026; the frameworks these adapters build (Astro 7 requires Node >= 22.12) and the hosting runtime that executes their output (Node 24) have both moved past it. Nothing changes for a build already running on Node 22 or later.
+- Updated dependencies [701736c]
+  - @aws-amplifygen3/nodejs-server-runtime@0.1.3
+  - @aws-amplifygen3/deployment-manifest@0.1.3
+
 ## 0.1.6
 
 ### Patch Changes

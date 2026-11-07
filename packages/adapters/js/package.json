@@ -13,7 +13,7 @@
     "url": "https://github.com/aws-amplifygen3/adapters/issues"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "workspaces": [
     "packages/internal/bundle-tools",

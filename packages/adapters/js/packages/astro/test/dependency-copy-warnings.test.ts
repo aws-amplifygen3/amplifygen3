@@ -6,15 +6,13 @@ import { ComputeGenerator } from "../src/adapter/compute_generator";
 import type { AstroBuildOutput } from "../src/types/astro_types";
 
 /**
- * Copying the server's node_modules warned for every package it could not resolve:
- * 273 lines for an Astro 7 app using unstorage and @supabase/server, nearly all of
- * them other platforms' native bindings, optional peers, and text the import scan
- * mistook for a specifier. The handful that matter — a required dependency that is
- * really missing — were lost among them.
- *
- * Optional now means what the DECLARING package says: `optionalDependencies`, or a
- * peer marked optional in `peerDependenciesMeta`. Those are summarized in one line;
- * a missing required package still warns, once.
+ * The server's node_modules come from a file trace of the server output. What
+ * the trace resolves is copied; a bare import it cannot resolve is a package
+ * that will be missing at init and warns once. A package's declared
+ * dependencies that nothing imports are neither copied nor warned about: that
+ * tree is routinely build tooling and other platforms' bindings (273 warnings
+ * for an Astro 7 app using unstorage and @supabase/server under the old
+ * declared-tree copy, burying the one import that mattered).
  */
 
 const RESOLVE_WARNING = /Could not resolve package "([^"]+)"/;
@@ -72,6 +70,12 @@ beforeAll(async () => {
       "",
     ].join("\n"),
   );
+  // A second server chunk imports the missing package too: one warning,
+  // however many files import it.
+  await fs.outputFile(
+    path.join(appRoot, "dist", "server", "chunks", "page.mjs"),
+    'import gone from "required-but-missing";\nexport const page = () => gone;\n',
+  );
 
   // pnpm layout: lib-a's real directory sits under .pnpm, beside its own
   // dependency lib-nested, which is NOT hoisted into the app's node_modules.
@@ -95,8 +99,11 @@ beforeAll(async () => {
       peerDependencies: { "peer-optional": "*", "peer-required": "*" },
       peerDependenciesMeta: { "peer-optional": { optional: true } },
     },
-    // A dynamic import of a driver nothing installed: found by the second scan.
-    'export default {}; export const load = () => import("unused-driver");\n',
+    // Imports its pnpm-sibling dependency; dynamically loads a driver nothing
+    // installed, by a literal name the trace resolves and reports missing only
+    // if the app declared it (it did not).
+    // Also imports required-but-missing, the third file to do so.
+    'import "lib-nested"; import "required-but-missing"; export default {}; export const load = () => import("unused-driver");\n',
   );
   await writePackage(path.join(pnpmDir, "lib-nested"), { name: "lib-nested" });
   await fs.ensureSymlink(path.join(pnpmDir, "lib-a"), path.join(nm, "lib-a"));
@@ -143,61 +150,57 @@ function warnedPackages(): string[] {
     .sort();
 }
 
-describe("missing dependencies while copying node_modules", () => {
-  it("warns only for required packages: a server import, a dependency, a required peer", () => {
-    expect(warnedPackages()).toEqual(["peer-required", "required-but-missing"]);
+describe("server dependencies from a file trace", () => {
+  it("warns for a server import that is not installed", () => {
+    expect(warnedPackages()).toEqual(["required-but-missing"]);
   });
 
-  it("warns once for a package reached more than once", () => {
-    // required-but-missing is imported by the server AND listed by lib-a.
+  it("warns once for a package imported from three files (two server chunks and lib-a)", () => {
     expect(
       warnedPackages().filter((p) => p === "required-but-missing"),
     ).toHaveLength(1);
   });
 
-  it("stays quiet about optional dependencies, optional peers, and scan-only imports", () => {
+  it("stays quiet about declared dependencies nothing imports, optional or not", () => {
+    // lib-a declares all of these; its code imports none of them.
     for (const pkg of [
+      "peer-required",
+      "peer-optional",
       "native-other-os",
       "both-listed",
-      "peer-optional",
+      "shared-required",
+      "shared-optional",
       "unused-driver",
     ]) {
       expect(warnedPackages(), pkg).not.toContain(pkg);
     }
   });
 
-  it("summarizes the skipped optional packages in one line", () => {
-    const summary = logs.filter((l) => /Skipped \d+ optional package/.test(l));
-    expect(summary).toHaveLength(1);
-    expect(summary[0]).toContain("Skipped 4 optional package(s)");
+  it("does not copy declared dependencies nothing imports", async () => {
+    for (const pkg of ["shared-required", "shared-optional", "peer-required"]) {
+      expect(
+        await fs.pathExists(path.join(computeDir, "node_modules", pkg)),
+        pkg,
+      ).toBe(false);
+    }
   });
 
-  it("resolves a dependency beside its declaring package, as pnpm lays it out", async () => {
+  it("resolves an imported dependency beside its declaring package, as pnpm lays it out", async () => {
     expect(
       await fs.pathExists(path.join(computeDir, "node_modules", "lib-nested")),
     ).toBe(true);
     expect(warnedPackages()).not.toContain("lib-nested");
   });
 
-  it("neither warns about nor counts a package another declarer bundled", async () => {
-    // lib-a reaches both shared packages first and cannot resolve them; lib-c
-    // then copies them from its own pnpm directory. They were bundled, so they
-    // are not missing (no warning) and not skipped (not in the summary count,
-    // which stays at the 4 genuinely absent optional packages).
-    for (const pkg of ["shared-required", "shared-optional"]) {
-      expect(
-        await fs.pathExists(path.join(computeDir, "node_modules", pkg)),
-        pkg,
-      ).toBe(true);
-      expect(warnedPackages(), pkg).not.toContain(pkg);
-    }
-    expect(logs.join("\n")).toContain("Skipped 4 optional package(s)");
-  });
-
   it("still copies the package the server imports", async () => {
     expect(
       await fs.pathExists(
         path.join(computeDir, "node_modules", "lib-a", "package.json"),
+      ),
+    ).toBe(true);
+    expect(
+      await fs.pathExists(
+        path.join(computeDir, "node_modules", "lib-c", "package.json"),
       ),
     ).toBe(true);
   });

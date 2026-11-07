@@ -1,5 +1,11 @@
 # @aws-amplifygen3/nodejs-server-runtime
 
+## 0.1.3
+
+### Patch Changes
+
+- 701736c: The supported Node.js range is now `>=22`. Node 20 reached end of life in April 2026; the frameworks these adapters build (Astro 7 requires Node >= 22.12) and the hosting runtime that executes their output (Node 24) have both moved past it. Nothing changes for a build already running on Node 22 or later.
+
 ## 0.1.2
 
 ### Patch Changes

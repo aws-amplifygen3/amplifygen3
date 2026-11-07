@@ -39,7 +39,7 @@ emulator that serves a built `.amplify/` directory for verification.
 
 ## Development
 
-Node.js 20 or later.
+Node.js 22 or later.
 
 ```bash
 npm ci
