@@ -1,5 +1,11 @@
 # @aws-amplifygen3/adapter-sveltekit
 
+## 0.1.7
+
+### Patch Changes
+
+- 48ad1be: Each package now declares `repository`, `homepage` and `bugs` pointing at its directory in the `aws-amplifygen3/amplifygen3` repository, so the package page on npm links to its source and issue tracker. No code changes.
+
 ## 0.1.6
 
 ### Patch Changes

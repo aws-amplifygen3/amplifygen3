@@ -1,6 +1,6 @@
 {
   "name": "@aws-amplifygen3/nodejs-server-runtime",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Shared Node.js server runtime for Amplify hosting compute: startup, readiness, and graceful shutdown",
   "keywords": [
     "aws",
@@ -10,6 +10,15 @@
     "ssr"
   ],
   "license": "Apache-2.0",
+  "homepage": "https://github.com/aws-amplifygen3/amplifygen3/tree/main/packages/adapters/js/packages/nodejs-server-runtime",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aws-amplifygen3/amplifygen3.git",
+    "directory": "packages/adapters/js/packages/nodejs-server-runtime"
+  },
+  "bugs": {
+    "url": "https://github.com/aws-amplifygen3/amplifygen3/issues"
+  },
   "author": "Amazon Web Services",
   "type": "module",
   "engines": {

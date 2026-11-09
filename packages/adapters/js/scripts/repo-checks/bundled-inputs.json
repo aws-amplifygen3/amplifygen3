@@ -1,6 +1,6 @@
 {
   "@aws-amplifygen3/adapter-nextjs": {
-    "version": "0.1.8",
+    "version": "0.1.9",
     "inputs": [
       "node_modules/@ast-grep/napi-darwin-arm64@0.40.5",
       "node_modules/@ast-grep/napi-darwin-x64@0.40.5",
@@ -304,7 +304,7 @@
       "node_modules/yaml@2.9.1",
       "packages/deployment-manifest/node_modules/ajv@8.20.0",
       "packages/deployment-manifest/node_modules/json-schema-traverse@1.0.0",
-      "packages/deployment-manifest@0.1.3",
+      "packages/deployment-manifest@0.1.4",
       "packages/nextjs/node_modules/@esbuild/aix-ppc64@0.25.4",
       "packages/nextjs/node_modules/@esbuild/android-arm64@0.25.4",
       "packages/nextjs/node_modules/@esbuild/android-arm@0.25.4",
@@ -360,11 +360,11 @@
       "packages/nodejs-server-runtime/node_modules/@esbuild/win32-ia32@0.25.4",
       "packages/nodejs-server-runtime/node_modules/@esbuild/win32-x64@0.25.4",
       "packages/nodejs-server-runtime/node_modules/esbuild@0.25.4",
-      "packages/nodejs-server-runtime@0.1.3"
+      "packages/nodejs-server-runtime@0.1.4"
     ]
   },
   "@aws-amplifygen3/adapter-astro": {
-    "version": "0.1.7",
+    "version": "0.1.8",
     "inputs": [
       "node_modules/@isaacs/cliui/node_modules/ansi-regex@6.4.0",
       "node_modules/@isaacs/cliui/node_modules/strip-ansi@7.2.0",
@@ -478,7 +478,7 @@
       "packages/astro/node_modules/universalify@2.0.1",
       "packages/deployment-manifest/node_modules/ajv@8.20.0",
       "packages/deployment-manifest/node_modules/json-schema-traverse@1.0.0",
-      "packages/deployment-manifest@0.1.3",
+      "packages/deployment-manifest@0.1.4",
       "packages/nodejs-server-runtime/node_modules/@esbuild/aix-ppc64@0.25.4",
       "packages/nodejs-server-runtime/node_modules/@esbuild/android-arm64@0.25.4",
       "packages/nodejs-server-runtime/node_modules/@esbuild/android-arm@0.25.4",
@@ -505,18 +505,18 @@
       "packages/nodejs-server-runtime/node_modules/@esbuild/win32-ia32@0.25.4",
       "packages/nodejs-server-runtime/node_modules/@esbuild/win32-x64@0.25.4",
       "packages/nodejs-server-runtime/node_modules/esbuild@0.25.4",
-      "packages/nodejs-server-runtime@0.1.3"
+      "packages/nodejs-server-runtime@0.1.4"
     ]
   },
   "@aws-amplifygen3/adapter-sveltekit": {
-    "version": "0.1.6",
+    "version": "0.1.7",
     "inputs": [
       "node_modules/fast-deep-equal@3.1.3",
       "node_modules/fast-uri@3.1.9",
       "node_modules/require-from-string@2.0.2",
       "packages/deployment-manifest/node_modules/ajv@8.20.0",
       "packages/deployment-manifest/node_modules/json-schema-traverse@1.0.0",
-      "packages/deployment-manifest@0.1.3",
+      "packages/deployment-manifest@0.1.4",
       "packages/nodejs-server-runtime/node_modules/@esbuild/aix-ppc64@0.25.4",
       "packages/nodejs-server-runtime/node_modules/@esbuild/android-arm64@0.25.4",
       "packages/nodejs-server-runtime/node_modules/@esbuild/android-arm@0.25.4",
@@ -543,7 +543,7 @@
       "packages/nodejs-server-runtime/node_modules/@esbuild/win32-ia32@0.25.4",
       "packages/nodejs-server-runtime/node_modules/@esbuild/win32-x64@0.25.4",
       "packages/nodejs-server-runtime/node_modules/esbuild@0.25.4",
-      "packages/nodejs-server-runtime@0.1.3",
+      "packages/nodejs-server-runtime@0.1.4",
       "packages/sveltekit/node_modules/@esbuild/aix-ppc64@0.25.4",
       "packages/sveltekit/node_modules/@esbuild/android-arm64@0.25.4",
       "packages/sveltekit/node_modules/@esbuild/android-arm@0.25.4",
@@ -573,7 +573,7 @@
     ]
   },
   "@aws-amplifygen3/adapter-nodejs": {
-    "version": "0.1.6",
+    "version": "0.1.7",
     "inputs": [
       "node_modules/@isaacs/fs-minipass/node_modules/minipass@7.1.3",
       "node_modules/@isaacs/fs-minipass@4.0.1",
@@ -615,7 +615,7 @@
       "node_modules/yallist@5.0.0",
       "packages/deployment-manifest/node_modules/ajv@8.20.0",
       "packages/deployment-manifest/node_modules/json-schema-traverse@1.0.0",
-      "packages/deployment-manifest@0.1.3",
+      "packages/deployment-manifest@0.1.4",
       "packages/nodejs-server-runtime/node_modules/@esbuild/aix-ppc64@0.25.4",
       "packages/nodejs-server-runtime/node_modules/@esbuild/android-arm64@0.25.4",
       "packages/nodejs-server-runtime/node_modules/@esbuild/android-arm@0.25.4",
@@ -642,7 +642,7 @@
       "packages/nodejs-server-runtime/node_modules/@esbuild/win32-ia32@0.25.4",
       "packages/nodejs-server-runtime/node_modules/@esbuild/win32-x64@0.25.4",
       "packages/nodejs-server-runtime/node_modules/esbuild@0.25.4",
-      "packages/nodejs-server-runtime@0.1.3",
+      "packages/nodejs-server-runtime@0.1.4",
       "packages/nodejs/node_modules/@esbuild/aix-ppc64@0.25.4",
       "packages/nodejs/node_modules/@esbuild/android-arm64@0.25.4",
       "packages/nodejs/node_modules/@esbuild/android-arm@0.25.4",

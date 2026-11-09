@@ -1,6 +1,6 @@
 # AWS Amplify Gen 3
 
-Open-source packages for [AWS Amplify Gen 3](https://aws.amazon.com/amplify/).
+Open-source packages for AWS Amplify Gen 3.
 
 ## Repository layout
 

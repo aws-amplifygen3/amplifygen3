@@ -1,5 +1,13 @@
 # @aws-amplifygen3/adapter-nuxt
 
+## 0.1.5
+
+### Patch Changes
+
+- 48ad1be: Each package now declares `repository`, `homepage` and `bugs` pointing at its directory in the `aws-amplifygen3/amplifygen3` repository, so the package page on npm links to its source and issue tracker. No code changes.
+- Updated dependencies [48ad1be]
+  - @aws-amplifygen3/deployment-manifest@0.1.4
+
 ## 0.1.4
 
 ### Patch Changes

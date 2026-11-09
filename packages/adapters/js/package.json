@@ -4,13 +4,14 @@
   "private": true,
   "description": "Framework adapters for AWS Amplify Gen 3 hosting",
   "license": "Apache-2.0",
-  "homepage": "https://github.com/aws-amplifygen3/adapters",
+  "homepage": "https://github.com/aws-amplifygen3/amplifygen3/tree/main/packages/adapters/js",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/aws-amplifygen3/adapters.git"
+    "url": "git+https://github.com/aws-amplifygen3/amplifygen3.git",
+    "directory": "packages/adapters/js"
   },
   "bugs": {
-    "url": "https://github.com/aws-amplifygen3/adapters/issues"
+    "url": "https://github.com/aws-amplifygen3/amplifygen3/issues"
   },
   "engines": {
     "node": ">=22"
