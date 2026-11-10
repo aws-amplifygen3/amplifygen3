@@ -1252,14 +1252,6 @@ async function writeExternalReexportShim(
   await fsp.mkdir(destPath, { recursive: true });
   const spec = JSON.stringify(pkgName);
   await fsp.writeFile(
-    path.join(destPath, "package.json"),
-    JSON.stringify({
-      name: shimName,
-      main: "index.js",
-      exports: { import: "./index.mjs", require: "./index.js" },
-    }) + "\n",
-  );
-  await fsp.writeFile(
     path.join(destPath, "index.js"),
     `module.exports = require(${spec});\n`,
   );
@@ -1272,5 +1264,181 @@ async function writeExternalReexportShim(
       ``,
     ].join("\n"),
   );
+  // The alias must resolve every subpath the real package does, not only its
+  // root: the SSR chunks import `<pkg>-<hash>/storage` for an
+  // `import ... from "<pkg>/storage"`, and under `next start` the alias is a
+  // symlink so that resolves through the real package's `exports`. Each
+  // subpath the real package exports gets a forwarding stub that imports it BY
+  // NAME, so the real `exports` map and its conditions still decide.
+  const realManifest = await readJsonIfExists(path.join(real, "package.json"));
+  const subpaths = await externalSubpaths(real, realManifest);
+  const exportsMap: Record<string, unknown> = {
+    ".": { import: "./index.mjs", require: "./index.js" },
+  };
+  for (const sub of subpaths) {
+    const stub = path.posix.join("subpaths", sub);
+    const subSpec = JSON.stringify(`${pkgName}/${sub}`);
+    const stubDir = path.join(destPath, path.dirname(stub));
+    await fsp.mkdir(stubDir, { recursive: true });
+    await fsp.writeFile(
+      path.join(destPath, `${stub}.cjs`),
+      `module.exports = require(${subSpec});\n`,
+    );
+    await fsp.writeFile(
+      path.join(destPath, `${stub}.mjs`),
+      [
+        `import * as ns from ${subSpec};`,
+        `export * from ${subSpec};`,
+        `export default ns.default ?? ns;`,
+        ``,
+      ].join("\n"),
+    );
+    exportsMap[`./${sub}`] = {
+      import: `./${stub}.mjs`,
+      require: `./${stub}.cjs`,
+    };
+  }
+  await fsp.writeFile(
+    path.join(destPath, "package.json"),
+    JSON.stringify({ name: shimName, main: "index.js", exports: exportsMap }) +
+      "\n",
+  );
   return true;
+}
+
+async function readJsonIfExists(
+  file: string,
+): Promise<Record<string, unknown> | undefined> {
+  try {
+    return JSON.parse(await fsp.readFile(file, "utf8")) as Record<
+      string,
+      unknown
+    >;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Every string target in an `exports` value, through conditions and arrays. */
+function exportTargets(value: unknown, out: string[] = []): string[] {
+  if (typeof value === "string") out.push(value);
+  else if (Array.isArray(value)) for (const v of value) exportTargets(v, out);
+  else if (value && typeof value === "object")
+    for (const v of Object.values(value)) exportTargets(v, out);
+  return out;
+}
+
+/** Files under `dir` (relative, posix), skipping nested node_modules. */
+async function listPackageFiles(dir: string, rel = ""): Promise<string[]> {
+  const out: string[] = [];
+  for (const entry of await fsp.readdir(dir, { withFileTypes: true })) {
+    if (entry.name === "node_modules") continue;
+    const r = rel ? `${rel}/${entry.name}` : entry.name;
+    if (entry.isDirectory())
+      out.push(...(await listPackageFiles(path.join(dir, entry.name), r)));
+    else if (entry.isFile()) out.push(r);
+  }
+  return out;
+}
+
+/**
+ * The `exports` key Node selects for `./<sub>`: an exact key, else the
+ * pattern whose prefix (the text before `*`) is longest, with the longer
+ * suffix winning a tie. `undefined` when no key matches. A key mapped to
+ * `null` is a match too: that is how a package blocks a subpath, and the block
+ * wins over a broader pattern that would also have matched.
+ */
+function selectExportsKey(
+  exportsMap: Record<string, unknown>,
+  sub: string,
+): string | undefined {
+  const target = `./${sub}`;
+  if (Object.prototype.hasOwnProperty.call(exportsMap, target)) return target;
+  let best: { key: string; prefix: number; suffix: number } | undefined;
+  for (const key of Object.keys(exportsMap)) {
+    const star = key.indexOf("*");
+    if (star < 0 || key.indexOf("*", star + 1) >= 0) continue;
+    const prefix = key.slice(0, star);
+    const suffix = key.slice(star + 1);
+    if (
+      target.length < prefix.length + suffix.length ||
+      !target.startsWith(prefix) ||
+      !target.endsWith(suffix)
+    )
+      continue;
+    if (
+      !best ||
+      prefix.length > best.prefix ||
+      (prefix.length === best.prefix && suffix.length > best.suffix)
+    )
+      best = { key, prefix: prefix.length, suffix: suffix.length };
+  }
+  return best?.key;
+}
+
+/**
+ * The subpaths (without the leading `./`) the real package resolves, so the
+ * shim can forward each one. With an `exports` map: every key other than `.`
+ * and `./package.json`, with a `*` pattern expanded against the files its
+ * targets match. A candidate is kept only when the key Node would select for
+ * it (exact, else most specific pattern) is not `null`, so a subpath the
+ * package blocks stays blocked even when a broader pattern also covers it.
+ * Without an `exports` map: every file, since Node then resolves subpaths as
+ * plain file paths (`<pkg>/lib/util`, `<pkg>/lib/util.js`), plus each
+ * directory holding an `index.js`.
+ */
+async function externalSubpaths(
+  realDir: string,
+  manifest: Record<string, unknown> | undefined,
+): Promise<string[]> {
+  const subs = new Set<string>();
+  const exportsField = manifest?.exports;
+  if (
+    exportsField &&
+    typeof exportsField === "object" &&
+    !Array.isArray(exportsField)
+  ) {
+    const map = exportsField as Record<string, unknown>;
+    const subpathKeys = Object.keys(map).filter((k) => k.startsWith("./"));
+    if (subpathKeys.length === 0) return [];
+    let files: string[] | undefined;
+    const candidates = new Set<string>();
+    for (const key of subpathKeys) {
+      if (key === "./package.json") continue;
+      const value = map[key];
+      if (value === null) continue;
+      if (!key.includes("*")) {
+        candidates.add(key.slice(2));
+        continue;
+      }
+      files ??= await listPackageFiles(realDir);
+      const [keyPrefix, keySuffix] = key.slice(2).split("*", 2);
+      for (const target of exportTargets(value)) {
+        if (!target.includes("*")) continue;
+        const [tPrefix, tSuffix] = target.replace(/^\.\//, "").split("*", 2);
+        for (const f of files) {
+          if (!f.startsWith(tPrefix) || !f.endsWith(tSuffix)) continue;
+          const star = f.slice(tPrefix.length, f.length - tSuffix.length);
+          if (star.length === 0) continue;
+          candidates.add(`${keyPrefix}${star}${keySuffix}`);
+        }
+      }
+    }
+    for (const sub of candidates) {
+      const key = selectExportsKey(map, sub);
+      if (key !== undefined && map[key] !== null) subs.add(sub);
+    }
+    return [...subs].sort();
+  }
+  for (const f of await listPackageFiles(realDir)) {
+    if (!/\.(c|m)?js$|\.json$/.test(f) || f === "package.json") continue;
+    subs.add(f);
+    const noExt = f.replace(/\.(c|m)?js$/, "");
+    if (noExt !== f) subs.add(noExt);
+    if (/(^|\/)index\.js$/.test(f)) {
+      const dir = f.replace(/\/?index\.js$/, "");
+      if (dir) subs.add(dir);
+    }
+  }
+  return [...subs].sort();
 }

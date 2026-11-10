@@ -1,5 +1,11 @@
 # @aws-amplifygen3/adapter-nextjs
 
+## 0.1.10
+
+### Patch Changes
+
+- 410df3d: Subpath imports of a `serverExternalPackages` entry (`import { x } from "<pkg>/storage"`) now resolve at runtime. Turbopack imports an external through a hashed alias under `.next/node_modules`, which the adapter materializes as a re-export shim because the deploy packaging drops symlinks. The shim covered only the package root, so a subpath failed with `ERR_PACKAGE_PATH_NOT_EXPORTED` even though the full package was in the bundle. The shim now mirrors the package's `exports` map (patterns expanded against its files, blocked subpaths kept blocked), or every file path for a package without one, each forwarding by name so the real package's conditions still apply.
+
 ## 0.1.9
 
 ### Patch Changes

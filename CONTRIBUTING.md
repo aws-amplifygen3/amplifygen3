@@ -105,13 +105,21 @@ rebuild: a later lockfile change rebuilds different bytes under the same
 version, which is exactly what the bundled-inputs check exists to turn into a
 new version.
 
-Publishing uses the `NPM_TOKEN` repository secret: a granular access token
-scoped to the `@aws-amplifygen3` packages, created on the team's shared npm
-account. Packages have no `prepublishOnly` step on purpose: the workflow
-builds and tests once, dry-runs `npm pack` for every workspace, and then
-publishes those same `dist/` trees, so what reaches npm is exactly what the
-tests verified. Verify what a package will ship with `npm pack --dry-run`
-from its directory.
+Publishing is switched off until the packages move to public npm: the
+`release.yml` push trigger is commented out and the publish job runs only when
+the repository variable `PUBLISH_ENABLED` is `true`. Publishing uses npm
+trusted publishing: no npm token is stored in this repository. Each package on npmjs.com names this repository and the
+`release.yml` workflow as its trusted publisher, and the publish job presents
+GitHub's short-lived OIDC token, which npm exchanges for a one-time publish
+credential. Every published version carries a provenance attestation linking it
+to the commit and workflow run that built it. Adding a package means publishing
+its first version by hand and then registering the trusted publisher under the
+package's **Access** settings on npmjs.com.
+
+Packages have no `prepublishOnly` step on purpose: the workflow builds and
+tests once, dry-runs `npm pack` for every workspace, and then publishes those
+same `dist/` trees, so what reaches npm is exactly what the tests verified.
+Verify what a package will ship with `npm pack --dry-run` from its directory.
 
 ## Security issue notifications
 

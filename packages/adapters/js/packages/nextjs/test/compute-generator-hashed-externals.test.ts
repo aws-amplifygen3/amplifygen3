@@ -107,7 +107,7 @@ describe("generateCompute (Turbopack hashed external shims)", () => {
       await fsp.readFile(path.join(dir, "package.json"), "utf-8"),
     );
     expect(manifest.main).toBe("index.js");
-    expect(manifest.exports).toEqual({
+    expect(manifest.exports["."]).toEqual({
       import: "./index.mjs",
       require: "./index.js",
     });
@@ -294,8 +294,8 @@ describe("generateCompute (Turbopack hashed external shims)", () => {
 
   it("does not inline the package into the bundle", async () => {
     // Inlining whole packages is what the symlink existed to prevent; the shim
-    // must stay tiny — package.json + index.js only, never a copy of the
-    // package's files.
+    // must stay tiny: package.json, the root re-exports and per-subpath
+    // forwarding stubs, never a copy of the package's files.
     await seedExternalPackage("bcryptjs", "bcryptjs-ee66c2bdc904f2cf");
     const pkgDir = path.join(projectDir, "node_modules", "bcryptjs");
     await fsp.writeFile(path.join(pkgDir, "huge.bin"), "x".repeat(1024));
@@ -309,8 +309,229 @@ describe("generateCompute (Turbopack hashed external shims)", () => {
       "bcryptjs-ee66c2bdc904f2cf",
     );
     const entries = (await fsp.readdir(shimDir)).sort();
-    expect(entries).toEqual(["index.js", "index.mjs", "package.json"]);
+    expect(entries).toEqual([
+      "index.js",
+      "index.mjs",
+      "package.json",
+      "subpaths",
+    ]);
     expect(fs.existsSync(path.join(shimDir, "huge.bin"))).toBe(false);
+    // Every file under subpaths/ is a one-line forward, not package content.
+    for (const f of await fsp.readdir(path.join(shimDir, "subpaths"))) {
+      const text = await fsp.readFile(
+        path.join(shimDir, "subpaths", f),
+        "utf-8",
+      );
+      expect(text).toMatch(/require\("bcryptjs\/|from "bcryptjs\//);
+      expect(text.length).toBeLessThan(200);
+    }
+  });
+
+  /**
+   * Places the real package at <app>/node_modules/<pkg> in the compute (where
+   * the trace copy puts it) and returns a require() rooted in the compute's
+   * .next/server, which is where the SSR chunks resolve the hashed alias from.
+   */
+  async function computeRequire(pkgName: string) {
+    const appNm = path.join(computeAppDir, "node_modules", pkgName);
+    await fsp.mkdir(path.dirname(appNm), { recursive: true });
+    await fsp.cp(path.join(projectDir, "node_modules", pkgName), appNm, {
+      recursive: true,
+    });
+    const from = path.join(computeAppDir, ".next", "server", "chunk.js");
+    await fsp.mkdir(path.dirname(from), { recursive: true });
+    await fsp.writeFile(from, "");
+    const { createRequire } = await import("node:module");
+    return createRequire(from);
+  }
+
+  it("resolves every subpath of the package's exports map through the alias", async () => {
+    // An `import { x } from "<pkg>/storage"` in app code becomes
+    // externalRequire("<pkg>-<hash>/storage") in the SSR chunk. Under
+    // `next start` the alias is a symlink, so the real exports map answers; the
+    // shim must answer the same subpaths or the route fails at request time
+    // with ERR_PACKAGE_PATH_NOT_EXPORTED.
+    const pkgName = "@acme/sdk";
+    const hashed = "@acme/sdk-2647307ab38c5690";
+    const pkgDir = path.join(projectDir, "node_modules", pkgName);
+    await fsp.mkdir(path.join(pkgDir, "storage"), { recursive: true });
+    await fsp.mkdir(path.join(pkgDir, "stores"), { recursive: true });
+    await fsp.writeFile(
+      path.join(pkgDir, "package.json"),
+      JSON.stringify({
+        name: pkgName,
+        main: "index.js",
+        exports: {
+          ".": { require: "./index.js", import: "./index.js" },
+          "./storage": "./storage/index.js",
+          "./stores/*": "./stores/*.js",
+          "./internal/*": null,
+          "./package.json": "./package.json",
+        },
+      }),
+    );
+    await fsp.writeFile(
+      path.join(pkgDir, "index.js"),
+      "module.exports = { root: 1 };\n",
+    );
+    await fsp.writeFile(
+      path.join(pkgDir, "storage", "index.js"),
+      "module.exports = { InMemoryStorage: class {} };\n",
+    );
+    await fsp.writeFile(
+      path.join(pkgDir, "stores", "file-memory-store.js"),
+      "module.exports = { fileStore: true };\n",
+    );
+    await fsp.writeFile(
+      path.join(pkgDir, "stores", "redis-store.js"),
+      "module.exports = { redis: true };\n",
+    );
+    const linkPath = path.join(distDir, "node_modules", hashed);
+    await fsp.mkdir(path.dirname(linkPath), { recursive: true });
+    await fsp.symlink(path.relative(path.dirname(linkPath), pkgDir), linkPath);
+
+    await generateCompute(makeCtx(), amplifyDir, "default");
+
+    const shimDir = path.join(computeAppDir, ".next", "node_modules", hashed);
+    const manifest = JSON.parse(
+      await fsp.readFile(path.join(shimDir, "package.json"), "utf-8"),
+    );
+    expect(Object.keys(manifest.exports).sort()).toEqual([
+      ".",
+      "./storage",
+      "./stores/file-memory-store",
+      "./stores/redis-store",
+    ]);
+
+    const req = await computeRequire(pkgName);
+    expect(req(hashed).root).toBe(1);
+    expect(typeof req(`${hashed}/storage`).InMemoryStorage).toBe("function");
+    expect(req(`${hashed}/stores/file-memory-store`).fileStore).toBe(true);
+    // A subpath the real package blocks stays blocked.
+    expect(() => req(`${hashed}/internal/secret`)).toThrow(
+      /not defined by "exports"|ERR_PACKAGE_PATH_NOT_EXPORTED/,
+    );
+
+    const esm = await import(
+      path.join(shimDir, "subpaths", "storage.mjs").replace(/\\/g, "/")
+    );
+    expect(typeof esm.InMemoryStorage).toBe("function");
+  });
+
+  it("keeps a subpath blocked when a broad pattern also matches it", async () => {
+    // Node selects the most specific exports key: `./internal/*: null` beats
+    // `./*`, so `<pkg>/internal/secret` is blocked even though `./*` would
+    // have matched. The shim must not expose what the real package blocks.
+    const pkgName = "broad-lib";
+    const hashed = "broad-lib-fedcba9876543210";
+    const pkgDir = path.join(projectDir, "node_modules", pkgName);
+    await fsp.mkdir(path.join(pkgDir, "internal"), { recursive: true });
+    await fsp.mkdir(path.join(pkgDir, "public", "deep"), { recursive: true });
+    await fsp.writeFile(
+      path.join(pkgDir, "package.json"),
+      JSON.stringify({
+        name: pkgName,
+        main: "index.js",
+        exports: {
+          ".": "./index.js",
+          "./*": "./*.js",
+          "./internal/*": null,
+          "./public/deep/*": "./public/deep/*.js",
+          "./public/deep/hidden": null,
+        },
+      }),
+    );
+    await fsp.writeFile(
+      path.join(pkgDir, "index.js"),
+      "module.exports = { root: 1 };\n",
+    );
+    await fsp.writeFile(
+      path.join(pkgDir, "util.js"),
+      "module.exports = { util: true };\n",
+    );
+    await fsp.writeFile(
+      path.join(pkgDir, "internal", "secret.js"),
+      "module.exports = { secret: true };\n",
+    );
+    await fsp.writeFile(
+      path.join(pkgDir, "public", "deep", "ok.js"),
+      "module.exports = { ok: true };\n",
+    );
+    await fsp.writeFile(
+      path.join(pkgDir, "public", "deep", "hidden.js"),
+      "module.exports = { hidden: true };\n",
+    );
+    const linkPath = path.join(distDir, "node_modules", hashed);
+    await fsp.mkdir(path.dirname(linkPath), { recursive: true });
+    await fsp.symlink(path.relative(path.dirname(linkPath), pkgDir), linkPath);
+
+    await generateCompute(makeCtx(), amplifyDir, "default");
+
+    const shimDir = path.join(computeAppDir, ".next", "node_modules", hashed);
+    const manifest = JSON.parse(
+      await fsp.readFile(path.join(shimDir, "package.json"), "utf-8"),
+    );
+    // `./index` is real: `./*` matches index.js, and Node resolves
+    // `<pkg>/index` through it.
+    expect(Object.keys(manifest.exports).sort()).toEqual([
+      ".",
+      "./index",
+      "./public/deep/ok",
+      "./util",
+    ]);
+
+    const req = await computeRequire(pkgName);
+    expect(req(`${hashed}/util`).util).toBe(true);
+    expect(req(`${hashed}/public/deep/ok`).ok).toBe(true);
+    // Both blocked forms: a null pattern over a broad pattern, and a null exact
+    // key over a pattern. The real package rejects them, so the shim must too.
+    for (const blocked of ["internal/secret", "public/deep/hidden"]) {
+      expect(() => req(`${pkgName}/${blocked}`)).toThrow(
+        /ERR_PACKAGE_PATH_NOT_EXPORTED|not defined by "exports"/,
+      );
+      expect(() => req(`${hashed}/${blocked}`)).toThrow(
+        /ERR_PACKAGE_PATH_NOT_EXPORTED|not defined by "exports"/,
+      );
+    }
+  });
+
+  it("resolves file subpaths of a package without an exports map", async () => {
+    // Without `exports`, Node resolves <pkg>/lib/util as a file path inside the
+    // package. The shim forwards each file, with and without its extension,
+    // and each directory index.
+    const pkgName = "legacy-lib";
+    const hashed = "legacy-lib-0123456789abcdef";
+    const pkgDir = path.join(projectDir, "node_modules", pkgName);
+    await fsp.mkdir(path.join(pkgDir, "lib"), { recursive: true });
+    await fsp.writeFile(
+      path.join(pkgDir, "package.json"),
+      JSON.stringify({ name: pkgName, main: "lib/index.js" }),
+    );
+    await fsp.writeFile(
+      path.join(pkgDir, "lib", "index.js"),
+      "module.exports = { main: true };\n",
+    );
+    await fsp.writeFile(
+      path.join(pkgDir, "lib", "util.js"),
+      "module.exports = { util: true };\n",
+    );
+    await fsp.writeFile(path.join(pkgDir, "README.md"), "# not code\n");
+    const linkPath = path.join(distDir, "node_modules", hashed);
+    await fsp.mkdir(path.dirname(linkPath), { recursive: true });
+    await fsp.symlink(path.relative(path.dirname(linkPath), pkgDir), linkPath);
+
+    await generateCompute(makeCtx(), amplifyDir, "default");
+
+    const req = await computeRequire(pkgName);
+    expect(req(hashed).main).toBe(true);
+    expect(req(`${hashed}/lib/util`).util).toBe(true);
+    expect(req(`${hashed}/lib/util.js`).util).toBe(true);
+    expect(req(`${hashed}/lib`).main).toBe(true);
+    const shimDir = path.join(computeAppDir, ".next", "node_modules", hashed);
+    const manifest = JSON.parse(
+      await fsp.readFile(path.join(shimDir, "package.json"), "utf-8"),
+    );
+    expect(Object.keys(manifest.exports)).not.toContain("./README.md");
   });
 
   it("skips a broken hashed link instead of failing the build", async () => {
