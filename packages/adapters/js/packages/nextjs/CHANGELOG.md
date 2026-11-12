@@ -1,5 +1,11 @@
 # @aws-amplifygen3/adapter-nextjs
 
+## 0.1.12
+
+### Patch Changes
+
+- e513ac5: Next.js 16.4 support. An adapter build on 16.4 stores prerendered pages under `server/route-cache/` instead of `server/app/`, and the cache asks for them by a key carrying that prefix. The compute's cache handler now reads the prerendered shell of a partially prerendered page from wherever the key points, so these pages render on 16.4 as they do on 16.2 and 16.3 (previously every request missed the shell and the page rendered fully dynamically). Whether a fully static page carries user cache tags is now read from the headers Next reports for the prerender rather than from a file path, so such pages keep routing to the compute on 16.4 and tag purges reach them.
+
 ## 0.1.11
 
 ### Patch Changes

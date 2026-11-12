@@ -32,7 +32,7 @@ describe("hasUserCacheTags", () => {
       }),
     );
 
-    expect(hasUserCacheTags("/tagged-page", distDir)).toBe(true);
+    expect(hasUserCacheTags({ pathname: "/tagged-page" }, distDir)).toBe(true);
   });
 
   it("returns false when meta file has only internal tags", async () => {
@@ -46,11 +46,11 @@ describe("hasUserCacheTags", () => {
       }),
     );
 
-    expect(hasUserCacheTags("/plain-page", distDir)).toBe(false);
+    expect(hasUserCacheTags({ pathname: "/plain-page" }, distDir)).toBe(false);
   });
 
   it("returns false when meta file does not exist", () => {
-    expect(hasUserCacheTags("/nonexistent", distDir)).toBe(false);
+    expect(hasUserCacheTags({ pathname: "/nonexistent" }, distDir)).toBe(false);
   });
 
   it("returns false when meta file has no x-next-cache-tags header", async () => {
@@ -61,7 +61,7 @@ describe("hasUserCacheTags", () => {
       }),
     );
 
-    expect(hasUserCacheTags("/no-tags", distDir)).toBe(false);
+    expect(hasUserCacheTags({ pathname: "/no-tags" }, distDir)).toBe(false);
   });
 
   it("returns false when meta file has empty tags", async () => {
@@ -72,7 +72,7 @@ describe("hasUserCacheTags", () => {
       }),
     );
 
-    expect(hasUserCacheTags("/empty-tags", distDir)).toBe(false);
+    expect(hasUserCacheTags({ pathname: "/empty-tags" }, distDir)).toBe(false);
   });
 
   it("handles root pathname correctly", async () => {
@@ -85,7 +85,7 @@ describe("hasUserCacheTags", () => {
       }),
     );
 
-    expect(hasUserCacheTags("/", distDir)).toBe(true);
+    expect(hasUserCacheTags({ pathname: "/" }, distDir)).toBe(true);
   });
 
   it("returns true with multiple user tags", async () => {
@@ -99,12 +99,54 @@ describe("hasUserCacheTags", () => {
       }),
     );
 
-    expect(hasUserCacheTags("/multi", distDir)).toBe(true);
+    expect(hasUserCacheTags({ pathname: "/multi" }, distDir)).toBe(true);
   });
 
   it("returns false when meta file is invalid JSON", async () => {
     await fsp.writeFile(path.join(metaDir, "bad.meta"), "not json");
 
-    expect(hasUserCacheTags("/bad", distDir)).toBe(false);
+    expect(hasUserCacheTags({ pathname: "/bad" }, distDir)).toBe(false);
+  });
+
+  describe("from the headers Next's adapter API reports", () => {
+    // Next >= 16.4 writes an adapter build's prerenders under
+    // server/route-cache/, not server/app/, so the `.meta` path is not where
+    // the file is. `fallback.initialHeaders` carries the same headers and is
+    // layout-independent; it wins when present.
+    it("finds a user tag in fallback.initialHeaders without touching disk", () => {
+      const prerender = {
+        pathname: "/anywhere",
+        fallback: {
+          initialHeaders: { "x-next-cache-tags": "_N_T_/anywhere,products" },
+        },
+      };
+      expect(hasUserCacheTags(prerender, "/nonexistent-dist")).toBe(true);
+    });
+
+    it("reports no user tag from headers with only internal tags", () => {
+      const prerender = {
+        pathname: "/anywhere",
+        fallback: {
+          initialHeaders: {
+            "x-next-cache-tags": "_N_T_/layout,_N_T_/anywhere",
+          },
+        },
+      };
+      expect(hasUserCacheTags(prerender, "/nonexistent-dist")).toBe(false);
+    });
+
+    it("prefers the reported headers over a .meta file on disk", async () => {
+      await fsp.writeFile(
+        path.join(metaDir, "conflict.meta"),
+        JSON.stringify({
+          headers: { "x-next-cache-tags": "_N_T_/conflict,user" },
+        }),
+      );
+      const prerender = {
+        pathname: "/conflict",
+        fallback: { initialHeaders: { "x-next-cache-tags": "_N_T_/conflict" } },
+      };
+      expect(hasUserCacheTags(prerender, distDir)).toBe(false);
+    });
   });
 });

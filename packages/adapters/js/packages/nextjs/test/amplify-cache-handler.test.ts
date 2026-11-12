@@ -116,6 +116,40 @@ describe("Amplify Cache Handler", () => {
       expect(entry.value.rscData).toBeUndefined();
     });
 
+    it("reads a shell stored under Next 16.4's scoped route-cache key", async () => {
+      // With an adapter configured, Next 16.4 writes prerenders to
+      // <serverDistDir>/route-cache/app/<sha256(source route)>/$<page> and asks
+      // the cache with that same key, not with the page path.
+      const scoped =
+        "/route-cache/app/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08/$/blog/hello";
+      const base = path.join(serverDistDir, scoped.slice(1));
+      await fsp.mkdir(path.dirname(base), { recursive: true });
+      await fsp.writeFile(`${base}.html`, "<html>scoped shell</html>");
+      await fsp.writeFile(
+        `${base}.meta`,
+        JSON.stringify({ status: 200, headers: {}, postponed: '{"t":"x"}' }),
+      );
+
+      const entry = await handler.get(scoped, ppr);
+      expect(entry).not.toBeNull();
+      expect(entry.value).toMatchObject({
+        html: "<html>scoped shell</html>",
+        postponed: '{"t":"x"}',
+      });
+      // The root route arrives already normalized by Next, as `/$/index`.
+      const rootKey = scoped.replace("/$/blog/hello", "/$/index");
+      await fsp.writeFile(
+        path.join(serverDistDir, `${rootKey.slice(1)}.html`),
+        "<html>root</html>",
+      );
+      await fsp.writeFile(
+        path.join(serverDistDir, `${rootKey.slice(1)}.meta`),
+        JSON.stringify({ status: 200, headers: {}, postponed: "p" }),
+      );
+      const root = await handler.get(rootKey, ppr);
+      expect(root.value.html).toBe("<html>root</html>");
+    });
+
     it("reads the RSC payload when the page did not postpone", async () => {
       await writePrerender("/about", {
         ".html": "<html>full</html>",

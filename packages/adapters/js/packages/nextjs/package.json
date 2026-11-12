@@ -1,6 +1,6 @@
 {
   "name": "@aws-amplifygen3/adapter-nextjs",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "description": "Amplify hosting adapter and build command for Next.js (native deployment adapters API, with an OpenNext compatibility path for older Next.js versions)",
   "keywords": [
     "aws",

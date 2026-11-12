@@ -345,6 +345,6 @@ function isFullyStaticPrerender(
   if (prerender.config.renderingMode === "PARTIALLY_STATIC") return false;
   if (prerender.fallback?.initialRevalidate !== false) return false;
   if (prerender.fallback?.postponedState) return false;
-  if (hasUserCacheTags(prerender.pathname, distDir)) return false;
+  if (hasUserCacheTags(prerender, distDir)) return false;
   return true;
 }

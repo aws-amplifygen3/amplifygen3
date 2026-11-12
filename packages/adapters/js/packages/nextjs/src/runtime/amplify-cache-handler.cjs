@@ -618,11 +618,31 @@ const RSC_SUFFIX = ".rsc";
 const RSC_SEGMENTS_DIR_SUFFIX = ".segments";
 const RSC_SEGMENT_SUFFIX = ".segment.rsc";
 
+/**
+ * Where Next 16.4+ keeps the prerendered output of an adapter build: under
+ * `<serverDistDir>/route-cache/<kind>/<sha256 of the source route>/$<page>`
+ * rather than `<serverDistDir>/app/<page>`, and the cache key it asks for
+ * already carries that prefix (next/dist/server/lib/route-cache-key).
+ */
+const ROUTE_CACHE_PREFIX = "/route-cache/";
+
+/**
+ * The directory the artifacts for `key` live under, and the path of the one
+ * with `suffix`. Mirrors `getFilePath` in Next's file-system cache: a scoped
+ * key is rooted at `serverDistDir` itself, any other key under its `app/`.
+ */
+function appPageRoot(serverDistDir, key) {
+  return key.startsWith(ROUTE_CACHE_PREFIX)
+    ? path.resolve(serverDistDir)
+    : path.resolve(serverDistDir, "app");
+}
+
 /** The on-disk path of a prerendered app-page artifact for cache key `key`. */
 function appPagePath(serverDistDir, key, suffix) {
-  // Keys are route paths (`/blog/post`, `/`); `/` is written as `index`.
+  // Keys are route paths (`/blog/post`, `/`); `/` is written as `index`. A
+  // scoped key arrives already normalized (`.../$/index` for the root route).
   const rel = key === "/" ? "/index" : key;
-  return path.join(serverDistDir, "app", `${rel}${suffix}`);
+  return path.join(appPageRoot(serverDistDir, key), `${rel}${suffix}`);
 }
 
 /**
@@ -673,10 +693,10 @@ function readPrerenderedAppPage(serverDistDir, key, ctx) {
 
 async function readPrerenderedAppPageUncached(serverDistDir, key, ctx) {
   const fsp = fs.promises;
-  // Keep the read inside the app output directory.
-  const appDir = path.resolve(serverDistDir, "app");
+  // Keep the read inside the output directory the key belongs to.
+  const rootDir = appPageRoot(serverDistDir, key);
   const htmlPath = path.resolve(appPagePath(serverDistDir, key, ".html"));
-  if (!htmlPath.startsWith(appDir + path.sep)) return undefined;
+  if (!htmlPath.startsWith(rootDir + path.sep)) return undefined;
   let html;
   let meta;
   let mtimeMs;

@@ -47,19 +47,31 @@ test("partially prerendered pages route to the compute, not to a static file", (
 });
 
 test("the compute carries the prerendered shells and their postponed state", () => {
-  const serverApp = path.join(
-    amplifyDir,
-    "compute",
-    "default",
-    ".next",
-    "server",
-    "app",
-  );
+  const server = path.join(amplifyDir, "compute", "default", ".next", "server");
+  // Next <= 16.3 writes a page's prerender to server/app/<page>.html. From
+  // 16.4, an adapter build writes it to
+  // server/route-cache/app/<sha256 of the source route>/$/<page>.html and the
+  // cache key carries that prefix (next/dist/server/lib/route-cache-key).
+  const scopedRoots = fs.existsSync(path.join(server, "route-cache", "app"))
+    ? fs
+        .readdirSync(path.join(server, "route-cache", "app"))
+        .map((sha) => path.join(server, "route-cache", "app", sha, "$"))
+    : [];
+  const locate = (key, suffix) => {
+    const candidates = [
+      path.join(server, "app", `${key}${suffix}`),
+      ...scopedRoots.map((root) => path.join(root, `${key}${suffix}`)),
+    ];
+    return candidates.find((c) => fs.existsSync(c));
+  };
   for (const key of ["index", "blog/hello", "blog/world"]) {
-    const html = path.join(serverApp, `${key}.html`);
-    const meta = path.join(serverApp, `${key}.meta`);
-    assert(fs.existsSync(html), `missing ${html}`);
-    assert(fs.existsSync(meta), `missing ${meta}`);
+    const html = locate(key, ".html");
+    const meta = locate(key, ".meta");
+    assert(
+      html,
+      `missing ${key}.html under ${server}/app or ${server}/route-cache/app/*/$`,
+    );
+    assert(meta, `missing ${key}.meta next to ${html}`);
     const parsed = JSON.parse(fs.readFileSync(meta, "utf8"));
     assert(
       typeof parsed.postponed === "string",
