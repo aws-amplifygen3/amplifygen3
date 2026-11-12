@@ -13,8 +13,12 @@ description = "Internal hostname or email domain"
 regex = '''(?i)\b[a-z0-9.-]+\.(amazon\.dev|a2z\.com|aws\.dev)\b|(?i)\b[a-z0-9.-]*corp\.amazon\.com\b|(?i)\b[a-z0-9._%+-]+@amazon\.com\b'''
 [rules.allowlist]
 regexes = ['''(?i)aws-security@amazon\.com''', '''(?i)opensource-codeofconduct@amazon\.com''']
-# The repo check that defines these same rules documents them with examples.
-paths = ['''scripts/repo-checks/deny-list\.test\.ts$''']
+# The repo check that defines these same rules documents them with examples,
+# and the shared rules module spells the patterns it looks for.
+paths = [
+  '''scripts/repo-checks/deny-list\.test\.ts$''',
+  '''scripts/repo-checks/deny-rules\.mjs$''',
+]
 
 [[rules]]
 id = "aws-account-id"
