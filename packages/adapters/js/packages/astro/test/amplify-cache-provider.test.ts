@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import amplifyCacheProvider, {
   sanitizeTags,
   MAX_TAG_COUNT,
@@ -215,7 +215,6 @@ describe("setHeaders", () => {
   });
 });
 
-import { beforeEach, afterEach, vi } from "vitest";
 import https from "node:https";
 import { EventEmitter } from "node:events";
 

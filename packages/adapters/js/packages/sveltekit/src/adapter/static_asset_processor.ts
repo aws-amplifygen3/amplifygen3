@@ -59,7 +59,7 @@ export function collectPublicAssetPaths(
   clientFiles: readonly string[],
   appDir: string,
 ): string[] {
-  const appPrefix = `${appDir.replace(/^\/+|\/+$/g, "")}/`;
+  const appPrefix = `${trimSlashes(appDir)}/`;
   const paths = new Set<string>();
   for (const file of clientFiles) {
     const rel = file.split("\\").join("/").replace(/^\/+/, "");
@@ -78,4 +78,13 @@ export function redirectStubFile(redirectPath: string, base: string): string {
   const file = redirectPath.slice(base.length + 1) || "index.html";
   if (file.endsWith(".html")) return file;
   return file + (file.endsWith("/") ? "index.html" : ".html");
+}
+
+/** `value` without leading or trailing `/` characters. */
+function trimSlashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value[start] === "/") start++;
+  while (end > start && value[end - 1] === "/") end--;
+  return value.slice(start, end);
 }

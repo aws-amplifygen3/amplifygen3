@@ -17,7 +17,12 @@ import { runBuild } from "./build.js";
 // Call-order recorder. Declared through `vi.hoisted` because the `vi.mock`
 // factories below are hoisted above every import and cannot close over an
 // ordinary top-level binding.
-const { calls } = vi.hoisted(() => ({ calls: [] as string[] }));
+const { calls, passThrough } = vi.hoisted(() => ({
+  calls: [] as string[],
+  // Each factory below registers its recording wrapper here, so beforeEach can
+  // put it back after a test replaced the implementation.
+  passThrough: {} as Record<string, (...args: never[]) => unknown>,
+}));
 
 // Every module is PARTIALLY mocked: the default implementation is the real one,
 // so each test exercises real behavior, and the wrapper only records the call.
@@ -25,52 +30,58 @@ const { calls } = vi.hoisted(() => ({ calls: [] as string[] }));
 vi.mock("../config/amplify-config.js", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("../config/amplify-config.js")>();
+  const readAmplifyConfigImpl = (projectRoot: string) => {
+    calls.push("readAmplifyConfig");
+    return actual.readAmplifyConfig(projectRoot);
+  };
+  passThrough.readAmplifyConfig = readAmplifyConfigImpl as never;
   return {
     ...actual,
-    readAmplifyConfig: vi.fn((projectRoot: string) => {
-      calls.push("readAmplifyConfig");
-      return actual.readAmplifyConfig(projectRoot);
-    }),
+    readAmplifyConfig: vi.fn(readAmplifyConfigImpl),
   };
 });
 
 vi.mock("./resolve-plan.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./resolve-plan.js")>();
+  const resolveBuildPlanImpl = (
+    input: import("./resolve-plan.js").BuildPlanInput,
+  ) => {
+    calls.push("resolveBuildPlan");
+    return actual.resolveBuildPlan(input);
+  };
+  passThrough.resolveBuildPlan = resolveBuildPlanImpl as never;
   return {
     ...actual,
-    resolveBuildPlan: vi.fn(
-      (input: import("./resolve-plan.js").BuildPlanInput) => {
-        calls.push("resolveBuildPlan");
-        return actual.resolveBuildPlan(input);
-      },
-    ),
+    resolveBuildPlan: vi.fn(resolveBuildPlanImpl),
   };
 });
 
 vi.mock("./run-project-build.js", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("./run-project-build.js")>();
+  const runProjectBuildImpl = async (
+    options: import("./run-project-build.js").RunProjectBuildOptions,
+  ) => {
+    calls.push("runProjectBuild");
+    await actual.runProjectBuild(options);
+  };
+  passThrough.runProjectBuild = runProjectBuildImpl as never;
   return {
     ...actual,
-    runProjectBuild: vi.fn(
-      async (
-        options: import("./run-project-build.js").RunProjectBuildOptions,
-      ) => {
-        calls.push("runProjectBuild");
-        await actual.runProjectBuild(options);
-      },
-    ),
+    runProjectBuild: vi.fn(runProjectBuildImpl),
   };
 });
 
 vi.mock("../index.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../index.js")>();
+  const packageServerImpl = async (options: PackageServerOptions) => {
+    calls.push("packageServer");
+    return actual.packageServer(options);
+  };
+  passThrough.packageServer = packageServerImpl as never;
   return {
     ...actual,
-    packageServer: vi.fn(async (options: PackageServerOptions) => {
-      calls.push("packageServer");
-      return actual.packageServer(options);
-    }),
+    packageServer: vi.fn(packageServerImpl),
   };
 });
 
@@ -106,13 +117,24 @@ beforeEach(() => {
   calls.length = 0;
   warnings = [];
   infos = [];
-  projectRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "amplify-build-")));
+  projectRoot = realpathSync(
+    mkdtempSync(path.join(tmpdir(), "amplify-build-")),
+  );
   temps.push(projectRoot);
 
-  vi.mocked(readAmplifyConfig).mockClear();
-  vi.mocked(resolveBuildPlan).mockClear();
-  vi.mocked(runProjectBuild).mockClear();
-  vi.mocked(packageServer).mockClear();
+  // Several tests replace an implementation (mockResolvedValue /
+  // mockImplementation). mockClear drops call records only, so the override
+  // would leak into the next test; mockReset drops it and mockImplementation
+  // puts the pass-through back.
+  for (const [fn, impl] of [
+    [readAmplifyConfig, passThrough.readAmplifyConfig],
+    [resolveBuildPlan, passThrough.resolveBuildPlan],
+    [runProjectBuild, passThrough.runProjectBuild],
+    [packageServer, passThrough.packageServer],
+  ] as const) {
+    vi.mocked(fn).mockReset();
+    vi.mocked(fn).mockImplementation(impl as never);
+  }
 
   vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
     warnings.push(args.map(String).join(" "));
@@ -203,9 +225,7 @@ describe("runBuild ordering", () => {
     expect(calls).toEqual([]);
     expect(warnings).toEqual([]);
     expect(infos.join("\n")).toContain("exits without packaging");
-    expect(existsSync(path.join(projectRoot, ".amplify", "marker"))).toBe(
-      true,
-    );
+    expect(existsSync(path.join(projectRoot, ".amplify", "marker"))).toBe(true);
   });
 
   it("(b) a config error rejects before the project build is spawned", async () => {
@@ -331,7 +351,9 @@ describe("runBuild entrypoint pre-flight", () => {
     // `existsSync` would return true for a directory and let the deletion run.
     expect(vi.mocked(packageServer)).toHaveBeenCalledTimes(0);
     expect(
-      existsSync(path.join(projectRoot, ".amplify", "deployment-manifest.json")),
+      existsSync(
+        path.join(projectRoot, ".amplify", "deployment-manifest.json"),
+      ),
     ).toBe(true);
   });
 
@@ -764,7 +786,9 @@ describe("runBuild output directory precedence", () => {
 
     await runBuild({ projectRoot, flags: { entrypoint: "server.js" } });
 
-    expect(packagedOptions().outputDir).toBe(path.join(projectRoot, ".amplify"));
+    expect(packagedOptions().outputDir).toBe(
+      path.join(projectRoot, ".amplify"),
+    );
     expect(warnings).toEqual([]);
   });
 });

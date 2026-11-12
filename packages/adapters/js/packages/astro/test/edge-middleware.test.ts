@@ -508,6 +508,53 @@ describe("sequenced middleware", () => {
     },
   );
 
+  it("offers the request state Astro 7 reads instead of the pipeline", async () => {
+    // Astro 7 moved the lookup again: `sequence()` reads the state's manifest and
+    // resolves the rewrite through Astro's own environment, so the manifest has to be
+    // one Astro's production environment can work with. Asserted directly for the same
+    // reason as the pipeline symbols above.
+    let state: unknown;
+    await createAstroMiddlewareFn(
+      (context, next) => {
+        state = Reflect.get(context, Symbol.for("astro.fetchState"));
+        return next();
+      },
+      {
+        trailingSlash: "never",
+        buildFormat: "file",
+        routes: [
+          {
+            pattern: "^\\/posts\\/([^/]+?)\\/?$",
+            params: ["slug"],
+            route: "/posts/[slug]",
+            prerendered: true,
+          },
+        ],
+      },
+    )(new Request("https://x.test/page"));
+
+    expect(state).toMatchObject({
+      manifest: {
+        serverLike: false,
+        trailingSlash: "never",
+        buildFormat: "file",
+        base: "/",
+        routes: [
+          {
+            routeData: {
+              route: "/posts/[slug]",
+              params: ["slug"],
+              pattern: expect.any(RegExp),
+              prerender: true,
+              type: "page",
+            },
+          },
+        ],
+      },
+      logger: { warn: expect.any(Function) },
+    });
+  });
+
   it("gives later handlers the REWRITTEN request when an earlier one rewrites", async () => {
     // `sequence()` resolves an intra-chain rewrite through the pipeline it expects on
     // the context. Without a stand-in it throws `Cannot read properties of undefined
@@ -1137,6 +1184,47 @@ describe("route metadata in edge middleware", () => {
       "/posts/rewritten",
     );
   });
+
+  it("still reaches the later handler when the rewrite target matches no route", async () => {
+    // The router answers 404 for it afterwards; the chain must not break here.
+    const seen: string[] = [];
+    const first = ((_context: APIContext, next: MiddlewareNext) =>
+      next("/nowhere")) as never;
+    const second = ((context: APIContext, next: MiddlewareNext) => {
+      seen.push(context.url.pathname);
+      return next();
+    }) as never;
+
+    const response = await createAstroMiddlewareFn(
+      sequence(first, second) as never,
+      site,
+    )(new Request("https://x.test/start-here"));
+
+    expect(seen).toEqual(["/nowhere"]);
+    expect(response.headers.get("x-middleware-rewrite")).toBe("/nowhere");
+  });
+
+  it("carries a POST body through an intra-chain rewrite", async () => {
+    let body: string | undefined;
+    const first = ((_context: APIContext, next: MiddlewareNext) =>
+      next("/posts/target")) as never;
+    const second = (async (context: APIContext, next: MiddlewareNext) => {
+      body = await context.request.text();
+      return next();
+    }) as never;
+
+    await createAstroMiddlewareFn(
+      sequence(first, second) as never,
+      site,
+    )(
+      new Request("https://x.test/start-here", {
+        method: "POST",
+        body: "payload",
+      }),
+    );
+
+    expect(body).toBe("payload");
+  });
 });
 
 describe("route metadata under a base path", () => {
@@ -1167,6 +1255,25 @@ describe("route metadata under a base path", () => {
     // `routePattern` stays the app's own route, which is what middleware compares
     // against — the base belongs to the URL, not the route.
     expect(pattern).toBe("/posts/[slug]");
+  });
+
+  it("resolves an intra-chain rewrite against the deployed path", async () => {
+    // Astro strips an app's base before matching a rewrite, which would leave nothing
+    // for the base-prefixed patterns to match. The shim tells it there is no base.
+    const seen: Array<Record<string, string | undefined>> = [];
+    const first = ((_context: APIContext, next: MiddlewareNext) =>
+      next("/docs/posts/456")) as never;
+    const second = ((context: APIContext, next: MiddlewareNext) => {
+      seen.push(context.params);
+      return next();
+    }) as never;
+
+    await createAstroMiddlewareFn(
+      sequence(first, second) as never,
+      site,
+    )(new Request("https://x.test/docs/elsewhere"));
+
+    expect(seen).toEqual([{ slug: "456" }]);
   });
 
   it("does not match the unbased path", async () => {

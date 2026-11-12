@@ -1,5 +1,14 @@
 # @aws-amplifygen3/adapter-astro
 
+## 0.1.9
+
+### Patch Changes
+
+- 2773719: Edge middleware on Astro 7: a rewrite from an earlier handler in a `sequence()` chain (`next("/path")`) now reaches the later handlers with the rewritten request, its params and route template, as it already did on Astro 5 and 6. Astro 7 looks the rewrite up through the request state rather than the pipeline, and without it the whole chain answered 500 ("FetchState not found on APIContext").
+- ce75017: Hardening from static analysis. The hosting emulator's image optimizer now resolves a remote image host once, refuses it unless every address is public unicast (loopback, private, link-local and carrier-grade NAT ranges, in IPv4, IPv6 and IPv4-mapped forms), connects to the vetted address rather than resolving the name again, and does not follow upstream redirects, matching the hosted optimizer; `AMPLIFY_EMULATOR_ALLOW_PRIVATE_IMAGE_HOSTS=1` lifts the refusal for a test that stands in a local server. Error-page filenames are fully escaped when turned into route patterns, and three string-trimming regular expressions on configuration values are replaced with linear scans.
+- Updated dependencies [ce75017]
+  - @aws-amplifygen3/deployment-manifest@0.1.5
+
 ## 0.1.8
 
 ### Patch Changes

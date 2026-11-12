@@ -4,6 +4,7 @@ import * as http from "http";
 import { validateHostingManifest } from "../validate.js";
 import type { HostingManifest, ImageSettings, RouteTarget } from "../types.js";
 import { findMatchingRouteFrom, resolveTarget } from "./route-evaluator.js";
+import { fetchPinned, resolvePublicAddress } from "./public-address.js";
 import { startComputeFleet, type ComputeFleet } from "./compute-runtime.js";
 import { serveStaticFile } from "./static-origin.js";
 import {
@@ -279,13 +280,37 @@ async function serveImagePassthrough(ctx: TargetContext): Promise<boolean> {
       );
       return false;
     }
+    // The hosted optimizer fetches only public origins. A `remotePatterns`
+    // wildcard must not turn the emulator into a proxy to the developer's own
+    // machine or network: the host is resolved once, every address must be
+    // public unicast, and the connection is pinned to that address so a name
+    // whose answer changes between check and connect gains nothing.
+    // AMPLIFY_EMULATOR_ALLOW_PRIVATE_IMAGE_HOSTS=1 lifts the public-address
+    // requirement for a test that stands in a local server for the remote host.
+    const allowPrivate =
+      process.env.AMPLIFY_EMULATOR_ALLOW_PRIVATE_IMAGE_HOSTS === "1";
+    const address = allowPrivate
+      ? remote.hostname.replace(/^\[|\]$/g, "")
+      : await resolvePublicAddress(remote.hostname);
+    if (!address) {
+      console.error(
+        `[imageOptimization] refusing remote image ${remote.hostname}: resolves to a private, loopback or link-local address`,
+      );
+      return false;
+    }
     try {
-      const upstream = await fetch(remote);
-      if (!upstream.ok) return false;
-      const buf = Buffer.from(await upstream.arrayBuffer());
+      const upstream = await fetchPinned(remote, address);
+      if (upstream.status >= 300 && upstream.status < 400) {
+        console.error(
+          `[imageOptimization] refusing remote image ${remote.hostname}: upstream redirected (${upstream.status})`,
+        );
+        return false;
+      }
+      if (upstream.status < 200 || upstream.status >= 300) return false;
+      const buf = upstream.body;
       res.setHeader(
         "content-type",
-        upstream.headers.get("content-type") ?? "application/octet-stream",
+        upstream.headers["content-type"] ?? "application/octet-stream",
       );
       res.setHeader("content-length", String(buf.length));
       applyHeaderLayers(res, ctx);

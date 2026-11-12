@@ -72,7 +72,10 @@ function computeEntrypointSource(name: string): string {
   ].join("\n");
 }
 
-async function spawnEmulator(manifest: HostingManifest): Promise<number> {
+async function spawnEmulator(
+  manifest: HostingManifest,
+  env: NodeJS.ProcessEnv = {},
+): Promise<number> {
   await writeOutputFile(
     "deployment-manifest.json",
     JSON.stringify(manifest, null, 2),
@@ -83,7 +86,7 @@ async function spawnEmulator(manifest: HostingManifest): Promise<number> {
   emulator = spawn(
     process.execPath,
     [tsxPath, emulatorPath, "--output-dir", outputDir!, "--port", String(port)],
-    { stdio: ["pipe", "pipe", "pipe"] },
+    { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env } },
   );
   emulator.stdout.on("data", (chunk: Buffer) => {
     emulatorOutput += chunk.toString();
@@ -95,8 +98,11 @@ async function spawnEmulator(manifest: HostingManifest): Promise<number> {
   return port;
 }
 
-async function startEmulator(manifest: HostingManifest): Promise<string> {
-  const port = await spawnEmulator(manifest);
+async function startEmulator(
+  manifest: HostingManifest,
+  env: NodeJS.ProcessEnv = {},
+): Promise<string> {
+  const port = await spawnEmulator(manifest, env);
 
   await new Promise<void>((resolve, reject) => {
     const timeout = setTimeout(() => {
@@ -1021,7 +1027,11 @@ describe("hosting emulator image optimization passthrough", () => {
           dangerouslyAllowSVG: false,
         },
       };
-      const baseUrl = await startEmulator(manifest);
+      // The stand-in remote host is loopback, which the emulator refuses by
+      // default (see the test below); lift that for this test only.
+      const baseUrl = await startEmulator(manifest, {
+        AMPLIFY_EMULATOR_ALLOW_PRIVATE_IMAGE_HOSTS: "1",
+      });
       await writeOutputFile("static/.keep", "");
 
       const allowed = await fetch(
@@ -1040,6 +1050,50 @@ describe("hosting emulator image optimization passthrough", () => {
       await new Promise<void>((resolve) => remote.close(() => resolve()));
     }
   });
+});
+
+it("refuses a remote image host that resolves to a private address, even when imageSettings allow it", async () => {
+  const remote = createHttpServer((req, res) => {
+    res.writeHead(200, { "content-type": "image/png" });
+    res.end("never served");
+  });
+  await new Promise<void>((resolve) =>
+    remote.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const remotePort = (remote.address() as { port: number }).port;
+  try {
+    await writeOutputFile("static/.keep", "");
+    const manifest: HostingManifest = {
+      version: 1,
+      routes: [
+        {
+          source: "^/_next/image$",
+          target: { kind: "imageOptimization" },
+          fallback: { kind: "static" },
+        },
+      ],
+      compute: {},
+      staticAssets: "static",
+      imageSettings: {
+        sizes: [128],
+        domains: ["127.0.0.1"],
+        remotePatterns: [],
+        formats: ["image/webp"],
+        minimumCacheTTL: 60,
+        dangerouslyAllowSVG: false,
+      },
+    };
+    const baseUrl = await startEmulator(manifest);
+    const response = await fetch(
+      `${baseUrl}/_next/image?url=${encodeURIComponent(`http://127.0.0.1:${remotePort}/a.png`)}`,
+    );
+    expect(response.status).not.toBe(200);
+    expect(emulatorOutput).toContain(
+      "resolves to a private, loopback or link-local address",
+    );
+  } finally {
+    await new Promise<void>((resolve) => remote.close(() => resolve()));
+  }
 });
 
 describe("hosting emulator middleware.preCache", () => {

@@ -270,7 +270,7 @@ export function generateHostingManifest(
   }
 
   for (const errorPage of errorPages) {
-    const escapedFilename = errorPage.destFilename.replace(/\./g, "\\.");
+    const escapedFilename = escapeRegExp(errorPage.destFilename);
     routes.push({
       source: `^${basePath}/${escapedFilename}$`,
       target: { kind: "static" },

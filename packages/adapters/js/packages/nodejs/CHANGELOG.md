@@ -1,5 +1,11 @@
 # @aws-amplifygen3/adapter-nodejs
 
+## 0.1.8
+
+### Patch Changes
+
+- Bundled `@aws-amplifygen3/deployment-manifest` 0.1.5, which carries the hosting emulator's image-optimizer hardening: a remote image host is resolved once, refused unless every address is public unicast, connected to by the vetted address, and upstream redirects are not followed.
+
 ## 0.1.7
 
 ### Patch Changes

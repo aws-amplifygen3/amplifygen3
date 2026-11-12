@@ -5,25 +5,39 @@ name: release
 # writing each package's CHANGELOG.md) or, when that pull request has been
 # merged, publishes the bumped packages.
 #
-# Publishing uses npm trusted publishing (OIDC): there is no npm token in this
-# repository. npm accepts the publish because each package on npmjs.com lists
-# this repository and this workflow file as its trusted publisher, and the
-# publish job presents the short-lived GitHub OIDC token. Provenance is
-# attached to every published version.
+# Publishing is staged, never direct. The publish job runs `npm stage publish`
+# for every workspace whose version is not yet on the registry; a staged
+# version sits in the registry but is not installable. A person on call then
+# inspects each stage and runs `npm stage approve` with 2FA, dependencies
+# first. A short-lived CI credential cannot run `npm stage approve`, so this
+# workflow cannot make its own release public. Authentication is npm trusted
+# publishing (OIDC): no npm token exists in this repository; each package's
+# trusted publisher on npmjs.com names this repository, this workflow file and
+# the `release` environment, and allows stage-publish only. Provenance is
+# attached to every version.
 #
 # One-time setup per package, on npmjs.com under
 # https://www.npmjs.com/package/<name>/access -> Trusted Publisher:
-#   repository: aws-amplifygen3/amplifygen3, workflow: release.yml
-# npm requires the package to exist first, so the very first publish of each
-# package is a manual `npm publish` from a release build with a short-lived
-# granular token; every version after that comes from here.
-
+#   repository aws-amplifygen3/amplifygen3, workflow release.yml,
+#   environment release, allow stage publish (not direct publish).
+# npm requires the package to exist first, so the first version of each
+# package is a manual `npm publish` from a release build; every version after
+# that comes from here. A new publisher config must complete a publish within
+# 2 days or it expires, so configure it right before the first staged release.
+#
 # Two switches keep this from publishing before the packages move to public
 # npm. The push trigger below is commented out, so nothing runs on merge; and
 # the publish job runs only when the repository variable PUBLISH_ENABLED is
 # "true" (Settings -> Secrets and variables -> Actions -> Variables), so a
 # manual workflow_dispatch cannot publish either. Enabling for real means
 # setting the variable AND restoring the push trigger, in that order.
+#
+# Only main publishes, in every state of those switches: the version and
+# publish jobs check github.ref, so a workflow_dispatch from any other branch
+# versions nothing and publishes nothing. At GA the same rule is enforced
+# outside this file too, by a GitHub Environment restricted to main on the
+# publish job and by naming that environment in each package's trusted
+# publisher on npmjs.com.
 on:
   # push:
   #   branches: [main]
@@ -60,7 +74,7 @@ jobs:
 
   version:
     needs: mode
-    if: needs.mode.outputs.mode == 'version'
+    if: needs.mode.outputs.mode == 'version' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -82,15 +96,19 @@ jobs:
 
   publish:
     needs: mode
-    if: needs.mode.outputs.mode == 'publish' && vars.PUBLISH_ENABLED == 'true'
+    if: >-
+      needs.mode.outputs.mode == 'publish' &&
+      github.ref == 'refs/heads/main' &&
+      vars.PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-latest
+    # The environment is part of the trusted-publisher binding on npm and is
+    # where a required-reviewer rule attaches in repository settings.
+    environment: release
     permissions:
-      contents: write # git tags and GitHub releases for the published versions
-      id-token: write # the OIDC token npm exchanges for a publish credential
+      contents: read
+      id-token: write # the OIDC token npm exchanges for a stage-publish credential
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       # No registry-url here: setup-node would write an .npmrc expecting
       # NODE_AUTH_TOKEN, which trusted publishing does not use.
       - uses: actions/setup-node@v7
@@ -98,27 +116,31 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: packages/adapters/js/package-lock.json
-      # Trusted publishing needs npm >= 11.5.1; Node 24 ships a newer npm, this
-      # fails early if a runner image ever does not.
-      - run: node -e 'const [maj,min,pat]=require("child_process").execSync("npm -v").toString().trim().split(".").map(Number); if (maj<11||(maj===11&&(min<5||(min===5&&pat<1)))) { console.error("npm >= 11.5.1 required for trusted publishing"); process.exit(1) }'
+      # Staged publishing needs npm >= 11.15.0 and a dist-tag over OIDC needs
+      # >= 11.21.0; the runner's bundled npm is routinely older.
+      - name: Install a current npm
+        run: |
+          npm install -g npm@latest
+          npm --version
       - run: npm ci --no-audit --no-fund
       - run: npm run build
       - run: npm test
-      # posttest packed every publishable workspace for real and wrote the
-      # manifest, but only because the CI gate recognised this environment. If
-      # it ever stops doing so, the tarballs quietly do not appear while the
-      # tests still pass; fail here, naming the cause, instead of at publish.
-      # This is also the proof that every tarball assembles: no package has a
-      # prepublishOnly build, so `changeset publish` ships dist/ as tested.
+      # posttest packed every publishable workspace and wrote the manifest,
+      # but only because the CI gate recognised this environment. If it ever
+      # stops doing so, the tarballs quietly do not appear while the tests
+      # still pass; fail here, naming the cause, instead of at publish.
       - run: test -f build/registry-tarballs/manifest.json || { echo "posttest did not emit build/registry-tarballs/manifest.json"; exit 1; }
-      - uses: changesets/action/publish@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
-        with:
-          cwd: packages/adapters/js
-          script: npm run release
-          push-git-tags: true
-          create-github-releases: true
+      # A published version is permanent. Scan the exact bytes that would be
+      # published for internal names before staging; grep the decompressed
+      # stream, not an extraction, which can silently fail.
+      # A published version is permanent. Scan the exact bytes that would be
+      # staged against the repository's deny list; the script greps the
+      # decompressed stream, not an extraction, which can silently fail.
+      - run: node scripts/scan-tarballs.mjs build/registry-tarballs
+      - name: Stage unpublished versions
         env:
           # Attach a provenance attestation to each version. Each package's
           # repository field names this repository, which the attestation
           # requires.
           NPM_CONFIG_PROVENANCE: "true"
+        run: node scripts/stage-publish.mjs

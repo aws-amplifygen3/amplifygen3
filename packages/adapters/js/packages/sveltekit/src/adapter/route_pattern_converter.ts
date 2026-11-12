@@ -93,27 +93,62 @@ export function validateRouteRegex(pattern: string): void {
 }
 
 function validateBrackets(routePath: string): void {
-  const openCount = (routePath.match(/\[/g) || []).length;
-  const closeCount = (routePath.match(/\]/g) || []).length;
-
-  if (openCount !== closeCount) {
-    throw new Error(
-      `[sveltekit] Manifest generation failed: Mismatched brackets in route pattern: "${routePath}"`,
-    );
+  // Unbalanced brackets are reported as such; counting is one linear pass.
+  let open = 0;
+  let close = 0;
+  for (const ch of routePath) {
+    if (ch === "[") open++;
+    else if (ch === "]") close++;
   }
+  if (open !== close) throw mismatched(routePath);
 
-  const withoutValidPatterns = routePath
-    .replace(/\[\[\.\.\.([^\]]+)\]\]/g, "")
-    .replace(/\[\[([^\].]+)\]\]/g, "")
-    .replace(/\[\.\.\.([^\]]+)\]/g, "")
-    .replace(/\[([^\].]+)\]/g, "");
-
-  if (
-    withoutValidPatterns.includes("[") ||
-    withoutValidPatterns.includes("]")
-  ) {
-    throw new Error(
-      `[sveltekit] Manifest generation failed: Improperly nested brackets in route pattern: "${routePath}"`,
-    );
+  // One linear pass over the characters. A valid group is `[name]`,
+  // `[...name]`, `[[name]]` or `[[...name]]`, where `name` is non-empty and
+  // contains no `]`, and a plain `[name]` contains no `.` either. Anything
+  // else involving a bracket is a malformed pattern.
+  let i = 0;
+  while (i < routePath.length) {
+    const ch = routePath[i];
+    if (ch === "]") {
+      throw invalid(routePath);
+    }
+    if (ch !== "[") {
+      i++;
+      continue;
+    }
+    const optional = routePath[i + 1] === "[";
+    let j = i + (optional ? 2 : 1);
+    const rest = routePath.startsWith("...", j);
+    if (rest) j += 3;
+    const nameStart = j;
+    while (
+      j < routePath.length &&
+      routePath[j] !== "]" &&
+      routePath[j] !== "["
+    ) {
+      j++;
+    }
+    const name = routePath.slice(nameStart, j);
+    const closes = optional ? "]]" : "]";
+    if (
+      name.length === 0 ||
+      !routePath.startsWith(closes, j) ||
+      (!rest && name.includes("."))
+    ) {
+      throw invalid(routePath);
+    }
+    i = j + closes.length;
   }
+}
+
+function mismatched(routePath: string): Error {
+  return new Error(
+    `[sveltekit] Manifest generation failed: Mismatched brackets in route pattern: "${routePath}"`,
+  );
+}
+
+function invalid(routePath: string): Error {
+  return new Error(
+    `[sveltekit] Manifest generation failed: Improperly nested brackets in route pattern: "${routePath}"`,
+  );
 }

@@ -32,7 +32,7 @@
     "watch": "npm run watch --workspaces",
     "pretest": "npm run build",
     "test": "npm run test --workspaces --if-present && npm run check",
-    "posttest": "node scripts/pack-registry-tarballs.mjs",
+    "posttest": "node scripts/pack-registry-tarballs.mjs && node scripts/scan-tarballs.mjs build/registry-tarballs",
     "test:integration": "npm run test:integration --workspaces --if-present",
     "test:e2e": "npm run test:e2e --workspaces --if-present",
     "lint": "eslint .",
@@ -43,7 +43,7 @@
     "check": "npm run lint && npm run format:check && npm run typecheck && npm run check:repo",
     "changeset": "changeset",
     "version": "changeset version && npm install --package-lock-only --no-audit --no-fund && BUNDLED_INPUTS_RELEASING=1 npm run bundled-inputs:check && npm run bundled-inputs:update",
-    "release": "changeset publish",
+    "release": "node scripts/stage-publish.mjs",
     "clean": "npm run clean --workspaces && rm -rf node_modules",
     "pack:registry": "node scripts/pack-registry-tarballs.mjs --force",
     "bundled-inputs:update": "node scripts/bundled-inputs.mjs --update",
@@ -59,10 +59,11 @@
     "@aws-amplifygen3/bundle-tools": "*",
     "@changesets/cli": "^2.27.0",
     "@types/node": "^20.17.50",
-    "@vitest/coverage-v8": "^2.1.0",
+    "@vitest/coverage-v8": "^4.1.12",
     "eslint": "^8.57.0",
     "prettier": "^3.2.5",
-    "vitest": "^2.1.0"
+    "semver": "^7.8.5",
+    "vitest": "^4.1.12"
   },
   "packageManager": "npm@10.9.4"
 }

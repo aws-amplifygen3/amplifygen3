@@ -612,6 +612,139 @@ async function hardPurgeTags(cacheTags, id) {
   await postToDataPlane(dpBaseUrl, RESET_CACHE_PATH, body, "ResetCache API");
 }
 
+// Suffixes Next writes next to a prerendered app page, from next/dist/lib/constants.
+const NEXT_META_SUFFIX = ".meta";
+const RSC_SUFFIX = ".rsc";
+const RSC_SEGMENTS_DIR_SUFFIX = ".segments";
+const RSC_SEGMENT_SUFFIX = ".segment.rsc";
+
+/** The on-disk path of a prerendered app-page artifact for cache key `key`. */
+function appPagePath(serverDistDir, key, suffix) {
+  // Keys are route paths (`/blog/post`, `/`); `/` is written as `index`.
+  const rel = key === "/" ? "/index" : key;
+  return path.join(serverDistDir, "app", `${rel}${suffix}`);
+}
+
+/**
+ * The incremental-cache entry for the prerendered shell of a partially
+ * prerendered app page, read from the compute bundle the way Next's
+ * file-system cache reads it, or `undefined` when no prerender exists for
+ * `key` (a dynamic PPR route without a prerendered fallback) or the files are
+ * incomplete. Shape per next/dist/server/response-cache/types: `html` and
+ * `postponed` come from `<key>.html` and `<key>.meta`; `rscData` is read only
+ * when the page did not postpone (a postponed page has no complete RSC
+ * payload); segment prefetch data is collected when `meta.segmentPaths` lists
+ * it. A fallback-shell lookup (`ctx.isFallback`) reads no RSC data either.
+ *
+ * The files are build output: nothing in the compute writes them (this
+ * handler's `set()` touches no disk), so a shell is immutable for the life of
+ * the deployment and is read once per key and variant. Only hits are kept:
+ * the set of prerendered pages is fixed by the build, so the memo is bounded
+ * by it. A miss is not kept, because for a dynamic PPR route (`/blog/[slug]`)
+ * the key is the concrete request path, and memoizing misses would grow the
+ * map by one entry per distinct path requested. A miss costs two failed opens.
+ * The memo holds the promise so concurrent first requests share one read; a
+ * promise that settles to a miss or an error is removed.
+ */
+const prerenderMemo = new Map();
+
+function readPrerenderedAppPage(serverDistDir, key, ctx) {
+  if (!serverDistDir || typeof key !== "string" || !key.startsWith("/")) {
+    return Promise.resolve(undefined);
+  }
+  const variant = ctx.isFallback ? "fallback" : "full";
+  const memoKey = `${serverDistDir}\u0000${variant}\u0000${key}`;
+  let pending = prerenderMemo.get(memoKey);
+  if (!pending) {
+    pending = readPrerenderedAppPageUncached(serverDistDir, key, ctx).then(
+      (entry) => {
+        if (entry === undefined) prerenderMemo.delete(memoKey);
+        return entry;
+      },
+      (err) => {
+        prerenderMemo.delete(memoKey);
+        throw err;
+      },
+    );
+    prerenderMemo.set(memoKey, pending);
+  }
+  return pending;
+}
+
+async function readPrerenderedAppPageUncached(serverDistDir, key, ctx) {
+  const fsp = fs.promises;
+  // Keep the read inside the app output directory.
+  const appDir = path.resolve(serverDistDir, "app");
+  const htmlPath = path.resolve(appPagePath(serverDistDir, key, ".html"));
+  if (!htmlPath.startsWith(appDir + path.sep)) return undefined;
+  let html;
+  let meta;
+  let mtimeMs;
+  try {
+    const [htmlBuf, stat, metaText] = await Promise.all([
+      fsp.readFile(htmlPath),
+      fsp.stat(htmlPath),
+      fsp.readFile(appPagePath(serverDistDir, key, NEXT_META_SUFFIX), "utf8"),
+    ]);
+    html = htmlBuf;
+    mtimeMs = stat.mtimeMs;
+    meta = JSON.parse(metaText);
+  } catch (err) {
+    debug("readPrerenderedAppPage ← no prerender on disk", {
+      key,
+      error: err && err.code,
+    });
+    return undefined;
+  }
+  const postponed =
+    meta && typeof meta.postponed === "string" ? meta.postponed : undefined;
+  let rscData;
+  if (!ctx.isFallback && postponed === undefined) {
+    rscData = await fsp
+      .readFile(appPagePath(serverDistDir, key, RSC_SUFFIX))
+      .catch(() => undefined);
+  }
+  let segmentData;
+  if (meta && Array.isArray(meta.segmentPaths)) {
+    segmentData = new Map();
+    const segmentsDir = appPagePath(
+      serverDistDir,
+      key,
+      RSC_SEGMENTS_DIR_SUFFIX,
+    );
+    await Promise.all(
+      meta.segmentPaths.map(async (segmentPath) => {
+        try {
+          segmentData.set(
+            segmentPath,
+            await fsp.readFile(
+              path.join(segmentsDir, `${segmentPath}${RSC_SEGMENT_SUFFIX}`),
+            ),
+          );
+        } catch {
+          // Treated by Next as a dynamic segment without a prefetch.
+        }
+      }),
+    );
+  }
+  return {
+    lastModified:
+      meta && typeof meta.routeCacheLastModified === "number"
+        ? meta.routeCacheLastModified
+        : Math.floor(mtimeMs),
+    value: {
+      kind: "APP_PAGE",
+      html: html.toString("utf8"),
+      rscData,
+      postponed,
+      headers: meta ? meta.headers : undefined,
+      status: meta ? meta.status : undefined,
+      segmentData,
+    },
+    cacheControl: meta ? meta.cacheControl : undefined,
+  };
+}
+
 class CacheHandler {
   constructor(options) {
     this.instanceId = ++invocationSeq;
@@ -619,6 +752,7 @@ class CacheHandler {
     this._configuredExpireSeconds = loadConfiguredExpireSeconds(
       options && options.serverDistDir,
     );
+    this._serverDistDir = options && options.serverDistDir;
     debug("CacheHandler constructed", {
       instanceId: this.instanceId,
       optionKeys:
@@ -637,8 +771,30 @@ class CacheHandler {
       softTags: ctx && ctx.softTags,
       isFallback: ctx && ctx.isFallback,
     });
-    // Always a miss at the Next layer: reads are delegated to the platform edge
-    // cache, so Next must treat every entry as not-locally-cached.
+    // One read path exists: the prerendered shell of a partially prerendered
+    // (PPR) page. Next asks the incremental cache for it on every request to
+    // such a page and resumes the postponed render from `meta.postponed`. A
+    // miss there does not fall back to a dynamic render; it makes Next rerun
+    // the whole page under runtime rules, which fails for content that is
+    // only valid as a build-time prerender. Next's own file-system cache reads
+    // these files from `<serverDistDir>/app`; the compute bundle keeps them,
+    // so the same read is done here, for this one case only.
+    //
+    // Everything else stays a miss: ISR pages, route handlers and fetch
+    // entries are cached by the platform edge, so Next must treat them as
+    // not-locally-cached and render.
+    if (ctx && ctx.kind === "APP_PAGE" && ctx.isRoutePPREnabled) {
+      const entry = await readPrerenderedAppPage(this._serverDistDir, key, ctx);
+      if (entry) {
+        debug("get() ← prerendered PPR shell", {
+          id,
+          key,
+          hasPostponed: typeof entry.value.postponed === "string",
+          segments: entry.value.segmentData ? entry.value.segmentData.size : 0,
+        });
+        return entry;
+      }
+    }
     debug("get() ← null (delegating to platform cache)", { id, key });
     return null;
   }

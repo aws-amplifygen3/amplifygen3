@@ -1,5 +1,15 @@
 # @aws-amplifygen3/adapter-nextjs
 
+## 0.1.11
+
+### Patch Changes
+
+- ce75017: Hardening from static analysis. The hosting emulator's image optimizer now resolves a remote image host once, refuses it unless every address is public unicast (loopback, private, link-local and carrier-grade NAT ranges, in IPv4, IPv6 and IPv4-mapped forms), connects to the vetted address rather than resolving the name again, and does not follow upstream redirects, matching the hosted optimizer; `AMPLIFY_EMULATOR_ALLOW_PRIVATE_IMAGE_HOSTS=1` lifts the refusal for a test that stands in a local server. Error-page filenames are fully escaped when turned into route patterns, and three string-trimming regular expressions on configuration values are replaced with linear scans.
+- c5d2d79: Partially prerendered pages (`cacheComponents`, the default for a new Next.js 16 app) now render on the compute. Next asks the incremental cache for a PPR page's prerendered shell and postponed state on every request; the adapter's cache handler answered every lookup with a miss, so Next reran the whole page under runtime rules and the request failed. The handler now reads that shell from the bundle for this one case, the way Next's own file-system cache does; ISR pages, route handlers and fetch entries are still left to the platform edge cache.
+- 1892e71: `path-to-regexp` 8.4, which fixes two denial-of-service issues in pattern compilation (GHSA-j3q9-mxjg-w52f, GHSA-27v5-c462-wpq7). The adapter compiles an app's own route patterns at build time; no behaviour change.
+- Updated dependencies [ce75017]
+  - @aws-amplifygen3/deployment-manifest@0.1.5
+
 ## 0.1.10
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "@aws-amplifygen3/adapter-nodejs",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Amplify hosting adapter that packages a Node.js HTTP server into a deployment artifact",
   "keywords": [
     "aws",
@@ -56,6 +56,6 @@
     "@types/node": "^20.0.0",
     "fast-check": "3.23.2",
     "typescript": "~5.4.5",
-    "vitest": "^2.1.0"
+    "vitest": "^4.1.12"
   }
 }

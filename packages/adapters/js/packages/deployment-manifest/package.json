@@ -1,6 +1,6 @@
 {
   "name": "@aws-amplifygen3/deployment-manifest",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Types, JSON Schema, validator, and local emulator for the Amplify hosting deployment manifest",
   "keywords": [
     "aws",

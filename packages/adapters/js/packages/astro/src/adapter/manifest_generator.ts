@@ -74,7 +74,7 @@ export function generateErrorPageRoutes(
 ): RouteConfiguration[] {
   const routes: RouteConfiguration[] = [];
   for (const errorPage of errorPages) {
-    const escapedFilename = errorPage.destFilename.replace(/\./g, "\\.");
+    const escapedFilename = escapeRegExp(errorPage.destFilename);
     const source = prependBasePath(basePath, `^/${escapedFilename}$`);
     validateRouteRegex(source);
     routes.push({
@@ -1041,4 +1041,9 @@ export class ManifestGenerator {
   private escapeStaticSegment(segment: string): string {
     return segment.replace(/[.+^${}|[\]\\]/g, "\\$&");
   }
+}
+
+/** `literal` escaped for use inside a RegExp source. */
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

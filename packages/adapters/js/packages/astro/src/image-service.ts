@@ -46,7 +46,9 @@ function serviceBase(imageConfig: unknown): string {
 }
 
 function joinBase(base: string, route: string): string {
-  const trimmed = base.replace(/\/+$/, "");
+  let end = base.length;
+  while (end > 0 && base[end - 1] === "/") end--;
+  const trimmed = base.slice(0, end);
   return trimmed === "" ? route : `${trimmed}${route}`;
 }
 

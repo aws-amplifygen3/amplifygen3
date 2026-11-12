@@ -53,19 +53,30 @@ vi.mock("@opennextjs/aws/minimize-js.js", () => ({
   minifyAll: vi.fn(async () => {}),
 }));
 vi.mock("@opennextjs/aws/plugins/content-updater.js", () => ({
-  ContentUpdater: vi.fn(() => ({})),
+  // Used with `new`; an arrow function is not constructible under vitest 4.
+  ContentUpdater: vi.fn(function () {
+    return {};
+  }),
 }));
 vi.mock("@opennextjs/aws/plugins/edge.js", () => ({
-  openNextEdgePlugins: vi.fn(() => ({})),
+  openNextEdgePlugins: vi.fn(function () {
+    return {};
+  }),
 }));
 vi.mock("@opennextjs/aws/plugins/externalMiddleware.js", () => ({
-  openNextExternalMiddlewarePlugin: vi.fn(() => ({})),
+  openNextExternalMiddlewarePlugin: vi.fn(function () {
+    return {};
+  }),
 }));
 vi.mock("@opennextjs/aws/plugins/replacement.js", () => ({
-  openNextReplacementPlugin: vi.fn(() => ({})),
+  openNextReplacementPlugin: vi.fn(function () {
+    return {};
+  }),
 }));
 vi.mock("@opennextjs/aws/plugins/resolve.js", () => ({
-  openNextResolvePlugin: vi.fn(() => ({})),
+  openNextResolvePlugin: vi.fn(function () {
+    return {};
+  }),
 }));
 vi.mock("@opennextjs/aws/utils/regex.js", () => ({
   getCrossPlatformPathRegex: vi.fn(() => /test/),

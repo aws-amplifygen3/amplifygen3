@@ -42,11 +42,207 @@ describe("Amplify Cache Handler", () => {
       expect(await handler.get("")).toBeNull();
     });
 
-    it("returns null for every ctx.kind", async () => {
+    it("returns null for every ctx.kind when the route is not partially prerendered", async () => {
       const kinds = ["APP_PAGE", "APP_ROUTE", "PAGES", "FETCH", "IMAGE"];
       for (const kind of kinds) {
         expect(await handler.get("key", { kind })).toBeNull();
       }
+    });
+  });
+
+  describe("get() - prerendered shell of a partially prerendered page", () => {
+    // Next asks the incremental cache for a PPR page's shell on every request
+    // and resumes from `meta.postponed`. The handler reads the files Next's
+    // own file-system cache would read, from <serverDistDir>/app.
+    let serverDistDir: string;
+    let appDir: string;
+
+    async function writePrerender(
+      key: string,
+      files: Record<string, string | object>,
+    ) {
+      const base = path.join(appDir, key === "/" ? "index" : key.slice(1));
+      await fsp.mkdir(path.dirname(base), { recursive: true });
+      for (const [suffix, content] of Object.entries(files)) {
+        const file = `${base}${suffix}`;
+        await fsp.mkdir(path.dirname(file), { recursive: true });
+        await fsp.writeFile(
+          file,
+          typeof content === "string" ? content : JSON.stringify(content),
+        );
+      }
+    }
+
+    beforeEach(async () => {
+      serverDistDir = await fsp.mkdtemp(
+        path.join(os.tmpdir(), "amplify-cache-ppr-"),
+      );
+      appDir = path.join(serverDistDir, "app");
+      await fsp.mkdir(appDir, { recursive: true });
+      handler = new CacheHandler({ serverDistDir });
+    });
+
+    afterEach(async () => {
+      await fsp.rm(serverDistDir, { recursive: true, force: true });
+    });
+
+    const ppr = { kind: "APP_PAGE", isRoutePPREnabled: true };
+
+    it("returns the shell with its postponed state, headers, status and cacheControl", async () => {
+      await writePrerender("/blog/hello", {
+        ".html": "<html>shell</html>",
+        ".meta": {
+          status: 200,
+          headers: { "x-next-cache-tags": "_N_T_/blog/hello" },
+          postponed: '{"t":"data"}',
+          cacheControl: { revalidate: false, expire: undefined },
+          routeCacheLastModified: 1700000000000,
+        },
+        ".rsc": "rsc-should-not-be-read-when-postponed",
+      });
+
+      const entry = await handler.get("/blog/hello", ppr);
+      expect(entry).not.toBeNull();
+      expect(entry.lastModified).toBe(1700000000000);
+      expect(entry.cacheControl).toEqual({ revalidate: false });
+      expect(entry.value).toMatchObject({
+        kind: "APP_PAGE",
+        html: "<html>shell</html>",
+        postponed: '{"t":"data"}',
+        status: 200,
+        headers: { "x-next-cache-tags": "_N_T_/blog/hello" },
+      });
+      // A postponed page has no complete RSC payload; Next does not read it.
+      expect(entry.value.rscData).toBeUndefined();
+    });
+
+    it("reads the RSC payload when the page did not postpone", async () => {
+      await writePrerender("/about", {
+        ".html": "<html>full</html>",
+        ".meta": { status: 200, headers: {} },
+        ".rsc": "rsc-bytes",
+      });
+      const entry = await handler.get("/about", ppr);
+      expect(entry.value.postponed).toBeUndefined();
+      expect(entry.value.rscData.toString()).toBe("rsc-bytes");
+    });
+
+    it("skips the RSC payload for a fallback-shell lookup", async () => {
+      await writePrerender("/about", {
+        ".html": "<html>full</html>",
+        ".meta": { status: 200, headers: {} },
+        ".rsc": "rsc-bytes",
+      });
+      const entry = await handler.get("/about", { ...ppr, isFallback: true });
+      expect(entry.value.rscData).toBeUndefined();
+    });
+
+    it("collects segment prefetch data listed in meta.segmentPaths", async () => {
+      await writePrerender("/docs", {
+        ".html": "<html>docs</html>",
+        ".meta": {
+          status: 200,
+          headers: {},
+          postponed: "{}",
+          segmentPaths: ["/_tree", "/_index"],
+        },
+      });
+      const segDir = path.join(appDir, "docs.segments");
+      await fsp.mkdir(segDir, { recursive: true });
+      await fsp.writeFile(path.join(segDir, "_tree.segment.rsc"), "tree");
+      // /_index is listed but missing: treated as dynamic, not an error.
+      const entry = await handler.get("/docs", ppr);
+      expect([...entry.value.segmentData.keys()]).toEqual(["/_tree"]);
+      expect(entry.value.segmentData.get("/_tree").toString()).toBe("tree");
+    });
+
+    it("maps the root key to index.html", async () => {
+      await writePrerender("/", {
+        ".html": "<html>root</html>",
+        ".meta": { status: 200, headers: {}, postponed: "{}" },
+      });
+      const entry = await handler.get("/", ppr);
+      expect(entry.value.html).toBe("<html>root</html>");
+    });
+
+    it("stays a miss without a prerender on disk (a dynamic PPR route)", async () => {
+      expect(await handler.get("/blog/[slug]", ppr)).toBeNull();
+    });
+
+    it("stays a miss when the meta sidecar is missing", async () => {
+      await writePrerender("/half", { ".html": "<html>half</html>" });
+      expect(await handler.get("/half", ppr)).toBeNull();
+    });
+
+    it("stays a miss for the same key when the route is not PPR-enabled", async () => {
+      await writePrerender("/blog/hello", {
+        ".html": "<html>shell</html>",
+        ".meta": { status: 200, headers: {}, postponed: "{}" },
+      });
+      expect(await handler.get("/blog/hello", { kind: "APP_PAGE" })).toBeNull();
+      expect(
+        await handler.get("/blog/hello", {
+          kind: "APP_ROUTE",
+          isRoutePPREnabled: true,
+        }),
+      ).toBeNull();
+    });
+
+    it("refuses a key that escapes the app directory", async () => {
+      await fsp.writeFile(path.join(serverDistDir, "secret.html"), "x");
+      await fsp.writeFile(path.join(serverDistDir, "secret.meta"), "{}");
+      expect(await handler.get("/../secret", ppr)).toBeNull();
+    });
+
+    it("reads a key once and serves later lookups from memory", async () => {
+      await writePrerender("/memo", {
+        ".html": "<html>v1</html>",
+        ".meta": { status: 200, headers: {}, postponed: "{}" },
+      });
+      const first = await handler.get("/memo", ppr);
+      expect(first.value.html).toBe("<html>v1</html>");
+      // Build output never changes within a deployment; a rewrite here stands
+      // in for "disk is not consulted again".
+      await fsp.writeFile(path.join(appDir, "memo.html"), "<html>v2</html>");
+      const second = await handler.get("/memo", ppr);
+      expect(second.value.html).toBe("<html>v1</html>");
+      expect(second).toBe(first);
+    });
+
+    it("memoizes the fallback-shell and full variants separately", async () => {
+      await writePrerender("/variants", {
+        ".html": "<html>v</html>",
+        ".meta": { status: 200, headers: {} },
+        ".rsc": "rsc",
+      });
+      const fallback = await handler.get("/variants", {
+        ...ppr,
+        isFallback: true,
+      });
+      const full = await handler.get("/variants", ppr);
+      expect(fallback.value.rscData).toBeUndefined();
+      expect(full.value.rscData.toString()).toBe("rsc");
+    });
+
+    it("does not memoize a miss, so the memo stays bounded by the prerendered set", async () => {
+      // A dynamic PPR route's key is the concrete request path; keeping misses
+      // would add an entry per distinct path requested.
+      for (let i = 0; i < 50; i++) {
+        expect(await handler.get(`/blog/missing-${i}`, ppr)).toBeNull();
+      }
+      // The same key read again still consults disk (a later prerender is
+      // found), which is what "not memoized" means here.
+      await writePrerender("/blog/missing-7", {
+        ".html": "<html>now here</html>",
+        ".meta": { status: 200, headers: {}, postponed: "{}" },
+      });
+      const entry = await handler.get("/blog/missing-7", ppr);
+      expect(entry.value.html).toBe("<html>now here</html>");
+    });
+
+    it("stays a miss when the handler has no serverDistDir", async () => {
+      const bare = new CacheHandler();
+      expect(await bare.get("/blog/hello", ppr)).toBeNull();
     });
   });
 

@@ -31,9 +31,9 @@ export const LOCALS_HEADER = "x-amplify-astro-locals";
 const BODILESS_METHODS = new Set(["GET", "HEAD"]);
 
 /**
- * Where `sequence()` looks for the render pipeline, across the versions this adapter
- * supports: Astro 6 renamed it and dropped the old name, so only one of these is ever
- * read — but which one depends on the app's installed Astro, not on anything visible here.
+ * Where `sequence()` looks for the render pipeline in Astro 5 and 6: 6 renamed it and
+ * dropped the old name, so only one of these is ever read — but which one depends on
+ * the app's installed Astro, not on anything visible here.
  *
  * @see rewritePipelineShim
  */
@@ -41,6 +41,14 @@ export const PIPELINE_SYMBOLS = [
   Symbol.for("context.routes"),
   Symbol.for("astro.pipeline"),
 ];
+
+/**
+ * Where Astro 7's `sequence()` looks instead: the per-request state, whose `manifest`
+ * is the key Astro resolves the rewrite through.
+ *
+ * @see rewriteFetchStateShim
+ */
+export const FETCH_STATE_SYMBOL = Symbol.for("astro.fetchState");
 
 /**
  * Whether a request arrived with a body.
@@ -230,6 +238,113 @@ function rewritePipelineShim(site: MiddlewareSiteContext) {
   };
 }
 
+/**
+ * What a route carries in Astro's own manifest, as far as the rewrite path reads it.
+ * Named after the fields Astro reads, not Astro's full `RouteData`.
+ */
+interface ShimRouteData {
+  route: string;
+  component: string;
+  params: string[];
+  pattern: RegExp;
+  prerender: boolean;
+  type: "page";
+  segments: never[];
+  fallbackRoutes: never[];
+  distURL: unknown;
+}
+
+/**
+ * Stands in for the built pages a dynamic route would list, so Astro treats every path
+ * the pattern matches as the route's own.
+ *
+ * Astro 7 only trusts a dynamic route with a rewrite after checking that the route
+ * produces the path: against its built pages when it has any (`distURL`), else by
+ * calling the page's `getStaticPaths()`. Neither is knowable here — the pages are not
+ * in this bundle — and the router performs the real rewrite afterwards, so this claims
+ * the match and leaves the verdict to the render, exactly as the pipeline shim does
+ * for Astro 5 and 6. Astro reads two things of `distURL`: a non-zero `length`, and
+ * `find()` with a predicate it expects to be true for a built page.
+ */
+const OWNS_EVERY_MATCHING_PATH = Object.freeze({
+  length: 1,
+  find: () => true,
+});
+
+/**
+ * The slice of Astro's request state that Astro 7's `sequence()` reaches for when an
+ * EARLIER middleware in a chain rewrites.
+ *
+ * Astro 7 moved the lookup off the pipeline object (see rewritePipelineShim) onto the
+ * request state: `sequence()` reads the state's `manifest`, resolves the rewrite through
+ * the environment registered for that manifest — the bundled production one, when none
+ * is — and copies the request with the state's `logger`. A standalone context has no
+ * state, so the chain throws "FetchState not found" and answers 500.
+ *
+ * The production environment resolves a rewrite against `manifest.routes`, so the app's
+ * route table (baked in by the build) is presented in the shape Astro reads, and the
+ * later handlers receive the rewritten request with its real params and route template.
+ * Three fields are set for the environment's own needs rather than for the rewrite:
+ *
+ *   - `base` is `/` although the app may have one: the table's patterns already carry
+ *     the deployed base (the request arrives with it), and Astro would otherwise strip
+ *     a prefix the patterns expect.
+ *   - `pageModule` is a stub. Astro loads the target's page module to hand it back
+ *     alongside the route, and `sequence()` discards it.
+ *   - `rootDir`/`outDir` are placeholders Astro parses as URLs when it derives its
+ *     built-in routes for a manifest it has not seen before.
+ *
+ * Built once per site: Astro caches derivations per manifest object, so a fresh one on
+ * every request would grow those caches.
+ */
+function rewriteFetchStateShim(site: MiddlewareSiteContext) {
+  const routes: Array<{ routeData: ShimRouteData }> = [];
+  for (const route of site.routes ?? []) {
+    let pattern: RegExp;
+    try {
+      pattern = new RegExp(route.pattern);
+    } catch {
+      continue;
+    }
+    routes.push({
+      routeData: {
+        route: route.route,
+        component: "",
+        params: route.params,
+        pattern,
+        prerender: route.prerendered,
+        type: "page",
+        segments: [],
+        fallbackRoutes: [],
+        distURL: OWNS_EVERY_MATCHING_PATH,
+      },
+    });
+  }
+  return {
+    manifest: {
+      // False keeps the ForbiddenRewrite check inert, as on the pipeline shim: whether
+      // the target is prerendered is not knowable here.
+      serverLike: false,
+      trailingSlash: site.trailingSlash ?? "ignore",
+      buildFormat: site.buildFormat ?? "directory",
+      base: "/",
+      rootDir: "file:///",
+      outDir: "file:///",
+      logLevel: "warn",
+      routes,
+      pageModule: { page: () => Promise.resolve({}) },
+    },
+    // Astro's request copy takes the logger for a warning it only emits about
+    // prerendered pages, which a rewrite from here never is.
+    logger: {
+      debug() {},
+      info() {},
+      warn() {},
+      error() {},
+    },
+  };
+}
+
 /** Astro's middleware signature: `onRequest(context, next)`. */
 export type AstroOnRequest = (
   context: APIContext,
@@ -276,6 +391,7 @@ export function createAstroMiddlewareFn(
   onRequest: AstroOnRequest,
   site: MiddlewareSiteContext = {},
 ): (request: Request) => Promise<Response> {
+  const fetchState = rewriteFetchStateShim(site);
   return async (request: Request): Promise<Response> => {
     // `locals` starts empty and middleware fills it. The locales come from the app's
     // own i18n config, baked in by the build: without them `Astro.currentLocale` and
@@ -300,11 +416,12 @@ export function createAstroMiddlewareFn(
 
     // What `sequence()` needs before it will let an earlier middleware rewrite. Under
     // every name Astro has looked it up by, since this adapter supports the versions on
-    // both sides of the rename and a miss is a 500 on the whole chain.
+    // every side of the renames and a miss is a 500 on the whole chain.
     const pipeline = rewritePipelineShim(site);
     for (const symbol of PIPELINE_SYMBOLS) {
       Reflect.set(context, symbol, pipeline);
     }
+    Reflect.set(context, FETCH_STATE_SYMBOL, fetchState);
 
     let rewriteTarget: string | undefined;
     let rewriteRequest: Request | undefined;

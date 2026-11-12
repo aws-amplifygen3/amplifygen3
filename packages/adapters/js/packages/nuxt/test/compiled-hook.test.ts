@@ -17,15 +17,21 @@ vi.mock("../src/size-validator.js", () => ({
 }));
 
 vi.mock("../src/nitro-build-info-extractor.js", () => ({
-  NitroBuildInfoExtractor: vi.fn().mockImplementation(() => ({
-    extract: vi.fn().mockResolvedValue({ hasSSR: true }),
-  })),
+  NitroBuildInfoExtractor: vi.fn().mockImplementation(function () {
+    return {
+      extract: vi.fn().mockResolvedValue({ hasSSR: true }),
+    };
+  }),
 }));
 
 vi.mock("../src/manifest-generator.js", () => ({
-  ManifestGenerator: vi.fn().mockImplementation(() => ({
-    generate: vi.fn().mockReturnValue({ version: 1, routes: [], compute: {} }),
-  })),
+  ManifestGenerator: vi.fn().mockImplementation(function () {
+    return {
+      generate: vi
+        .fn()
+        .mockReturnValue({ version: 1, routes: [], compute: {} }),
+    };
+  }),
 }));
 
 vi.mock("../src/filepath-validator.js", () => ({

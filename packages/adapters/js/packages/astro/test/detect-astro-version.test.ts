@@ -88,6 +88,9 @@ function useRealCreateRequire(): void {
 
 describe("detectAstroVersion", () => {
   beforeEach(() => {
+    // restoreAllMocks restores spies only; the hoisted vi.fn keeps its call
+    // records across tests unless cleared here.
+    createRequireMock.mockClear();
     useRealCreateRequire();
     vi.spyOn(console, "log").mockImplementation(() => {});
   });

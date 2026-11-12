@@ -1,6 +1,6 @@
 {
   "name": "@aws-amplifygen3/adapter-nextjs",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "Amplify hosting adapter and build command for Next.js (native deployment adapters API, with an OpenNext compatibility path for older Next.js versions)",
   "keywords": [
     "aws",
@@ -60,13 +60,13 @@
   },
   "dependencies": {
     "@ast-grep/napi": "^0.40.5",
-    "@aws-amplifygen3/deployment-manifest": "^0.1.4",
+    "@aws-amplifygen3/deployment-manifest": "^0.1.5",
     "@aws-amplifygen3/nodejs-server-runtime": "^0.1.4",
     "@opennextjs/aws": "^3.0.0",
     "@vercel/nft": "^0.30.4",
     "esbuild": "0.25.4",
     "fs-extra": "^11.2.0",
-    "path-to-regexp": "~8.3.0"
+    "path-to-regexp": "~8.4.0"
   },
   "peerDependencies": {
     "next": ">=15.5.15 <16 || >=16.2.0"
@@ -80,6 +80,6 @@
     "@types/fs-extra": "^11.0.4",
     "@types/node": "^20.0.0",
     "typescript": "~5.4.5",
-    "vitest": "^2.1.0"
+    "vitest": "^4.1.12"
   }
 }

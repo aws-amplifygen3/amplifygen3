@@ -11,6 +11,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import { spawn } from "node:child_process";
+import { fileURLToPath as toPath } from "node:url";
+import { dirname as dirOf, join as joinPath } from "node:path";
 const RESET = "\x1b[0m";
 const RED = "\x1b[31m";
 const GREEN = "\x1b[32m";
@@ -239,4 +242,95 @@ export function redirectTargets(manifest) {
   return manifest.routes
     .filter((r) => r.target && r.target.kind === "redirect")
     .map((r) => ({ code: r.target.statusCode, uri: r.target.targetUri }));
+}
+
+// ---------------------------------------------------------------------------
+// Serving the bundle. Manifest checks cannot see a request-time failure: a page
+// the compute cannot render still has a valid route. `serve` starts the hosting
+// emulator from the deployment-manifest workspace on the bundle, runs `fn` with
+// a base URL, and stops it. The emulator and the compute log go to stderr when
+// a check fails, so the job log shows the cause.
+// ---------------------------------------------------------------------------
+
+export async function serve(amplifyDir, fn, { port = 8123 } = {}) {
+  const here = dirOf(toPath(import.meta.url));
+  const emulator = joinPath(
+    here,
+    "..",
+    "..",
+    "packages",
+    "deployment-manifest",
+    "dist",
+    "cjs",
+    "emulator",
+    "hosting-emulator.js",
+  );
+  const child = spawn(
+    process.execPath,
+    [emulator, "--output-dir", amplifyDir, "--port", String(port)],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let log = "";
+  child.stdout.on("data", (d) => (log += d));
+  child.stderr.on("data", (d) => (log += d));
+  const base = `http://127.0.0.1:${port}`;
+  const deadline = Date.now() + 60_000;
+  let up = false;
+  let exited = false;
+  child.once("exit", () => {
+    exited = true;
+  });
+  while (Date.now() < deadline && !exited) {
+    try {
+      const r = await fetch(`${base}/`, { signal: AbortSignal.timeout(2000) });
+      if (r.status < 500) {
+        up = true;
+        break;
+      }
+    } catch {
+      // not listening yet
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  try {
+    if (!up) {
+      throw new Error(
+        exited
+          ? `emulator exited before serving (code ${child.exitCode}, signal ${child.signalCode})\n${log}`
+          : `emulator did not come up on ${base} within 60s\n${log}`,
+      );
+    }
+    await fn(base, () => log);
+  } finally {
+    // The child may already be gone (crashed on startup, port taken); waiting
+    // on `exit` then would hang until the job times out.
+    if (child.exitCode === null && child.signalCode === null) {
+      const childExited = new Promise((r) => child.once("exit", r));
+      // Escalate if SIGTERM is ignored; cleared on exit so the pending timer
+      // does not hold the event loop open after a successful run.
+      const killTimer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill("SIGKILL");
+        }
+      }, 10_000);
+      child.kill("SIGTERM");
+      try {
+        await childExited;
+      } finally {
+        clearTimeout(killTimer);
+      }
+    }
+  }
+}
+
+export async function testAsync(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  ${GREEN}✓${RESET} ${name}`);
+  } catch (err) {
+    failed++;
+    console.log(`  ${RED}✗ ${name}${RESET}`);
+    console.log(`    ${RED}${(err && err.message) || err}${RESET}`);
+  }
 }

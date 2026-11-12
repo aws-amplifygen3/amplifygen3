@@ -1,0 +1,31 @@
+name: nextjs-ppr-integration
+
+# Builds a Next.js 16 app with cacheComponents on (the create-next-app default),
+# which partially prerenders every page, and serves the bundle to check that the
+# compute renders those pages. A manifest check cannot see this: the failure is
+# at request time.
+on:
+  pull_request:
+    paths:
+      - "packages/adapters/js/packages/nextjs/**"
+      - "packages/adapters/js/packages/deployment-manifest/**"
+      - "packages/adapters/js/packages/nodejs-server-runtime/**"
+      - "packages/adapters/js/scripts/output-tests/**"
+      - ".github/workflows/nextjs-ppr-integration.yml"
+      - ".github/workflows/_adapter-integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: nextjs
+      package-name: "@aws-amplifygen3/adapter-nextjs"
+      fixture-dir: packages/nextjs/test/fixtures/ppr-fixture
+      output-test: nextjs-ppr.mjs
+      fixture-build-command: "build"
+      fixture-install-flags: ""
+      artifact-name: nextjs-ppr-amplify-output

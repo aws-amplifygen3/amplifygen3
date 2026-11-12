@@ -1,4 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import fs from "node:fs";
+import { CACHE_PROVIDER_FILENAME } from "../src/adapter/cache_provider_config";
 import amplify, { amplifyAdapter } from "../src/integration";
 import packageEntry, {
   amplifyAdapter as packageNamedEntry,
@@ -14,6 +16,22 @@ import packageEntry, {
  * Uses the integration-app fixture as the reference for what a real
  * customer project looks like (static + SSR + middleware + trailingSlash).
  */
+
+const realExistsSync = fs.existsSync;
+
+// On an installed Astro >= 7 the config:done hook also wires the Amplify cache
+// provider, whose runtime module exists as `.ts` in the working tree and `.js`
+// only after build. Resolve it the way integration-cache-provider.test.ts does.
+beforeEach(() => {
+  vi.spyOn(fs, "existsSync").mockImplementation((candidate) =>
+    String(candidate).endsWith(CACHE_PROVIDER_FILENAME)
+      ? true
+      : realExistsSync(candidate),
+  );
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("amplifyAdapter() — Astro adapter API integration", () => {
   describe("export surface", () => {

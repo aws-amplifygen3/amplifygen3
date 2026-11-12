@@ -17,55 +17,12 @@ import { describe, expect, it } from "vitest";
  *   so it exists only in a maintainer's workspace; a checkout without it runs
  *   the generic rules alone.
  */
+import { PUBLIC_DENY, matches } from "./deny-rules.mjs";
+
 interface DenyRule {
   name: string;
   pattern: RegExp;
 }
-
-const PUBLIC_DENY: DenyRule[] = [
-  // The `@amzn` org on npmjs.com is reserved and kept empty, so a dependency on
-  // it can only resolve against an internal registry. Nothing in this repo may
-  // use it: packages that are never published carry the public scope too and
-  // are kept off the registry by `"private": true` (checked below).
-  { name: "internal npm scope", pattern: /@amzn\// },
-  // Matches a hostname or an email address on one of the internal domains.
-  // The optional `local@` keeps an employee address from matching as the bare
-  // public `amazon.com` host.
-  {
-    name: "internal hostname",
-    pattern:
-      /(?:\b[a-z0-9._%+-]+@)?\b(?:[a-z0-9.-]+\.)?(amazon\.com|amazon\.dev|a2z\.com|aws\.dev)\b/i,
-  },
-  // Build-system names and the directory layout its workspaces and build
-  // outputs use.
-  {
-    name: "internal build tooling",
-    pattern:
-      /\bbrazil[-_a-z]*\b|npm-pretty-much|\bNpmPrettyMuch\b|\bAL2_x86_64\b|DEV\.STD\.PTHREAD|\/workplace\//i,
-  },
-  {
-    name: "internal review or ticket ids",
-    pattern: /\bCR-\d{6,}\b|\b[PVD]\d{8,}\b|\bSIM-?\d+\b/,
-  },
-  {
-    name: "API Gateway endpoint",
-    pattern: /[a-z0-9]{10}\.execute-api\.[a-z0-9-]+\.amazonaws\.com/,
-  },
-  { name: "AWS account id", pattern: /\b\d{12}\b/ },
-];
-
-/**
- * Public hostnames and the standard open-source mailboxes the hostname rule
- * must not flag. Any other `user@amazon.com` address is an internal reference.
- */
-const PUBLIC_HOSTNAMES = [
-  /^(www\.)?amazon\.com$/i,
-  /^aws\.amazon\.com$/i,
-  /^docs\.aws\.amazon\.com$/i,
-  /^opensource-codeofconduct@amazon\.com$/i,
-  /^aws-security@amazon\.com$/i,
-  /^github\.com$/i,
-];
 
 // Resolved against the repository root at load time: the staged-export scan
 // below changes the working directory, and the local rules must still apply
@@ -227,32 +184,19 @@ function listRepositoryFiles(): string[] {
 }
 
 /** Hits for `rule` in `line`, ignoring hostnames that are public. */
-function matches(rule: DenyRule, line: string): boolean {
-  if (rule.name !== "internal hostname") {
-    // A rule loaded with a `g` or `y` flag is stateful: `.test()` advances
-    // `lastIndex` and the same object is reused for every line. Reset first.
-    rule.pattern.lastIndex = 0;
-    return rule.pattern.test(line);
-  }
-  const flags = rule.pattern.flags.includes("g")
-    ? rule.pattern.flags
-    : rule.pattern.flags + "g";
-  const re = new RegExp(rule.pattern.source, flags);
-  for (const m of line.matchAll(re)) {
-    if (!PUBLIC_HOSTNAMES.some((pub) => pub.test(m[0]))) return true;
-  }
-  return false;
-}
-
-const SELF = "scripts/repo-checks/deny-list.test.ts";
+const SELF = new Set([
+  "scripts/repo-checks/deny-list.test.ts",
+  "scripts/repo-checks/deny-rules.mjs",
+]);
 
 /**
- * This file spells out the generic patterns it enforces, so it is exempt from
- * those. It is deliberately NOT exempt from the local rules: nothing in it may
- * name one of those terms, which is why they live outside the repository.
+ * The rules module spells out the generic patterns, and this file quotes them
+ * in its own tests, so both are exempt from those. They are deliberately NOT
+ * exempt from the local rules: nothing in them may name one of those terms,
+ * which is why they live outside the repository.
  */
 function isSelfExempt(file: string, rule: DenyRule): boolean {
-  return file === SELF && PUBLIC_DENY.includes(rule);
+  return SELF.has(file) && PUBLIC_DENY.includes(rule);
 }
 
 /** Files under `dir` whose path matches `pattern`. */

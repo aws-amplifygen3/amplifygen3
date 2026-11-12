@@ -752,7 +752,7 @@ describe("bundleCacheHandler - missing handler source", () => {
     );
 
     await expect(bundleCacheHandler(ctx, computeAppDir)).rejects.toThrow(
-      new RegExp(CACHE_HANDLER_FILENAME.replace(/\./g, "\\.")),
+      new RegExp(CACHE_HANDLER_FILENAME.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
     );
     await expect(bundleCacheHandler(ctx, computeAppDir)).rejects.toThrow(
       /not found/,

@@ -1,4 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import nodeFs from "node:fs";
+import { CACHE_PROVIDER_FILENAME } from "../src/adapter/cache_provider_config";
 import * as fs from "fs-extra";
 import * as path from "path";
 import * as os from "os";
@@ -19,6 +21,22 @@ import { amplifyAdapter } from "../src/integration";
  */
 
 // ─── extractImageSettings ──────────────────────────────────────────────────────
+
+const realExistsSync = nodeFs.existsSync;
+
+// On an installed Astro >= 7 the config:done hook also wires the Amplify cache
+// provider, whose runtime module exists as `.ts` in the working tree and `.js`
+// only after build. Resolve it the way integration-cache-provider.test.ts does.
+beforeEach(() => {
+  vi.spyOn(nodeFs, "existsSync").mockImplementation((candidate) =>
+    String(candidate).endsWith(CACHE_PROVIDER_FILENAME)
+      ? true
+      : realExistsSync(candidate),
+  );
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("extractImageSettings (shared module)", () => {
   it("returns undefined when no image config is present", () => {

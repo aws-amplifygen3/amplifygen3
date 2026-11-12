@@ -107,19 +107,43 @@ new version.
 
 Publishing is switched off until the packages move to public npm: the
 `release.yml` push trigger is commented out and the publish job runs only when
-the repository variable `PUBLISH_ENABLED` is `true`. Publishing uses npm
-trusted publishing: no npm token is stored in this repository. Each package on npmjs.com names this repository and the
-`release.yml` workflow as its trusted publisher, and the publish job presents
-GitHub's short-lived OIDC token, which npm exchanges for a one-time publish
-credential. Every published version carries a provenance attestation linking it
-to the commit and workflow run that built it. Adding a package means publishing
-its first version by hand and then registering the trusted publisher under the
-package's **Access** settings on npmjs.com.
+the repository variable `PUBLISH_ENABLED` is `true`. Only `main` can version or
+publish; a run from any other branch does neither.
+
+Releases are staged, not published directly. When a "version packages" pull
+request is merged, the workflow runs `npm stage publish` for every package
+whose version is not yet on the registry, in dependency order, and writes the
+stage ids to the job summary. A staged version is in the registry but not
+installable. Whoever is on call then, from a laptop with npm 11.21 or later and
+2FA on the shared account:
+
+```bash
+npm stage list                 # the stage ids
+npm stage view <stage-id>      # inspect the tarball before approving
+npm stage approve <stage-id>   # dependencies first: deployment-manifest,
+                               # nodejs-server-runtime, then the adapters
+npm view <name>@<version> _npmUser dist.attestations   # GitHub Actions, present
+npm view <name> dist-tags                               # latest where intended
+```
+
+A bad version caught at this point is removed with `npm stage reject` and was
+never public. A published version is permanent: the recall is `npm dist-tag add
+<name>@<good> latest` first, a forward fix second, `npm deprecate` third.
+
+Authentication is npm trusted publishing: no npm token is stored in this
+repository. Each package on npmjs.com names this repository, the `release.yml`
+workflow and the `release` environment as its trusted publisher, allowing
+stage-publish only, and the publish job presents GitHub's short-lived OIDC
+token. Every version carries a provenance attestation. Adding a package means
+publishing its first version by hand and then registering the trusted publisher
+under the package's **Access** settings on npmjs.com, within two days of the
+first staged release.
 
 Packages have no `prepublishOnly` step on purpose: the workflow builds and
-tests once, dry-runs `npm pack` for every workspace, and then publishes those
-same `dist/` trees, so what reaches npm is exactly what the tests verified.
-Verify what a package will ship with `npm pack --dry-run` from its directory.
+tests once, dry-runs `npm pack` for every workspace, scans the tarball bytes for
+internal references, and then stages those same `dist/` trees, so what reaches
+npm is exactly what the tests verified. Verify what a package will ship with
+`npm pack --dry-run` from its directory.
 
 ## Security issue notifications
 
