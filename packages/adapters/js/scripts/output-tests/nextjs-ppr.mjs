@@ -50,12 +50,18 @@ test("the compute carries the prerendered shells and their postponed state", () 
   const server = path.join(amplifyDir, "compute", "default", ".next", "server");
   // Next <= 16.3 writes a page's prerender to server/app/<page>.html. From
   // 16.4, an adapter build writes it to
-  // server/route-cache/app/<sha256 of the source route>/$/<page>.html and the
-  // cache key carries that prefix (next/dist/server/lib/route-cache-key).
-  const scopedRoots = fs.existsSync(path.join(server, "route-cache", "app"))
+  // server/route-cache/<RouteKind>/<sha256 of the source route>/$/<page>.html
+  // (RouteKind is APP_PAGE for app pages) and the cache key carries that
+  // prefix (next/dist/server/lib/route-cache-key).
+  const routeCacheDir = path.join(server, "route-cache");
+  const scopedRoots = fs.existsSync(routeCacheDir)
     ? fs
-        .readdirSync(path.join(server, "route-cache", "app"))
-        .map((sha) => path.join(server, "route-cache", "app", sha, "$"))
+        .readdirSync(routeCacheDir)
+        .flatMap((kind) =>
+          fs
+            .readdirSync(path.join(routeCacheDir, kind))
+            .map((sha) => path.join(routeCacheDir, kind, sha, "$")),
+        )
     : [];
   const locate = (key, suffix) => {
     const candidates = [
@@ -64,12 +70,26 @@ test("the compute carries the prerendered shells and their postponed state", () 
     ];
     return candidates.find((c) => fs.existsSync(c));
   };
+  const listTree = (dir, depth = 0, out = []) => {
+    if (!fs.existsSync(dir) || depth > 6) return out;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === "chunks" || entry.name === "node_modules") continue;
+        listTree(full, depth + 1, out);
+      } else if (/\.(html|meta|rsc)$/.test(entry.name)) {
+        out.push(path.relative(server, full));
+      }
+    }
+    return out;
+  };
   for (const key of ["index", "blog/hello", "blog/world"]) {
     const html = locate(key, ".html");
     const meta = locate(key, ".meta");
     assert(
       html,
-      `missing ${key}.html under ${server}/app or ${server}/route-cache/app/*/$`,
+      `missing ${key}.html under ${server}/app or ${server}/route-cache/*/*/$\n` +
+        `prerender files present under server/:\n  ${listTree(server).join("\n  ") || "(none)"}`,
     );
     assert(meta, `missing ${key}.meta next to ${html}`);
     const parsed = JSON.parse(fs.readFileSync(meta, "utf8"));
@@ -80,6 +100,21 @@ test("the compute carries the prerendered shells and their postponed state", () 
   }
 });
 
+/**
+ * Whether a rendered page shows `text` to the visitor. React 19 separates
+ * adjacent text nodes with `<!-- -->` ("Post: <!-- -->hello"), and the content
+ * of a resumed hole arrives in the stream as a Flight payload inside a
+ * <script> ("viewer: ","ppr-fixture-check") rather than as literal markup, so
+ * a plain substring match on the body misses both.
+ */
+function shows(body, text) {
+  const html = body.replace(/<!--\s*-->/g, "");
+  if (html.includes(text)) return true;
+  const [head, ...rest] = text.split(" ");
+  const flight = `"${head} ",${JSON.stringify(rest.join(" "))}`;
+  return body.includes(flight) || body.includes(flight.replace(/"/g, '\\"'));
+}
+
 await serve(amplifyDir, async (base, log) => {
   await testAsync(
     "serves the partially prerendered home page with shell and resumed hole",
@@ -88,10 +123,17 @@ await serve(amplifyDir, async (base, log) => {
         headers: { "user-agent": "ppr-fixture-check" },
       });
       assert(res.status === 200, `GET / -> ${res.status}\n${log()}`);
+      // Set only when Next served the prerendered entry and resumed from its
+      // postponed state. A shell the cache handler failed to find renders the
+      // page from scratch: same markup, no header, no PPR.
+      assert(
+        res.headers.get("x-nextjs-prerender") === "1",
+        `home page was rendered from scratch, not resumed from its prerendered shell\n${log()}`,
+      );
       const body = await res.text();
       assert(body.includes('data-testid="shell"'), "shell markup missing");
       assert(
-        body.includes("viewer: ppr-fixture-check"),
+        shows(body, "viewer: ppr-fixture-check"),
         "dynamic hole was not resumed with the request's headers",
       );
     },
@@ -104,12 +146,13 @@ await serve(amplifyDir, async (base, log) => {
         headers: { cookie: "session=abc" },
       });
       assert(res.status === 200, `GET /blog/hello -> ${res.status}\n${log()}`);
-      const body = await res.text();
-      assert(body.includes("Post: hello"), "post shell missing");
       assert(
-        body.includes("session: abc"),
-        "cookie-dependent hole not resumed",
+        res.headers.get("x-nextjs-prerender") === "1",
+        `/blog/hello was rendered from scratch, not resumed from its prerendered shell\n${log()}`,
       );
+      const body = await res.text();
+      assert(shows(body, "Post: hello"), "post shell missing");
+      assert(shows(body, "session: abc"), "cookie-dependent hole not resumed");
     },
   );
 
@@ -120,7 +163,7 @@ await serve(amplifyDir, async (base, log) => {
       `GET /blog/not-prerendered -> ${res.status}\n${log()}`,
     );
     assert(
-      (await res.text()).includes("Post: not-prerendered"),
+      shows(await res.text(), "Post: not-prerendered"),
       "dynamic post body missing",
     );
   });

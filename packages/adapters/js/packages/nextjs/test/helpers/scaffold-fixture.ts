@@ -29,6 +29,8 @@ export interface ScaffoldOptions {
   reactVersion?: string;
   nextConfigOverride?: string;
   bundler?: Bundler;
+  /** Runs after `npm install`, before `next build`: e.g. to install more packages. */
+  beforeBuild?: (appDir: string) => void;
 }
 
 const BUNDLED_ADAPTER_PATH = path.resolve(
@@ -163,6 +165,7 @@ export async function scaffoldFixture(
   }
 
   execSync("npm install", { cwd: appDir, stdio: "pipe" });
+  options.beforeBuild?.(appDir);
   execSync(nextBuildCommand(bundler), { cwd: appDir, stdio: "pipe" });
 
   return appDir;

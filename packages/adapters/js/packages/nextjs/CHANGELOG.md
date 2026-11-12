@@ -1,5 +1,12 @@
 # @aws-amplifygen3/adapter-nextjs
 
+## 0.1.13
+
+### Patch Changes
+
+- 5175bac: `adapterPath: "@aws-amplifygen3/adapter-nextjs"` in `next.config.js` builds from the published package. The package entry now resolves to the self-contained adapter bundle, which carries its runtime templates (compute entrypoints, cache handler) beside itself; previously it pointed at compiled output that looked for them in a `src/` tree the published package does not ship, and the build failed with "runtime proxy entrypoint not found". The `adapter-nextjs build` command was already using the bundle and is unchanged.
+- 4c54c61: Middleware response headers now replace the value the origin sends instead of adding a second copy, matching Next.js `headers.set()` semantics. Set-Cookie is still appended.
+
 ## 0.1.12
 
 ### Patch Changes

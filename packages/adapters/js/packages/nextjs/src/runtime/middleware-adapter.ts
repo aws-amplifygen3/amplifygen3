@@ -96,6 +96,23 @@ export function translateRewrite(
 /** `set` is encoded as remove then append; the protocol has only those two. */
 type HeaderOp = { op: "append" | "remove" | "set"; value: string };
 
+/** Writes one header operation as directives and returns the next sequence number. */
+function encodeHeaderOperation(
+  headers: Headers,
+  prefix: "x-amplify-middleware-req" | "x-amplify-middleware-res",
+  seq: number,
+  key: string,
+  { op, value }: HeaderOp,
+): number {
+  if (op === "set") {
+    headers.set(`${prefix}-${seq}-header-remove-${key}`, "");
+    headers.set(`${prefix}-${seq + 1}-header-append-${key}`, value);
+    return seq + 2;
+  }
+  headers.set(`${prefix}-${seq}-header-${op}-${key}`, value);
+  return seq + 1;
+}
+
 export function encodeHeaderOperations(
   reqHeaders: Map<string, HeaderOp>,
   resHeaders: Map<string, HeaderOp>,
@@ -104,24 +121,24 @@ export function encodeHeaderOperations(
   const headers = new Headers();
   let seq = 0;
 
-  for (const [key, { op, value }] of reqHeaders) {
-    if (op === "set") {
-      headers.set(`x-amplify-middleware-req-${seq}-header-remove-${key}`, "");
-      seq++;
-      headers.set(
-        `x-amplify-middleware-req-${seq}-header-append-${key}`,
-        value,
-      );
-      seq++;
-      continue;
-    }
-    headers.set(`x-amplify-middleware-req-${seq}-header-${op}-${key}`, value);
-    seq++;
+  for (const [key, headerOp] of reqHeaders) {
+    seq = encodeHeaderOperation(
+      headers,
+      "x-amplify-middleware-req",
+      seq,
+      key,
+      headerOp,
+    );
   }
 
-  for (const [key, { op, value }] of resHeaders) {
-    headers.set(`x-amplify-middleware-res-${seq}-header-${op}-${key}`, value);
-    seq++;
+  for (const [key, headerOp] of resHeaders) {
+    seq = encodeHeaderOperation(
+      headers,
+      "x-amplify-middleware-res",
+      seq,
+      key,
+      headerOp,
+    );
   }
 
   for (const { value } of cookieOps) {
@@ -212,11 +229,13 @@ function extractRequestHeaderOps(
 function extractResponseHeaderOps(response: Response): Map<string, HeaderOp> {
   const resHeaders = new Map<string, HeaderOp>();
 
+  // A header the middleware sets replaces the one the origin sends, as it does
+  // in Next.js. Only Set-Cookie may repeat; extractCookieOps appends it.
   response.headers.forEach((value, key) => {
     const lower = key.toLowerCase();
     if (lower.startsWith("x-middleware-")) return;
     if (lower === "set-cookie") return;
-    resHeaders.set(key, { op: "append", value });
+    resHeaders.set(key, { op: "set", value });
   });
 
   return resHeaders;

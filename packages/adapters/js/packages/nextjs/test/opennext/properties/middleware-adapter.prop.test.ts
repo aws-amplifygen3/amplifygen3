@@ -319,11 +319,11 @@ describe("Header and cookie operations are correctly encoded with globally seque
       );
       const result = translateNext(response, requestHeaders);
 
-      // A request-header set is encoded as remove then append: two ops.
+      // A request- or response-header set is encoded as remove then append: two ops.
       const totalOps =
         tc.reqAdds.length * 2 +
         tc.reqRemoves.length +
-        tc.resAdds.length +
+        tc.resAdds.length * 2 +
         tc.cookies.length;
 
       if (totalOps === 0) {

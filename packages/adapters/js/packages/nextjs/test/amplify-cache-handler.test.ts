@@ -118,10 +118,10 @@ describe("Amplify Cache Handler", () => {
 
     it("reads a shell stored under Next 16.4's scoped route-cache key", async () => {
       // With an adapter configured, Next 16.4 writes prerenders to
-      // <serverDistDir>/route-cache/app/<sha256(source route)>/$<page> and asks
-      // the cache with that same key, not with the page path.
+      // <serverDistDir>/route-cache/<RouteKind>/<sha256(source route)>/$<page>
+      // and asks the cache with that same key, not with the page path.
       const scoped =
-        "/route-cache/app/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08/$/blog/hello";
+        "/route-cache/APP_PAGE/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08/$/blog/hello";
       const base = path.join(serverDistDir, scoped.slice(1));
       await fsp.mkdir(path.dirname(base), { recursive: true });
       await fsp.writeFile(`${base}.html`, "<html>scoped shell</html>");

@@ -788,3 +788,57 @@ describe("directives with no translation", () => {
     expect(warnings).toEqual([]);
   });
 });
+
+describe("header edits replace the existing value", () => {
+  function directives(headers: Headers): [string, string][] {
+    return [...headers.entries()].filter(
+      ([name]) =>
+        name.startsWith("x-amplify-middleware-req-") ||
+        name.startsWith("x-amplify-middleware-res-"),
+    );
+  }
+
+  function nextResponse(init: Record<string, string>): Response {
+    return new Response(null, {
+      status: 200,
+      headers: { "x-middleware-next": "1", ...init },
+    });
+  }
+
+  it("replaces the origin's value for a response header the middleware sets", () => {
+    // `res.headers.set()` in Astro middleware overrides the page's value; a bare
+    // append would leave the page's value in place as well.
+    const result = translateNext(nextResponse({ "x-request-url": "/page" }));
+
+    expect(directives(result.headers)).toEqual([
+      ["x-amplify-middleware-res-0-header-remove-x-request-url", ""],
+      ["x-amplify-middleware-res-1-header-append-x-request-url", "/page"],
+    ]);
+  });
+
+  it("replaces the incoming value for a request header the middleware changes", () => {
+    const result = translateNext(
+      nextResponse({
+        "x-middleware-override-headers": "x-geo-country",
+        "x-middleware-request-x-geo-country": "FR",
+      }),
+    );
+
+    expect(directives(result.headers)).toEqual([
+      ["x-amplify-middleware-req-0-header-remove-x-geo-country", ""],
+      ["x-amplify-middleware-req-1-header-append-x-geo-country", "FR"],
+    ]);
+  });
+
+  it("still appends each Set-Cookie so every cookie reaches the viewer", () => {
+    const headers = new Headers({ "x-middleware-next": "1" });
+    headers.append("set-cookie", "a=1; Path=/");
+    headers.append("set-cookie", "b=2; Path=/");
+    const result = translateNext(new Response(null, { status: 200, headers }));
+
+    expect(directives(result.headers)).toEqual([
+      ["x-amplify-middleware-res-0-header-append-set-cookie", "a=1; Path=/"],
+      ["x-amplify-middleware-res-1-header-append-set-cookie", "b=2; Path=/"],
+    ]);
+  });
+});

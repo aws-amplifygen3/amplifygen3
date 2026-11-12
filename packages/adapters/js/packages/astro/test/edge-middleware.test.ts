@@ -791,7 +791,10 @@ describe("a rewritten Request carries its own state", () => {
       "PUT",
     );
     expect(
-      translated.headers.get("x-amplify-middleware-req-0-header-append-method"),
+      translated.headers.has("x-amplify-middleware-req-0-header-remove-method"),
+    ).toBe(true);
+    expect(
+      translated.headers.get("x-amplify-middleware-req-1-header-append-method"),
     ).toBe("not-a-verb");
   });
 

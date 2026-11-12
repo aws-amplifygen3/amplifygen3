@@ -1,5 +1,11 @@
 # @aws-amplifygen3/adapter-astro
 
+## 0.1.10
+
+### Patch Changes
+
+- a41cbf9: Headers that Astro middleware sets now replace the existing value instead of adding a second copy: a response header replaces the value the page sends, and a changed request header replaces the incoming value. Set-Cookie is still appended.
+
 ## 0.1.9
 
 ### Patch Changes

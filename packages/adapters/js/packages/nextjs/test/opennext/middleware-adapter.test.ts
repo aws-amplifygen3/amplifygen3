@@ -393,11 +393,16 @@ describe("translateNext", () => {
     ).toBe(true);
     expect(
       result.headers.has(
-        "x-amplify-middleware-res-2-header-append-x-custom-response",
+        "x-amplify-middleware-res-2-header-remove-x-custom-response",
       ),
     ).toBe(true);
     expect(
-      result.headers.has("x-amplify-middleware-res-3-header-append-Set-Cookie"),
+      result.headers.has(
+        "x-amplify-middleware-res-3-header-append-x-custom-response",
+      ),
+    ).toBe(true);
+    expect(
+      result.headers.has("x-amplify-middleware-res-4-header-append-Set-Cookie"),
     ).toBe(true);
   });
 

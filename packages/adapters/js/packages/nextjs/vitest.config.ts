@@ -12,6 +12,7 @@ const INTEGRATION_TESTS = [
   "test/opennext/bundle-adapter.test.ts",
   "test/opennext/bundle-isr-adapter.test.ts",
   "test/opennext/manifest-snapshot.test.ts",
+  "test/published-package.test.ts",
 ];
 
 export default defineConfig({

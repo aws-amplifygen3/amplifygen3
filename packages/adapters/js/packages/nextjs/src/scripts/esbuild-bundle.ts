@@ -126,6 +126,26 @@ copyRuntimeFiles(
   NATIVE_RUNTIME_FILES,
 );
 
+// 3. The package entry. `next.config.js` names this package as `adapterPath`
+// and Next does `import(require.resolve(adapterPath))`, which lands on
+// dist/index.js. tsc emits it as a re-export of dist/adapter.js, whose compute
+// generator looks for its runtime templates in `src/runtime/` one level up:
+// present in this repository, absent from the published package, which ships
+// them only beside the bundle in dist/bundle/runtime/. Point the entry at the
+// bundle, the same file the build command hands Next (see
+// resolveNextAdapterPath in opennext/build.ts). Types are unaffected:
+// dist/index.d.ts still describes adapter.ts, which the bundle mirrors.
+fs.writeFileSync(
+  path.join(packageDir, "dist", "index.js"),
+  [
+    "// Rewritten by scripts/esbuild-bundle.ts: the published entry is the",
+    "// self-contained bundle, whose runtime templates sit beside it.",
+    'export { default } from "./bundle/adapter.mjs";',
+    'export { default as adapter } from "./bundle/adapter.mjs";',
+    "",
+  ].join("\n"),
+);
+
 // 1–2. Build command. The src/opennext/cli.ts shebang survives tsc into
 // dist/opennext/cli.js and esbuild hoists it above the banner, so chmod alone
 // makes cli.mjs directly executable.

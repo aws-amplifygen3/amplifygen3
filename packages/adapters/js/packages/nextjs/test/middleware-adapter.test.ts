@@ -408,3 +408,39 @@ describe("createHandler — wrapper-style middleware (web contract)", () => {
     expect(observed.entries).toBe(2);
   });
 });
+
+describe("response headers set by middleware", () => {
+  async function responseOps(headers: Headers): Promise<[string, string][]> {
+    headers.set("x-middleware-next", "1");
+    const handler = createHandler(
+      () => new Response(null, { status: 200, headers }),
+      { contract: "web" },
+    );
+    const res = await handler(new Request("https://example.com/page"));
+    return [...res.headers.entries()].filter(([name]) =>
+      name.startsWith("x-amplify-middleware-res-"),
+    );
+  }
+
+  it("replaces the origin's value instead of adding a second one", async () => {
+    // headers.set() in Next.js middleware overrides the value the page sends.
+    // A bare append would leave the origin's value in place as well.
+    const ops = await responseOps(new Headers({ "x-request-url": "/page" }));
+
+    expect(ops).toEqual([
+      ["x-amplify-middleware-res-0-header-remove-x-request-url", ""],
+      ["x-amplify-middleware-res-1-header-append-x-request-url", "/page"],
+    ]);
+  });
+
+  it("still appends each Set-Cookie so every cookie reaches the viewer", async () => {
+    const headers = new Headers();
+    headers.append("set-cookie", "a=1; Path=/");
+    headers.append("set-cookie", "b=2; Path=/");
+
+    expect(await responseOps(headers)).toEqual([
+      ["x-amplify-middleware-res-0-header-append-set-cookie", "a=1; Path=/"],
+      ["x-amplify-middleware-res-1-header-append-set-cookie", "b=2; Path=/"],
+    ]);
+  });
+});
