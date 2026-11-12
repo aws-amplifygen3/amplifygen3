@@ -47,7 +47,28 @@ test("partially prerendered pages route to the compute, not to a static file", (
 });
 
 test("the compute carries the prerendered shells and their postponed state", () => {
-  const server = path.join(amplifyDir, "compute", "default", ".next", "server");
+  // The compute nests the app at its path relative to the repository root
+  // (compute/default/<app path>/.next in a monorepo), so find the .next/server
+  // directory rather than assume compute/default/.next.
+  const computeRoot = path.join(amplifyDir, "compute", "default");
+  const findServer = (dir, depth = 0) => {
+    if (depth > 8 || !fs.existsSync(dir)) return undefined;
+    const direct = path.join(dir, ".next", "server");
+    if (fs.existsSync(direct)) return direct;
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (
+        !e.isDirectory() ||
+        e.name === "node_modules" ||
+        e.name.startsWith(".")
+      )
+        continue;
+      const found = findServer(path.join(dir, e.name), depth + 1);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const server =
+    findServer(computeRoot) ?? path.join(computeRoot, ".next", "server");
   // Next <= 16.3 writes a page's prerender to server/app/<page>.html. From
   // 16.4, an adapter build writes it to
   // server/route-cache/<RouteKind>/<sha256 of the source route>/$/<page>.html
@@ -108,11 +129,19 @@ test("the compute carries the prerendered shells and their postponed state", () 
  * a plain substring match on the body misses both.
  */
 function shows(body, text) {
-  const html = body.replace(/<!--\s*-->/g, "");
-  if (html.includes(text)) return true;
-  const [head, ...rest] = text.split(" ");
-  const flight = `"${head} ",${JSON.stringify(rest.join(" "))}`;
-  return body.includes(flight) || body.includes(flight.replace(/"/g, '\\"'));
+  const words = text.split(" ");
+  const escape = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // In the HTML: the words, with React's optional `<!-- -->` between them.
+  const markup = new RegExp(words.map(escape).join("\\s*(?:<!--\\s*-->)?\\s*"));
+  if (markup.test(body)) return true;
+  // In the Flight payload: ["viewer: ","ppr-fixture-check"], either as JSON
+  // or as JSON inside a JavaScript string literal (quotes backslashed).
+  const [head, ...rest] = words;
+  const tail = rest.join(" ");
+  return (
+    body.includes(`"${head} ","${tail}"`) ||
+    body.includes(`\\"${head} \\",\\"${tail}\\"`)
+  );
 }
 
 await serve(amplifyDir, async (base, log) => {
