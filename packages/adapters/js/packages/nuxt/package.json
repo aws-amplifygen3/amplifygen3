@@ -51,7 +51,7 @@
   "dependencies": {
     "@aws-amplifygen3/deployment-manifest": "^0.1.4",
     "@nuxt/image": "^2.1.0",
-    "@nuxt/kit": "^4.0.0"
+    "@nuxt/kit": "^4.6.4"
   },
   "devDependencies": {
     "typescript": "~5.4.5",
