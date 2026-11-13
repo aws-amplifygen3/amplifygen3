@@ -62,7 +62,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "esbuild": "0.25.4"
+    "esbuild": "0.28.2"
   },
   "devDependencies": {
     "typescript": "~5.4.5",

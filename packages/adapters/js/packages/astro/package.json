@@ -65,7 +65,7 @@
     "@aws-amplifygen3/deployment-manifest": "^0.1.5",
     "@aws-amplifygen3/nodejs-server-runtime": "^0.1.4",
     "@vercel/nft": "^0.30.4",
-    "esbuild": "0.25.4",
+    "esbuild": "0.28.2",
     "fs-extra": "^11.2.0"
   },
   "peerDependencies": {
