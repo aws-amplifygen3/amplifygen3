@@ -58,7 +58,7 @@
   "devDependencies": {
     "@aws-amplifygen3/bundle-tools": "*",
     "@changesets/cli": "^2.27.0",
-    "@types/node": "^20.17.50",
+    "@types/node": "^26.6.6",
     "@vitest/coverage-v8": "^4.1.12",
     "eslint": "^8.57.0",
     "prettier": "^3.2.5",

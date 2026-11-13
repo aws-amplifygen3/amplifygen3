@@ -58,7 +58,7 @@
     "@aws-amplifygen3/nodejs-server-runtime": "^0.1.4",
     "@sveltejs/kit": "^2.0.0",
     "@types/fs-extra": "^11.0.4",
-    "@types/node": "^20.0.0",
+    "@types/node": "^26.6.6",
     "fs-extra": "^11.2.0",
     "typescript": "~5.4.5"
   }
