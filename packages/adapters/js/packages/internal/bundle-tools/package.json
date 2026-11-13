@@ -22,7 +22,7 @@
     "copy-probe": "mkdir -p dist && cp src/verify-outside-workspace.probe.mjs dist/"
   },
   "devDependencies": {
-    "typescript": "~5.4.5",
+    "typescript": "~7.0.2",
     "vitest": "^4.1.12"
   }
 }
