@@ -46,7 +46,7 @@
   "dependencies": {
     "@aws-amplifygen3/deployment-manifest": "^0.1.4",
     "@aws-amplifygen3/nodejs-server-runtime": "^0.1.4",
-    "@vercel/nft": "^1.10.2",
+    "@vercel/nft": "^1.11.1",
     "esbuild": "0.25.4",
     "fs-extra": "^11.2.0",
     "jsonc-parser": "^3.3.1"
