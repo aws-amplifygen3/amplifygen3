@@ -59,7 +59,7 @@
     "test:e2e": "TEST_E2E=true vitest run"
   },
   "dependencies": {
-    "@ast-grep/napi": "^0.40.5",
+    "@ast-grep/napi": "^0.51.1",
     "@aws-amplifygen3/deployment-manifest": "^0.1.5",
     "@aws-amplifygen3/nodejs-server-runtime": "^0.1.4",
     "@opennextjs/aws": "^3.0.0",
