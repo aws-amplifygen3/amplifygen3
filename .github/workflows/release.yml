@@ -7,14 +7,16 @@ name: release
 #
 # Publishing is staged, never direct. The publish job runs `npm stage publish`
 # for every workspace whose version is not yet on the registry; a staged
-# version sits in the registry but is not installable. A person on call then
-# inspects each stage and runs `npm stage approve` with 2FA, dependencies
-# first. A short-lived CI credential cannot run `npm stage approve`, so this
-# workflow cannot make its own release public. Authentication is npm trusted
-# publishing (OIDC): no npm token exists in this repository; each package's
-# trusted publisher on npmjs.com names this repository, this workflow file and
-# the `release` environment, and allows stage-publish only. Provenance is
-# attached to every version.
+# version sits in the registry but is not installable. A maintainer then
+# inspects each stage and runs `npm stage approve`, dependencies first, signed
+# in to the team's publishing account with their own second factor (each
+# maintainer registers their own passkey on that account). A short-lived CI
+# credential cannot run `npm stage approve`, so this workflow cannot make its
+# own release public. Authentication is npm trusted publishing (OIDC): no npm
+# token exists in this repository; each package's trusted publisher on
+# npmjs.com names this repository, this workflow file and the `release`
+# environment, and allows stage-publish only. Provenance is attached to every
+# version.
 #
 # One-time setup per package, on npmjs.com under
 # https://www.npmjs.com/package/<name>/access -> Trusted Publisher:
@@ -24,6 +26,10 @@ name: release
 # package is a manual `npm publish` from a release build; every version after
 # that comes from here. A new publisher config must complete a publish within
 # 2 days or it expires, so configure it right before the first staged release.
+# Signing in to the publishing account with a recovery code puts it on a
+# 72-hour hold that blocks publishing and package settings; do the setup with
+# a registered passkey, not a recovery code. Renaming this file or the
+# `release` environment breaks every trusted-publisher binding.
 #
 # Two switches keep this from publishing before the packages move to public
 # npm. The push trigger below is commented out, so nothing runs on merge; and
@@ -96,6 +102,8 @@ jobs:
 
   publish:
     needs: mode
+    # Skipped (not failed) when PUBLISH_ENABLED is unset: the Actions UI shows
+    # "skipped" with no reason, so check the variable first.
     if: >-
       needs.mode.outputs.mode == 'publish' &&
       github.ref == 'refs/heads/main' &&
@@ -117,10 +125,12 @@ jobs:
           cache: npm
           cache-dependency-path: packages/adapters/js/package-lock.json
       # Staged publishing needs npm >= 11.15.0 and a dist-tag over OIDC needs
-      # >= 11.21.0; the runner's bundled npm is routinely older.
-      - name: Install a current npm
+      # >= 11.21.0; the runner's bundled npm is routinely older. Pinned to the
+      # major, not @latest: the publishing tool should not change under a
+      # release. stage-publish.mjs enforces the minimum.
+      - name: Install npm 11
         run: |
-          npm install -g npm@latest
+          npm install -g npm@11
           npm --version
       - run: npm ci --no-audit --no-fund
       - run: npm run build
@@ -130,9 +140,6 @@ jobs:
       # stops doing so, the tarballs quietly do not appear while the tests
       # still pass; fail here, naming the cause, instead of at publish.
       - run: test -f build/registry-tarballs/manifest.json || { echo "posttest did not emit build/registry-tarballs/manifest.json"; exit 1; }
-      # A published version is permanent. Scan the exact bytes that would be
-      # published for internal names before staging; grep the decompressed
-      # stream, not an extraction, which can silently fail.
       # A published version is permanent. Scan the exact bytes that would be
       # staged against the repository's deny list; the script greps the
       # decompressed stream, not an extraction, which can silently fail.

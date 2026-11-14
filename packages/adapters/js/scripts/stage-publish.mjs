@@ -164,7 +164,7 @@ for (const w of pending) {
   }
 }
 
-// ---- hand the approval steps to the person on call -------------------------
+// ---- hand the approval steps to a maintainer ---------------------------------
 const lines = [
   "## Staged: awaiting approval",
   "",

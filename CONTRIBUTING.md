@@ -114,7 +114,7 @@ Releases are staged, not published directly. When a "version packages" pull
 request is merged, the workflow runs `npm stage publish` for every package
 whose version is not yet on the registry, in dependency order, and writes the
 stage ids to the job summary. A staged version is in the registry but not
-installable. Whoever is on call then, from a laptop with npm 11.21 or later and
+installable. A maintainer then, from a laptop with npm 11.21 or later and
 2FA on the shared account:
 
 ```bash

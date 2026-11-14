@@ -16,7 +16,7 @@
 // publishes an adapter before the library it declares.
 //
 // Runs as the root `posttest` script. In CI (the hosted CI sets `CI`; the
-// internal release build sets `BRAZIL_PACKAGE_NAME` and never `CI`) a passing
+// the release build sets its own marker variable and never `CI`) a passing
 // `npm test` emits the tarballs as its artifact. Locally it is a no-op, so an
 // `npm test` loop does not pay for packing tens of megabytes it will not use;
 // `npm run pack:registry` (`--force`) packs on demand. Pass `--out <dir>` to
@@ -148,7 +148,7 @@ const invokedDirectly =
   realpathSync(process.argv[1]) ===
     realpathSync(fileURLToPath(import.meta.url));
 
-/** True under the hosted CI (`CI`) or the internal release build. */
+/** True under the hosted CI (`CI`) or the release build. */
 export function isCiBuild(env = process.env) {
   return Boolean(env.CI) || Boolean(env.BRAZIL_PACKAGE_NAME);
 }
