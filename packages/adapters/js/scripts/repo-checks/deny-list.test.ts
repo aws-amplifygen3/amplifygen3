@@ -15,7 +15,7 @@ import { describe, expect, it } from "vitest";
  * - `.deny-local.json` at the repository root, when present: extra rules for
  *   terms that must not be named in the repository itself. It is gitignored,
  *   so it exists only in a maintainer's workspace; a checkout without it runs
- *   the generic rules alone.
+ *   the generic rules alone. The export script requires it.
  */
 import { PUBLIC_DENY, matches } from "./deny-rules.mjs";
 
@@ -56,10 +56,6 @@ const TEXT_EXTENSIONS =
   /\.(ts|cts|mts|js|cjs|mjs|json|jsonc|md|yml|yaml|toml|rs|astro|svelte|vue|css|html|txt)$/;
 
 const ALLOW = [
-  // Consumed only by the internal build system; excluded from the export.
-  /^Config$/,
-  // The export's own manifest names the internal keys it strips.
-  /^oss-export\.json$/,
   // The public monorepo's root package.json: not a workspace package here, and
   // scanned in place (as `../../../package.json`) when the export is checked.
   /^oss\/package\.json$/,
@@ -68,6 +64,30 @@ const ALLOW = [
   // Lockfile: registry URLs are rewritten before export.
   /^package-lock\.json$/,
 ];
+
+/**
+ * Files the export drops (`exclude` in oss-export.json, file entries only; a
+ * trailing slash marks a directory, which stays scanned). They exist for the
+ * internal build or this checkout's maintainers and may name what the public
+ * tree may not, so they are exempt when the repository is scanned. The
+ * exemption is read from the export manifest rather than listed here, so it
+ * cannot outlive the exclusion: a file taken off `exclude` is scanned on the
+ * next run. When the staged export is scanned nothing is exempt on this
+ * basis, and a test below asserts these files are absent from it.
+ */
+const EXPORT_MANIFEST = resolve(process.cwd(), "oss-export.json");
+/**
+ * Empty where the manifest is absent: the public repository, which is itself
+ * the export and so holds none of the excluded files. Resolved at load time,
+ * before the staged-export scan changes directory.
+ */
+const EXCLUDED_FROM_EXPORT: string[] = existsSync(EXPORT_MANIFEST)
+  ? (
+      JSON.parse(readFileSync(EXPORT_MANIFEST, "utf8")) as {
+        exclude?: string[];
+      }
+    ).exclude!.filter((entry) => !entry.endsWith("/"))
+  : [];
 
 // The root package.json carries one build-system key for the internal build.
 /**
@@ -82,20 +102,6 @@ function isAllowedLine(file: string, line: string, rule: DenyRule): boolean {
     line.trim().startsWith('"npm-pretty-much"')
   ) {
     return true;
-  }
-  // The pack script detects the internal release build by one documented
-  // environment-variable name, which is an identifier, not a codename. Exempt
-  // that token alone, in those two files alone: the rule is re-applied to the
-  // line with the token removed, so any other match the rule knows — a
-  // codename, a build-system name, a platform string, a workspace path — on
-  // the same line is still caught.
-  if (
-    rule.name === "internal build tooling" &&
-    (file === "scripts/pack-registry-tarballs.mjs" ||
-      file === "scripts/repo-checks/pack-registry-tarballs.test.ts") &&
-    /BRAZIL_PACKAGE_NAME/.test(line)
-  ) {
-    return !matches(rule, line.replace(/BRAZIL_PACKAGE_NAME/g, ""));
   }
   return false;
 }
@@ -208,11 +214,14 @@ function walk(dir: string, pattern: RegExp): string[] {
   });
 }
 
+const scanningStagedExport = Boolean(process.env.DENY_LIST_ROOT);
+
 function trackedFiles(): string[] {
   return [...new Set(listRepositoryFiles())]
     .filter((f) => existsSync(f))
     .filter((f) => TEXT_EXTENSIONS.test(f) || f === "LICENSE" || f === "Config")
-    .filter((f) => !ALLOW.some((re) => re.test(f)));
+    .filter((f) => !ALLOW.some((re) => re.test(f)))
+    .filter((f) => scanningStagedExport || !EXCLUDED_FROM_EXPORT.includes(f));
 }
 
 describe("deny list", () => {
@@ -222,6 +231,29 @@ describe("deny list", () => {
   it("scans a non-trivial number of files", () => {
     expect(files.length).toBeGreaterThan(100);
   });
+
+  it.skipIf(scanningStagedExport || !existsSync(EXPORT_MANIFEST))(
+    "names only existing files as excluded from the export",
+    () => {
+      // Guards the exemption above against a stale manifest entry.
+      for (const f of EXCLUDED_FROM_EXPORT) {
+        expect(existsSync(f), f).toBe(true);
+      }
+    },
+  );
+
+  it.skipIf(!scanningStagedExport)(
+    "contains none of the files the export excludes",
+    () => {
+      // The repository scan exempts these for being excluded; the staged
+      // tree must therefore not contain them, or they shipped unscanned.
+      for (const f of EXCLUDED_FROM_EXPORT) {
+        expect(existsSync(f), `${f} was staged despite being excluded`).toBe(
+          false,
+        );
+      }
+    },
+  );
 
   it("tracks no symbolic links", () => {
     // A symlink's target is a path string the content scan never reads (it

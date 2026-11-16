@@ -19,8 +19,9 @@ export const AMPLIFY_IMAGE_SERVICE_ENTRYPOINT = fileURLToPath(
  * The bare-specifier form of the same module.
  *
  * An app may point `image.service.entrypoint` at the published package by hand;
- * matching on the specifier keeps that recognised as OUR service, rather than a
- * custom one for which the manifest omits the optimizer route.
+ * matching on the specifier keeps that recognised as the adapter's own
+ * service, rather than a custom one for which the manifest omits the
+ * optimizer route.
  */
 const AMPLIFY_IMAGE_SERVICE_SPECIFIER =
   "@aws-amplifygen3/adapter-astro/image-service";

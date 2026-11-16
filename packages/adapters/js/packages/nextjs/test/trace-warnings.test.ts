@@ -21,7 +21,7 @@ function parseFailure(file: string, as: "script" | "module"): string {
 /**
  * Every distinct warning a real `next@16.3.0` server trace produced on a clean
  * app, captured by running nft with this module's own roots and options. This is
- * the ticket's scenario, so it is the fixture the suppression is measured
+ * the reported scenario, so it is the fixture the suppression is measured
  * against rather than a hand-written guess.
  */
 const NEXT_16_3_CLEAN_BUILD = [

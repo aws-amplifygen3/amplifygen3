@@ -27,7 +27,7 @@ function minimalValidManifest() {
   };
 }
 
-const taskEightCompute: ManagedCompute = {
+const baselineCompute: ManagedCompute = {
   runtime: "NodeJs-24.x",
   directory: "compute/default",
   entrypoint: "index.js",
@@ -37,7 +37,7 @@ function manifestWithStaticFallback(): HostingManifest {
   return {
     version: 1,
     routes: [{ source: "/", fallback: { kind: "static" } }],
-    compute: { default: taskEightCompute },
+    compute: { default: baselineCompute },
     staticAssets: "static",
   };
 }
@@ -222,7 +222,7 @@ describe("validateHostingManifest - compute reference integrity", () => {
   it("accepts a valid manifest with two compute entries", () => {
     const manifest = manifestWithStaticFallback();
     manifest.compute.middleware = {
-      ...taskEightCompute,
+      ...baselineCompute,
       directory: "compute/middleware",
     };
     manifest.middleware = {

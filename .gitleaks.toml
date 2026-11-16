@@ -29,8 +29,8 @@ regex = '''\b\d{12}\b'''
 paths = ['''package-lock\.json$''', '''\.snap$''']
 
 [[rules]]
-id = "midway-cookie"
-description = "Midway session cookie"
+id = "sso-session-cookie"
+description = "Single sign-on session cookie"
 regex = '''(?i)session=[A-Za-z0-9._-]{40,}'''
 
 [allowlist]

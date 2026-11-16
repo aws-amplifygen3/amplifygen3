@@ -1,8 +1,8 @@
 // Packs every publishable workspace into a publish-ready tarball.
 //
 // `npm pack` and `npm publish` produce the same file, so the tarballs written
-// here are byte-for-byte what any registry receives: the internal test registry
-// now, npmjs.org at GA. The manifest records each tarball's sha256 so a later
+// here are byte-for-byte what any registry receives: a private registry during
+// rehearsal, npmjs.org at GA. The manifest records each tarball's sha256 so a later
 // publish can prove it is shipping the tested bytes.
 //
 // Output (under the repository's `build/` directory, which the CI build
@@ -15,9 +15,8 @@
 // depends on), so a publisher that walks the manifest top to bottom never
 // publishes an adapter before the library it declares.
 //
-// Runs as the root `posttest` script. In CI (the hosted CI sets `CI`; the
-// the release build sets its own marker variable and never `CI`) a passing
-// `npm test` emits the tarballs as its artifact. Locally it is a no-op, so an
+// Runs as the root `posttest` script. In CI (`CI` is set) a passing `npm test`
+// emits the tarballs as its artifact. Anywhere else it is a no-op, so an
 // `npm test` loop does not pay for packing tens of megabytes it will not use;
 // `npm run pack:registry` (`--force`) packs on demand. Pass `--out <dir>` to
 // write elsewhere.
@@ -148,9 +147,9 @@ const invokedDirectly =
   realpathSync(process.argv[1]) ===
     realpathSync(fileURLToPath(import.meta.url));
 
-/** True under the hosted CI (`CI`) or the release build. */
+/** True under CI, which sets `CI`. */
 export function isCiBuild(env = process.env) {
-  return Boolean(env.CI) || Boolean(env.BRAZIL_PACKAGE_NAME);
+  return Boolean(env.CI);
 }
 
 if (invokedDirectly) {

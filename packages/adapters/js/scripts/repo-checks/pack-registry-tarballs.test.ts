@@ -64,8 +64,7 @@ describe("pack-registry-tarballs", () => {
 
   it("packs from posttest only under CI, so a local test loop pays nothing", () => {
     expect(isCiBuild({})).toBe(false);
-    expect(isCiBuild({ CI: "true" })).toBe(true); // hosted CI
-    expect(isCiBuild({ BRAZIL_PACKAGE_NAME: "x" })).toBe(true); // the release build sets its marker, not CI
+    expect(isCiBuild({ CI: "true" })).toBe(true);
   });
 
   it("names tarballs the way npm pack does", () => {
