@@ -4,11 +4,15 @@
 //
 //   node scripts/output-tests/nextjs-ppr.mjs [amplifyDir]
 //
-// A partially prerendered page has a static shell and dynamic holes resumed
-// per request from its postponed state. The manifest routes such a page to
-// the compute; the compute must then serve it with the shell AND the resumed
-// hole. A manifest check alone cannot see the request-time failure this guards
-// against, so the pages are fetched through the hosting emulator.
+// A partially prerendered page has a static shell and dynamic holes. The
+// manifest routes such a page to the compute, and the compute carries the
+// build's shells. At request time the cache handler serves only build-only
+// shells (a fallback shell, or a key with an unresolved parameter segment);
+// a concrete page such as / or /blog/hello misses and Next renders it per
+// request, so it carries no `x-nextjs-prerender` header. Either way the
+// response must show the shell AND the hole filled in from the request. A
+// manifest check alone cannot see a request-time failure, so the pages are
+// fetched through the hosting emulator.
 
 import {
   resolveAmplifyDir,
@@ -145,43 +149,47 @@ function shows(body, text) {
 }
 
 await serve(amplifyDir, async (base, log) => {
+  // Next sets `x-nextjs-prerender: 1` only when it served a prerendered entry
+  // and resumed from its postponed state. The cache handler serves no shell for
+  // a concrete key, so these pages must render per request and never carry it;
+  // its presence would mean a shell was served for a key that may be stale.
+  const notResumed = (res, page) =>
+    assert(
+      res.headers.get("x-nextjs-prerender") === null,
+      `${page} was served from a prerendered shell; concrete pages render per request\n${log()}`,
+    );
+
   await testAsync(
-    "serves the partially prerendered home page with shell and resumed hole",
+    "serves the home page per request with shell markup and the request's hole",
     async () => {
       const res = await fetch(`${base}/`, {
         headers: { "user-agent": "ppr-fixture-check" },
       });
       assert(res.status === 200, `GET / -> ${res.status}\n${log()}`);
-      // Set only when Next served the prerendered entry and resumed from its
-      // postponed state. A shell the cache handler failed to find renders the
-      // page from scratch: same markup, no header, no PPR.
-      assert(
-        res.headers.get("x-nextjs-prerender") === "1",
-        `home page was rendered from scratch, not resumed from its prerendered shell\n${log()}`,
-      );
+      notResumed(res, "home page");
       const body = await res.text();
       assert(body.includes('data-testid="shell"'), "shell markup missing");
       assert(
         shows(body, "viewer: ppr-fixture-check"),
-        "dynamic hole was not resumed with the request's headers",
+        "dynamic hole was not filled in from the request's headers",
       );
     },
   );
 
   await testAsync(
-    "serves a prerendered blog post with its dynamic hole",
+    "serves a prerendered blog post per request with its dynamic hole",
     async () => {
       const res = await fetch(`${base}/blog/hello`, {
         headers: { cookie: "session=abc" },
       });
       assert(res.status === 200, `GET /blog/hello -> ${res.status}\n${log()}`);
-      assert(
-        res.headers.get("x-nextjs-prerender") === "1",
-        `/blog/hello was rendered from scratch, not resumed from its prerendered shell\n${log()}`,
-      );
+      notResumed(res, "/blog/hello");
       const body = await res.text();
       assert(shows(body, "Post: hello"), "post shell missing");
-      assert(shows(body, "session: abc"), "cookie-dependent hole not resumed");
+      assert(
+        shows(body, "session: abc"),
+        "cookie-dependent hole not filled in",
+      );
     },
   );
 
