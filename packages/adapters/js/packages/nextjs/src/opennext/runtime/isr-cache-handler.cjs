@@ -12,9 +12,8 @@ const { URL } = require("url");
 const NEXT_CACHE_TAGS_HEADER = "x-next-cache-tags";
 const AMPLIFY_CACHE_TAGS_HEADER = "x-amplify-cache-tags";
 const RESET_CACHE_PATH = "/runtime/reset-cache";
-// SigV4 signing name for the cache invalidation API. AMPLIFY_DP_SIGNING_SERVICE
-// overrides the default when the service is exposed under a different name.
-const SIGNING_SERVICE = process.env.AMPLIFY_DP_SIGNING_SERVICE || "amplifygen3";
+// SigV4 signing name for the cache invalidation API.
+const SIGNING_SERVICE = "amplifygen3";
 const SIGNING_ALGORITHM = "AWS4-HMAC-SHA256";
 const DEFAULT_REGION = "us-east-1";
 const MAX_TAG_LENGTH = 256;
@@ -55,42 +54,78 @@ const HEADER_AMZ_SECURITY_TOKEN = "x-amz-security-token";
 let missingUrlWarned = false;
 let missingEnvWarned = false;
 
+const LOG_PREFIX = "[isr-cache-handler]";
+
 /**
- * Regional cache invalidation API endpoint. The prod stage uses the bare
- * service subdomain; any other stage is appended as a suffix.
- * Kept byte-identical to the copy in the Next.js adapter's
- * amplify-cache-handler.cjs (sync-checked by the drift guard in the
- * Next.js adapter's test/amplify-cache-handler.test.ts).
+ * Production cache invalidation API endpoint for a region. Non-production
+ * stages use a different host; the platform injects it as AMPLIFY_API_ENDPOINT
+ * there, so this function is only reached when no override is set.
+ * Kept byte-identical between the Next.js and OpenNext handlers and in sync
+ * with the Astro cache provider (drift guard in
+ * test/amplify-cache-handler.test.ts).
  */
-function buildDpEndpoint(region, stage) {
-  const stageSuffix = stage === "prod" ? "" : `-${stage}`;
-  return `https://amplifygen3${stageSuffix}.${region}.api.aws`;
+function buildApiEndpoint(region) {
+  return `https://amplifygen3.${region}.api.aws`;
 }
 
 /**
- * Resolves the data-plane base URL. An explicit AMPLIFY_DP_BASE_URL (injected
- * by the platform at deploy time) always wins; when absent — public
- * self-hosted or local runs — the standard regional custom domain is
- * constructed from the region (AMPLIFY_DP_REGION, falling back to AWS_REGION)
- * and stage (AMPLIFY_DP_STAGE, defaulting to prod). Fails closed (callers
- * skip the purge, warned once) only when no region is available either.
+ * Region of the cache invalidation API. The compute runs in the app's region,
+ * so Lambda's AWS_REGION is the region to call; it is absent only in local
+ * runs outside Lambda.
  */
-function resolveDpBaseUrl() {
-  const override = process.env.AMPLIFY_DP_BASE_URL;
+function resolveRegion() {
+  return process.env.AWS_REGION || null;
+}
+
+/**
+ * Resolves the cache invalidation API base URL. An explicit AMPLIFY_API_ENDPOINT
+ * (injected by the platform only on non-production stages) always wins; when
+ * absent the standard regional endpoint is built from the resolved region.
+ * Fails closed (callers skip invalidation, warned once) only when
+ * no region is available either.
+ */
+function resolveApiBaseUrl() {
+  const override = process.env.AMPLIFY_API_ENDPOINT;
   if (override) {
     return override;
   }
-  const region = process.env.AMPLIFY_DP_REGION || process.env.AWS_REGION;
+  const region = resolveRegion();
   if (!region) {
     if (!missingUrlWarned) {
       console.warn(
-        "[isr-cache-handler] AMPLIFY_DP_BASE_URL is not set and no region is available (AMPLIFY_DP_REGION/AWS_REGION), skipping cache purge",
+        `${LOG_PREFIX} AMPLIFY_API_ENDPOINT is not set and AWS_REGION is not set, skipping cache invalidation`,
       );
       missingUrlWarned = true;
     }
     return null;
   }
-  return buildDpEndpoint(region, process.env.AMPLIFY_DP_STAGE || "prod");
+  return buildApiEndpoint(region);
+}
+
+/**
+ * Deployment identity carried in every cache invalidation request body. Read
+ * from the platform-injected AMPLIFY_APP_NAME / AMPLIFY_ENVIRONMENT_NAME /
+ * AMPLIFY_DEPLOYMENT_ID. Returns null (warning once) when any field is
+ * missing.
+ */
+function resolveDeploymentIdentity() {
+  const appName = process.env.AMPLIFY_APP_NAME;
+  const environmentName = process.env.AMPLIFY_ENVIRONMENT_NAME;
+  const deploymentId = process.env.AMPLIFY_DEPLOYMENT_ID;
+  if (appName && environmentName && deploymentId) {
+    return {
+      AppName: appName,
+      EnvironmentName: environmentName,
+      DeploymentId: deploymentId,
+    };
+  }
+  if (!missingEnvWarned) {
+    console.warn(
+      `${LOG_PREFIX} Missing env vars (AMPLIFY_APP_NAME, AMPLIFY_ENVIRONMENT_NAME, AMPLIFY_DEPLOYMENT_ID), skipping cache invalidation`,
+    );
+    missingEnvWarned = true;
+  }
+  return null;
 }
 
 const NEXT_DEFAULT_EXPIRE_SECONDS = 31536000;
@@ -323,22 +358,13 @@ function prepareCacheTagsForPurge(rawTags) {
 // --- Hard purge (ResetCache) ---
 
 async function hardPurgeTags(cacheTags) {
-  const projectName = process.env.AMPLIFY_PROJECT_NAME;
-  const environmentName = process.env.AMPLIFY_ENVIRONMENT_NAME;
-  const deploymentId = process.env.AMPLIFY_CP_DEPLOYMENT_ID;
-
-  if (!projectName || !environmentName || !deploymentId) {
-    if (!missingEnvWarned) {
-      console.warn(
-        "[isr-cache-handler] Missing env vars (AMPLIFY_PROJECT_NAME, AMPLIFY_ENVIRONMENT_NAME, AMPLIFY_CP_DEPLOYMENT_ID), skipping cache purge",
-      );
-      missingEnvWarned = true;
-    }
+  const identity = resolveDeploymentIdentity();
+  if (!identity) {
     return;
   }
 
-  const dpBaseUrl = resolveDpBaseUrl();
-  if (!dpBaseUrl) {
+  const apiBaseUrl = resolveApiBaseUrl();
+  if (!apiBaseUrl) {
     return;
   }
 
@@ -352,23 +378,21 @@ async function hardPurgeTags(cacheTags) {
   }
 
   const body = {
-    AppName: projectName,
-    EnvironmentName: environmentName,
-    DeploymentId: deploymentId,
+    ...identity,
     CacheTags: preparedTags,
   };
 
-  const endpoint = new URL(`${dpBaseUrl}${RESET_CACHE_PATH}`);
+  const endpoint = new URL(`${apiBaseUrl}${RESET_CACHE_PATH}`);
   const payload = JSON.stringify(body);
 
-  // Explicit region wins; deriving it from the endpoint hostname is a
-  // fallback that only works for *.<region>.amazonaws.com URLs.
+  // The endpoint hostname names the region for *.<region>.amazonaws.com and
+  // *.<region>.api.aws URLs; AWS_REGION covers any other override.
   const regionMatch = endpoint.hostname.match(
     /\.([a-z]{2}-[a-z]+-\d)\.(?:amazonaws\.com|api\.aws)/,
   );
-  const region =
-    process.env.AMPLIFY_DP_REGION ||
-    (regionMatch ? regionMatch[1] : process.env.AWS_REGION || DEFAULT_REGION);
+  const region = regionMatch
+    ? regionMatch[1]
+    : process.env.AWS_REGION || DEFAULT_REGION;
 
   const baseHeaders = {
     "Content-Type": "application/json",
@@ -469,3 +493,10 @@ class CacheHandler {
 globalThis.__amplifyPurge = { hardPurgeTags };
 
 module.exports = CacheHandler;
+
+// Test seam: the warn-once flags hold for the life of the process on purpose;
+// a test suite needs a known starting point per test.
+module.exports._resetForTests = () => {
+  missingEnvWarned = false;
+  missingUrlWarned = false;
+};

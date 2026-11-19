@@ -1,5 +1,11 @@
 # @aws-amplifygen3/adapter-sveltekit
 
+## 0.1.9
+
+### Patch Changes
+
+- Supports SvelteKit 3. The peer dependency on `@sveltejs/kit` accepts `^2.0.0 || ^3.0.0`, so the adapter installs on a project scaffolded by current `npx sv create`. The adapter reads SvelteKit's resolved configuration where each major puts it (`config` on 3, `config.kit` on 2), so SvelteKit 3 no longer prints `adapter_config_kit_deprecated` on every build. On SvelteKit 3 the adapter is passed to the `sveltekit()` Vite plugin; see the README.
+
 ## 0.1.8
 
 ### Patch Changes

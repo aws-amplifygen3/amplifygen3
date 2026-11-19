@@ -51,12 +51,11 @@ function createFilesystemBuilder(appRoot: string) {
   // write* methods return the relative paths they wrote (writeClient feeds the
   // public-asset routes; writePrerendered feeds the redirect-stub removal).
   return {
+    // SvelteKit 3's shape: the kit configuration is the config object.
     config: {
-      kit: {
-        appDir: "_app",
-        paths: { base: "" },
-        files: { assets: path.join(appRoot, "static") },
-      },
+      appDir: "_app",
+      paths: { base: "" },
+      files: { assets: path.join(appRoot, "static") },
     },
     log: { minor: (msg: string) => console.log(`[sveltekit] ${msg}`) },
     getBuildDirectory: (name: string) => path.join(outputBase, name),

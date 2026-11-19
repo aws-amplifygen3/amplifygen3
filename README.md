@@ -10,7 +10,7 @@ tests and release process. Nothing is hoisted to the repository root.
 | Path                                               | Contents                                                                                                                                                                                                                                 |
 | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`packages/adapters/js`](packages/adapters/js)     | Framework adapters that turn a Next.js, Astro, Nuxt, SvelteKit or plain Node.js build into an Amplify Hosting deployment (`@aws-amplifygen3/adapter-*`), plus the deployment manifest tooling and the Node.js server runtime they share. |
-| [`packages/client-sdk/js`](packages/client-sdk/js) | Backend client SDK (`@aws-amplifygen3/backend-client-js`, `auth-js`, `db-js`, `postgrest-js`): data, auth and server-side database access. A pnpm workspace; see its README.                    |
+| [`packages/client-sdk/js`](packages/client-sdk/js) | Backend client SDK (`@aws-amplifygen3/backend-client-js`, `auth-js`, `db-js`, `postgrest-js`): data, auth and server-side database access. A pnpm workspace; see its README.                                                             |
 
 Work inside the family you are changing:
 

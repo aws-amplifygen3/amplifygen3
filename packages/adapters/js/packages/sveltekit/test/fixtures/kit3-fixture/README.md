@@ -1,0 +1,34 @@
+# kit3-fixture (SvelteKit 3)
+
+A self-contained SvelteKit app that exercises the Amplify hosting capabilities of
+the **published** `@aws-amplifygen3/adapter-sveltekit`. It depends on the adapter as a normal npm package rather than on the in-repo
+source; the integration workflow packs the adapter and installs the tarball,
+wired as `sveltekit({ adapter: adapter() })` in `vite.config.js`, since SvelteKit 3 has no `svelte.config.js`. Building the app (`vite build`)
+runs the adapter's `adapt` hook and emits a `.amplify/` deployment bundle
+(`deployment-manifest.json`, `static/`, `compute/default/`).
+
+## Build
+
+```bash
+npm install && npx vite build
+cat .amplify/deployment-manifest.json
+```
+
+## Capabilities exercised
+
+| Capability       | Where                                    |
+| ---------------- | ---------------------------------------- |
+| Static page      | `/about` (`prerender = true`)            |
+| SSR page         | `/ssr` (`prerender = false`)             |
+| ISR              | `/products/[id]` (`setHeaders` s-maxage) |
+| Redirects        | `/old-home` (308, `redirect()`)          |
+| Custom headers   | via `setHeaders`                         |
+| Server API route | `/api/hello`                             |
+
+SvelteKit surfaces SSR/ISR/redirects through the compute server at runtime
+rather than as per-route manifest entries; the manifest emits static,
+prerendered, and compute catch-all routes.
+
+The `.amplify/` bundle can be served with the deployment-manifest package's hosting
+emulator (`hosting-emulator.js --output-dir .amplify`) to verify each capability
+at the HTTP layer.

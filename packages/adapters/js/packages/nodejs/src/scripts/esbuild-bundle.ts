@@ -297,7 +297,7 @@ verifyOutsideWorkspace({
         "Bundled CLI accepted an invalid verb instead of reporting usage.",
       );
     }
-    if (!cliResult.stderr.includes("Usage: amplify-nodejs build")) {
+    if (!cliResult.stderr.includes("Usage: adapter-nodejs build")) {
       throw new Error(
         `Bundled CLI failed outside the workspace before it could report usage (exit ${String(cliResult.status)}): ${cliResult.stderr.trim()}`,
       );

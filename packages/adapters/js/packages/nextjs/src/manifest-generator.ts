@@ -734,6 +734,20 @@ function createSlashRedirect(
     : baseRegex.replace(/\$$/, "");
 
   if (trailingSlash) {
+    // The root has no unslashed form: "/" is already slashed. Only a basePath
+    // root has one (/docs -> /docs/). Without this, "/" matched its own
+    // redirect and was sent to "//".
+    if (routePath === "/") {
+      return {
+        source: `^${basePath}$`,
+        target: {
+          kind: "redirect",
+          statusCode: 308,
+          targetUri: `${basePath}/`,
+        },
+        fallback: { kind: "static" },
+      };
+    }
     // Match only the non-slashed form, redirect to the slashed form.
     return {
       source: prependBasePath(basePath, stripped + "$"),

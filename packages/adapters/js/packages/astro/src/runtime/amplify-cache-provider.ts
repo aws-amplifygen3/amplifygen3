@@ -9,9 +9,8 @@ export const AMPLIFY_CACHE_TAGS_HEADER = "x-amplify-cache-tags";
 
 export const RESET_CACHE_PATH = "/runtime/reset-cache";
 
-// SigV4 signing name for the cache invalidation API. AMPLIFY_DP_SIGNING_SERVICE
-// overrides the default when the service is exposed under a different name.
-const SIGNING_SERVICE = process.env.AMPLIFY_DP_SIGNING_SERVICE || "amplifygen3";
+// SigV4 signing name for the cache invalidation API.
+const SIGNING_SERVICE = "amplifygen3";
 const SIGNING_ALGORITHM = "AWS4-HMAC-SHA256";
 const DEFAULT_REGION = "us-east-1";
 const REQUEST_TIMEOUT_MS = 5000;
@@ -69,40 +68,88 @@ const warnedTags = new Set<string>();
 let warnedTagsCapReached = false;
 
 /**
- * Regional cache invalidation API endpoint. The prod stage uses the bare
- * service subdomain; any other stage is appended as a suffix.
- * Semantically identical to buildDpEndpoint in the Next.js and OpenNext
+ * Production cache invalidation API endpoint for a region. Non-production
+ * stages use a different host; the platform injects it as AMPLIFY_API_ENDPOINT
+ * there, so this function is only reached when no override is set.
+ * Semantically identical to buildApiEndpoint in the Next.js and OpenNext
  * adapters (those two are byte-synced by a drift guard; this copy is typed).
  */
-function buildDpEndpoint(region: string, stage: string): string {
-  const stageSuffix = stage === "prod" ? "" : `-${stage}`;
-  return `https://amplifygen3${stageSuffix}.${region}.api.aws`;
+function buildApiEndpoint(region: string): string {
+  return `https://amplifygen3.${region}.api.aws`;
 }
 
 /**
- * Resolves the data-plane base URL. An explicit AMPLIFY_DP_BASE_URL (injected
- * by the platform at deploy time) always wins; when absent — public
- * self-hosted or local runs — the standard regional custom domain is
- * constructed from the region (AMPLIFY_DP_REGION, falling back to AWS_REGION)
- * and stage (AMPLIFY_DP_STAGE, defaulting to prod). Fails closed (callers
- * skip invalidation, warned once) only when no region is available either.
+ * Region of the cache invalidation API. The compute runs in the app's region,
+ * so Lambda's AWS_REGION is the region to call; it is absent only in local
+ * runs outside Lambda.
  */
-function resolveDpBaseUrl(): string | null {
-  const override = process.env.AMPLIFY_DP_BASE_URL;
+function resolveRegion(): string | null {
+  return process.env.AWS_REGION || null;
+}
+
+/**
+ * Resolves the cache invalidation API base URL. An explicit AMPLIFY_API_ENDPOINT
+ * (injected by the platform only on non-production stages) always wins; when
+ * absent the standard regional endpoint is built from the resolved region.
+ * Fails closed (callers skip invalidation, warned once) only when
+ * no region is available either.
+ */
+function resolveApiBaseUrl(): string | null {
+  const override = process.env.AMPLIFY_API_ENDPOINT;
   if (override) {
     return override;
   }
-  const region = process.env.AMPLIFY_DP_REGION || process.env.AWS_REGION;
+  const region = resolveRegion();
   if (!region) {
     if (!missingUrlWarned) {
       console.warn(
-        `${LOG_PREFIX} AMPLIFY_DP_BASE_URL is not set and no region is available (AMPLIFY_DP_REGION/AWS_REGION), skipping cache invalidation`,
+        `${LOG_PREFIX} AMPLIFY_API_ENDPOINT is not set and AWS_REGION is not set, skipping cache invalidation`,
       );
       missingUrlWarned = true;
     }
     return null;
   }
-  return buildDpEndpoint(region, process.env.AMPLIFY_DP_STAGE || "prod");
+  return buildApiEndpoint(region);
+}
+
+interface DeploymentIdentity {
+  AppName: string;
+  EnvironmentName: string;
+  DeploymentId: string;
+}
+
+/**
+ * Deployment identity carried in every cache invalidation request body. Read
+ * from the platform-injected AMPLIFY_APP_NAME / AMPLIFY_ENVIRONMENT_NAME /
+ * AMPLIFY_DEPLOYMENT_ID. Returns null (warning once) when any field is
+ * missing.
+ */
+function resolveDeploymentIdentity(): DeploymentIdentity | null {
+  const appName = process.env.AMPLIFY_APP_NAME;
+  const environmentName = process.env.AMPLIFY_ENVIRONMENT_NAME;
+  const deploymentId = process.env.AMPLIFY_DEPLOYMENT_ID;
+  if (appName && environmentName && deploymentId) {
+    return {
+      AppName: appName,
+      EnvironmentName: environmentName,
+      DeploymentId: deploymentId,
+    };
+  }
+  if (!missingEnvWarned) {
+    console.warn(
+      `${LOG_PREFIX} Missing env vars (AMPLIFY_APP_NAME, AMPLIFY_ENVIRONMENT_NAME, AMPLIFY_DEPLOYMENT_ID), skipping cache invalidation`,
+    );
+    missingEnvWarned = true;
+  }
+  return null;
+}
+
+function identityEnvPresence(): Record<string, boolean> {
+  return {
+    AMPLIFY_APP_NAME: Boolean(process.env.AMPLIFY_APP_NAME),
+    AMPLIFY_ENVIRONMENT_NAME: Boolean(process.env.AMPLIFY_ENVIRONMENT_NAME),
+    AMPLIFY_DEPLOYMENT_ID: Boolean(process.env.AMPLIFY_DEPLOYMENT_ID),
+  };
 }
 
 function warnDroppedTag(candidate: string, reason: string): void {
@@ -151,7 +198,8 @@ export interface CacheProvider {
 }
 
 export interface AmplifyCacheProviderRuntimeConfig {
-  dpBaseUrl?: string;
+  /** Optional override of the cache invalidation API base URL. */
+  apiEndpoint?: string;
 }
 
 export function sanitizeTags(
@@ -401,22 +449,22 @@ function signRequest(
  * so cache invalidation never throws into Astro.
  */
 async function postToDataPlane(
-  dpBaseUrl: string,
+  apiBaseUrl: string,
   apiPath: string,
   body: unknown,
   apiName: string,
 ): Promise<void> {
-  const endpoint = new URL(`${dpBaseUrl}${apiPath}`);
+  const endpoint = new URL(`${apiBaseUrl}${apiPath}`);
   const payload = JSON.stringify(body);
 
-  // Explicit region wins; deriving it from the endpoint hostname is a
-  // fallback that only works for *.<region>.amazonaws.com URLs.
+  // The endpoint hostname names the region for *.<region>.amazonaws.com and
+  // *.<region>.api.aws URLs; AWS_REGION covers any other override.
   const regionMatch = endpoint.hostname.match(
     /\.([a-z]{2}-[a-z]+-\d)\.(?:amazonaws\.com|api\.aws)/,
   );
-  const region =
-    process.env.AMPLIFY_DP_REGION ||
-    (regionMatch ? regionMatch[1] : process.env.AWS_REGION || DEFAULT_REGION);
+  const region = regionMatch
+    ? regionMatch[1]
+    : process.env.AWS_REGION || DEFAULT_REGION;
 
   const baseHeaders: Record<string, string> = {
     "Content-Type": "application/json",
@@ -540,22 +588,9 @@ async function runInvalidate(
   config: AmplifyCacheProviderRuntimeConfig,
   options: InvalidateOptions,
 ): Promise<void> {
-  const projectName = process.env.AMPLIFY_PROJECT_NAME;
-  const environmentName = process.env.AMPLIFY_ENVIRONMENT_NAME;
-  const deploymentId = process.env.AMPLIFY_CP_DEPLOYMENT_ID;
-
-  if (!projectName || !environmentName || !deploymentId) {
-    debug("invalidate() ← skip (missing env vars)", {
-      AMPLIFY_PROJECT_NAME: Boolean(projectName),
-      AMPLIFY_ENVIRONMENT_NAME: Boolean(environmentName),
-      AMPLIFY_CP_DEPLOYMENT_ID: Boolean(deploymentId),
-    });
-    if (!missingEnvWarned) {
-      console.warn(
-        `${LOG_PREFIX} Missing env vars (AMPLIFY_PROJECT_NAME, AMPLIFY_ENVIRONMENT_NAME, AMPLIFY_CP_DEPLOYMENT_ID), skipping cache invalidation`,
-      );
-      missingEnvWarned = true;
-    }
+  const identity = resolveDeploymentIdentity();
+  if (!identity) {
+    debug("invalidate() ← skip (missing env vars)", identityEnvPresence());
     return;
   }
 
@@ -568,17 +603,11 @@ async function runInvalidate(
   }
 
   // Adapter-config override wins, then the platform-injected env var, then
-  // the constructed standard regional endpoint (see resolveDpBaseUrl).
-  const dpBaseUrl = config?.dpBaseUrl ?? resolveDpBaseUrl();
-  if (!dpBaseUrl) {
+  // the constructed standard regional endpoint (see resolveApiBaseUrl).
+  const apiBaseUrl = config?.apiEndpoint ?? resolveApiBaseUrl();
+  if (!apiBaseUrl) {
     return;
   }
-
-  const identity = {
-    AppName: projectName,
-    EnvironmentName: environmentName,
-    DeploymentId: deploymentId,
-  };
 
   // Both dimensions map to a single hard ResetCache call: the request path is
   // folded into the tag list as astro-path:{path} and purged alongside the
@@ -601,7 +630,7 @@ async function runInvalidate(
 
   try {
     await postToDataPlane(
-      dpBaseUrl,
+      apiBaseUrl,
       RESET_CACHE_PATH,
       { ...identity, CacheTags: cacheTags },
       "ResetCache API",

@@ -6,13 +6,13 @@ compute bundles, and static assets.
 
 ## Which package do I need?
 
-| Framework                           | Package                                                    | Wiring                                                                 |
-| ----------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Next.js 14.2+                       | [`@aws-amplifygen3/adapter-nextjs`](packages/nextjs)       | `npx @aws-amplifygen3/adapter-nextjs build`, or `adapterPath` on 16.2+ |
-| Astro 5+                            | [`@aws-amplifygen3/adapter-astro`](packages/astro)         | `adapter: amplify()` in `astro.config.mjs`                             |
-| Nuxt (Nitro)                        | [`@aws-amplifygen3/adapter-nuxt`](packages/nuxt)           | `nitro.preset` in `nuxt.config.ts`                                     |
-| SvelteKit 2                         | [`@aws-amplifygen3/adapter-sveltekit`](packages/sveltekit) | `kit.adapter` in `svelte.config.js`                                    |
-| Node.js HTTP server (any framework) | [`@aws-amplifygen3/adapter-nodejs`](packages/nodejs)       | `npx @aws-amplifygen3/adapter-nodejs build`                            |
+| Framework                           | Package                                                    | Wiring                                                                                    |
+| ----------------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Next.js 14.2+                       | [`@aws-amplifygen3/adapter-nextjs`](packages/nextjs)       | `npx @aws-amplifygen3/adapter-nextjs build`, or `adapterPath` on 16.2+                    |
+| Astro 5+                            | [`@aws-amplifygen3/adapter-astro`](packages/astro)         | `adapter: amplify()` in `astro.config.mjs`                                                |
+| Nuxt (Nitro)                        | [`@aws-amplifygen3/adapter-nuxt`](packages/nuxt)           | `nitro.preset` in `nuxt.config.ts`                                                        |
+| SvelteKit 2 and 3                   | [`@aws-amplifygen3/adapter-sveltekit`](packages/sveltekit) | `sveltekit({ adapter })` in `vite.config.js` (3); `kit.adapter` in `svelte.config.js` (2) |
+| Node.js HTTP server (any framework) | [`@aws-amplifygen3/adapter-nodejs`](packages/nodejs)       | `npx @aws-amplifygen3/adapter-nodejs build`                                               |
 
 Two supporting packages are used by the adapters and are not installed
 directly by applications:

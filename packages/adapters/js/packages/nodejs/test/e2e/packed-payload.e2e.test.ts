@@ -64,7 +64,7 @@ const packageRoot = path.resolve(
  * which is how these assertions were shown to be non-vacuous.
  */
 const BIN_RELATIVE_PATH = "dist/bundle/cli.mjs";
-const EXPECTED_BIN = `./${BIN_RELATIVE_PATH}`;
+const EXPECTED_BIN = { "adapter-nodejs": `./${BIN_RELATIVE_PATH}` };
 const TARBALL_ROOT = "package";
 const EXPECTED_TARBALL_ENTRY = `${TARBALL_ROOT}/${BIN_RELATIVE_PATH}`;
 
@@ -244,7 +244,7 @@ describe("the packed tarball builds a project from outside the workspace", () =>
     const manifest: unknown = JSON.parse(
       readFileSync(path.join(extractedPackage, "package.json"), "utf8"),
     );
-    expect((manifest as { readonly bin?: unknown }).bin).toBe(EXPECTED_BIN);
+    expect((manifest as { readonly bin?: unknown }).bin).toEqual(EXPECTED_BIN);
   });
 
   it("executes a payload extracted outside this workspace", () => {

@@ -1,5 +1,30 @@
 # @aws-amplifygen3/adapter-nextjs
 
+## 0.1.17
+
+### Patch Changes
+
+- Fixed the home page of apps with `trailingSlash: true`. The router rule that adds the slash also matched `/` and redirected it to `//`, so the home page never loaded. `/` is now served as it is; with a `basePath`, `/docs` still redirects to `/docs/`.
+
+## 0.1.16
+
+### Patch Changes
+
+- Fixed a redirect loop for apps with `trailingSlash: true`. The router passes `/about/` to the app's server as `/about`, and Next.js redirected it back to `/about/`, so the page never loaded. Removed Next.js's own slash redirect from the server; the router still redirects `/about` to `/about/`. For Next.js before 16.2, also fixed the router rule that redirected `/about/` to itself. On those versions, addresses with no router rule (like typos) are now answered without adding the slash.
+
+## 0.1.15
+
+### Patch Changes
+
+- The cache handler now serves only build-only PPR shells from the compute bundle: the route-level fallback shell and shared partial shells whose key still names unresolved params. These are the renders Next cannot reproduce at runtime (their params are unknowable), and they are returned pinned always-fresh with the internal tags header stripped, so `updateTag` cannot force a runtime regeneration that would fail. Concrete per-URL lookups are misses, so those pages render per request with current data. The per-process record of revalidated tags and regenerated shells is removed: it was split-brain across compute instances, and its regeneration path re-entered the same unreproducible prerender. Shell content now changes only on redeploy; `revalidateTag` still purges the platform edge.
+
+## 0.1.14
+
+### Patch Changes
+
+- The cache handlers read the deployment identity and API location from the platform environment variables `AMPLIFY_APP_NAME`, `AMPLIFY_ENVIRONMENT_NAME`, `AMPLIFY_DEPLOYMENT_ID` and, where set, `AMPLIFY_API_ENDPOINT`. The previous names (`AMPLIFY_PROJECT_NAME`, `AMPLIFY_CP_DEPLOYMENT_ID`, `AMPLIFY_DP_BASE_URL`) are no longer read. The cache invalidation endpoint is `https://amplifygen3.<AWS_REGION>.api.aws` unless `AMPLIFY_API_ENDPOINT` overrides it. The Astro cache provider's runtime option `dpBaseUrl` is renamed `apiEndpoint`; the adapter never set it, so only a project that wires `cache.provider` by hand is affected.
+- `revalidateTag` and `revalidatePath` now take effect for data that was captured into a partially prerendered shell (Cache Components). The cache handler records the tags each call revalidates; a shell rendered before such a call is treated as a miss, so Next renders the page again with current data, and the handler keeps that regenerated shell for later requests to the same route. Before, the build-time shell was returned for every request, so the edge was purged and then refilled with the same stale content. The record is per compute process.
+
 ## 0.1.13
 
 ### Patch Changes

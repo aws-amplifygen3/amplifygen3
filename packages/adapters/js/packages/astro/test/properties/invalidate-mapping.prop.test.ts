@@ -50,10 +50,10 @@ function normalizeTags(tags: string | string[] | undefined | null): string[] {
 }
 
 beforeEach(() => {
-  process.env.AMPLIFY_PROJECT_NAME = IDENTITY.project;
+  process.env.AMPLIFY_APP_NAME = IDENTITY.project;
   process.env.AMPLIFY_ENVIRONMENT_NAME = IDENTITY.environment;
-  process.env.AMPLIFY_CP_DEPLOYMENT_ID = IDENTITY.deployment;
-  process.env.AMPLIFY_DP_BASE_URL =
+  process.env.AMPLIFY_DEPLOYMENT_ID = IDENTITY.deployment;
+  process.env.AMPLIFY_API_ENDPOINT =
     "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
 
   captured = [];
@@ -97,10 +97,10 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  delete process.env.AMPLIFY_PROJECT_NAME;
+  delete process.env.AMPLIFY_APP_NAME;
   delete process.env.AMPLIFY_ENVIRONMENT_NAME;
-  delete process.env.AMPLIFY_CP_DEPLOYMENT_ID;
-  delete process.env.AMPLIFY_DP_BASE_URL;
+  delete process.env.AMPLIFY_DEPLOYMENT_ID;
+  delete process.env.AMPLIFY_API_ENDPOINT;
 });
 
 // Tag fragments mix allowed (a-z, A-Z, 0-9, _ - . : /) and disallowed (space,

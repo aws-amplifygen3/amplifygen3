@@ -73,7 +73,7 @@ export function unsupportedMultiComputeMessage(
   return (
     `Cannot deploy ${workload} together. ` +
     "Amplify supports one application server per deployment plus middleware. " +
-    `Use ${nativeRoutes}, consolidate into one server, or deploy the API as its own Amplify project.`
+    `Use ${nativeRoutes}, consolidate into one server, or deploy the API as its own Amplify app.`
   );
 }
 

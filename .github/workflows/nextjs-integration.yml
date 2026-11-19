@@ -25,3 +25,14 @@ jobs:
       fixture-build-command: "build"
       fixture-install-flags: ""
       artifact-name: nextjs-amplify-output
+
+  trailing-slash:
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: nextjs
+      package-name: "@aws-amplifygen3/adapter-nextjs"
+      fixture-dir: packages/nextjs/test/fixtures/trailing-slash-fixture
+      output-test: nextjs-trailing-slash.mjs
+      fixture-build-command: "build"
+      fixture-install-flags: ""
+      artifact-name: nextjs-trailing-slash-amplify-output

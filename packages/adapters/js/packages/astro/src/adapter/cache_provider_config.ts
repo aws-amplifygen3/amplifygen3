@@ -28,8 +28,12 @@ const MIN_SUPPORTED_VERSION = { major: 7, minor: 0, patch: 0 };
  * runtime via the `config` field of the {@link CacheProviderConfig}.
  */
 export interface AmplifyCacheProviderRuntimeConfig {
-  /** Optional override of `AMPLIFY_DP_BASE_URL` / the runtime `DEFAULT_DP_BASE_URL`. */
-  dpBaseUrl?: string;
+  /**
+   * Optional override of the cache invalidation API base URL (takes precedence
+   * over the platform-injected `AMPLIFY_API_ENDPOINT` and the standard
+   * regional endpoint derived from `AWS_REGION`).
+   */
+  apiEndpoint?: string;
 }
 
 /**

@@ -31,10 +31,10 @@ let scenario: { mode: FailureMode; statusCode: number } = {
 let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
-  process.env.AMPLIFY_PROJECT_NAME = "test-project";
+  process.env.AMPLIFY_APP_NAME = "test-project";
   process.env.AMPLIFY_ENVIRONMENT_NAME = "test-env";
-  process.env.AMPLIFY_CP_DEPLOYMENT_ID = "test-deployment";
-  process.env.AMPLIFY_DP_BASE_URL =
+  process.env.AMPLIFY_DEPLOYMENT_ID = "test-deployment";
+  process.env.AMPLIFY_API_ENDPOINT =
     "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
 
   // Silence the provider's debug/error/warn output and capture error calls.
@@ -80,10 +80,10 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  delete process.env.AMPLIFY_PROJECT_NAME;
+  delete process.env.AMPLIFY_APP_NAME;
   delete process.env.AMPLIFY_ENVIRONMENT_NAME;
-  delete process.env.AMPLIFY_CP_DEPLOYMENT_ID;
-  delete process.env.AMPLIFY_DP_BASE_URL;
+  delete process.env.AMPLIFY_DEPLOYMENT_ID;
+  delete process.env.AMPLIFY_API_ENDPOINT;
 });
 
 const failureModeArb = fc.constantFrom<FailureMode>(

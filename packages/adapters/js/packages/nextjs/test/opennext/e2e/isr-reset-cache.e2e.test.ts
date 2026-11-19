@@ -176,10 +176,10 @@ describe.skipIf(!process.env.TEST_E2E)("ISR ResetCache E2E Tests", () => {
         stdio: "pipe",
         env: {
           ...process.env,
-          AMPLIFY_DP_BASE_URL: `http://127.0.0.1:${mockPort}/test`,
-          AMPLIFY_PROJECT_NAME: "test-project",
+          AMPLIFY_API_ENDPOINT: `http://127.0.0.1:${mockPort}/test`,
+          AMPLIFY_APP_NAME: "test-project",
           AMPLIFY_ENVIRONMENT_NAME: "main",
-          AMPLIFY_CP_DEPLOYMENT_ID: "dep-test-123",
+          AMPLIFY_DEPLOYMENT_ID: "dep-test-123",
         },
       },
     );
@@ -232,13 +232,13 @@ describe.skipIf(!process.env.TEST_E2E)("ISR ResetCache E2E Tests", () => {
     ).toBe(true);
 
     const handlerContent = fs.readFileSync(handlerPath, "utf-8");
-    expect(handlerContent).toContain("AMPLIFY_PROJECT_NAME");
+    expect(handlerContent).toContain("AMPLIFY_APP_NAME");
     expect(handlerContent).toContain("AMPLIFY_ENVIRONMENT_NAME");
-    expect(handlerContent).toContain("AMPLIFY_CP_DEPLOYMENT_ID");
+    expect(handlerContent).toContain("AMPLIFY_DEPLOYMENT_ID");
     expect(handlerContent).toContain("reset-cache");
     // The handler must carry no built-in endpoint: it reads the platform-
     // provisioned env var and fails closed without it.
-    expect(handlerContent).toContain("AMPLIFY_DP_BASE_URL");
+    expect(handlerContent).toContain("AMPLIFY_API_ENDPOINT");
     expect(handlerContent).not.toContain("execute-api");
   });
 });

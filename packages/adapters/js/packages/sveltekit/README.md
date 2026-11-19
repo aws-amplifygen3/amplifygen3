@@ -10,9 +10,25 @@ compute server, and static assets.
 npm install -D @aws-amplifygen3/adapter-sveltekit
 ```
 
-Requires `@sveltejs/kit` 2.
+Requires `@sveltejs/kit` 2 or 3.
 
 ## Usage
+
+SvelteKit 3 (what `npx sv create` scaffolds) has no `svelte.config.js`; pass
+the adapter to the `sveltekit()` Vite plugin, in place of `adapter-auto`:
+
+```js
+// vite.config.js
+import adapter from "@aws-amplifygen3/adapter-sveltekit";
+import { sveltekit } from "@sveltejs/kit/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [sveltekit({ adapter: adapter() })],
+});
+```
+
+SvelteKit 2 reads the adapter from `svelte.config.js`:
 
 ```js
 // svelte.config.js

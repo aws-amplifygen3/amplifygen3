@@ -19,6 +19,7 @@ import { toPosixSeparators } from "../types.js";
 import { AmplifyBuildConfigError } from "./guards.js";
 import { resolveBuildPlan } from "./resolve-plan.js";
 import {
+  invokedFromOwnBuildScript,
   isProjectBuildInFlight,
   runProjectBuild,
 } from "./run-project-build.js";
@@ -114,7 +115,13 @@ export async function runBuild(options: RunBuildOptions): Promise<void> {
     ...(resolved.trace === undefined ? {} : { trace: resolved.trace }),
   });
 
-  await runProjectBuild({ projectRoot });
+  if (invokedFromOwnBuildScript(projectRoot)) {
+    console.info(
+      `Started from ${projectRoot}'s own build script, so that script is not run again.`,
+    );
+  } else {
+    await runProjectBuild({ projectRoot });
+  }
 
   assertEntrypointsAreFiles(projectRoot, resolved.servers);
   assertEntrypointScopesResolve(projectRoot, resolved.servers);

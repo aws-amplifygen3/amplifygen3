@@ -22,9 +22,8 @@ const AMPLIFY_TAG_PREFIX = "_AMPLIFY_";
 
 const START_CACHE_REVALIDATION_PATH = "/runtime/start-cache-revalidation";
 const RESET_CACHE_PATH = "/runtime/reset-cache";
-// SigV4 signing name for the cache invalidation API. AMPLIFY_DP_SIGNING_SERVICE
-// overrides the default when the service is exposed under a different name.
-const SIGNING_SERVICE = process.env.AMPLIFY_DP_SIGNING_SERVICE || "amplifygen3";
+// SigV4 signing name for the cache invalidation API.
+const SIGNING_SERVICE = "amplifygen3";
 const SIGNING_ALGORITHM = "AWS4-HMAC-SHA256";
 const DEFAULT_REGION = "us-east-1";
 const REQUEST_TIMEOUT_MS = 5000;
@@ -85,41 +84,83 @@ function debug(...args) {
 }
 
 /**
- * Regional cache invalidation API endpoint. The prod stage uses the bare
- * service subdomain; any other stage is appended as a suffix.
- * Kept byte-identical to the copy in the OpenNext adapter's
- * isr-cache-handler.cjs (sync-checked by the drift guard in
+ * Production cache invalidation API endpoint for a region. Non-production
+ * stages use a different host; the platform injects it as AMPLIFY_API_ENDPOINT
+ * there, so this function is only reached when no override is set.
+ * Kept byte-identical between the Next.js and OpenNext handlers and in sync
+ * with the Astro cache provider (drift guard in
  * test/amplify-cache-handler.test.ts).
  */
-function buildDpEndpoint(region, stage) {
-  const stageSuffix = stage === "prod" ? "" : `-${stage}`;
-  return `https://amplifygen3${stageSuffix}.${region}.api.aws`;
+function buildApiEndpoint(region) {
+  return `https://amplifygen3.${region}.api.aws`;
 }
 
 /**
- * Resolves the data-plane base URL. An explicit AMPLIFY_DP_BASE_URL (injected
- * by the platform at deploy time) always wins; when absent — public
- * self-hosted or local runs — the standard regional custom domain is
- * constructed from the region (AMPLIFY_DP_REGION, falling back to AWS_REGION)
- * and stage (AMPLIFY_DP_STAGE, defaulting to prod). Fails closed (callers
- * skip invalidation, warned once) only when no region is available either.
+ * Region of the cache invalidation API. The compute runs in the app's region,
+ * so Lambda's AWS_REGION is the region to call; it is absent only in local
+ * runs outside Lambda.
  */
-function resolveDpBaseUrl() {
-  const override = process.env.AMPLIFY_DP_BASE_URL;
+function resolveRegion() {
+  return process.env.AWS_REGION || null;
+}
+
+/**
+ * Resolves the cache invalidation API base URL. An explicit AMPLIFY_API_ENDPOINT
+ * (injected by the platform only on non-production stages) always wins; when
+ * absent the standard regional endpoint is built from the resolved region.
+ * Fails closed (callers skip invalidation, warned once) only when
+ * no region is available either.
+ */
+function resolveApiBaseUrl() {
+  const override = process.env.AMPLIFY_API_ENDPOINT;
   if (override) {
     return override;
   }
-  const region = process.env.AMPLIFY_DP_REGION || process.env.AWS_REGION;
+  const region = resolveRegion();
   if (!region) {
     if (!missingUrlWarned) {
       console.warn(
-        `${LOG_PREFIX} AMPLIFY_DP_BASE_URL is not set and no region is available (AMPLIFY_DP_REGION/AWS_REGION), skipping cache invalidation`,
+        `${LOG_PREFIX} AMPLIFY_API_ENDPOINT is not set and AWS_REGION is not set, skipping cache invalidation`,
       );
       missingUrlWarned = true;
     }
     return null;
   }
-  return buildDpEndpoint(region, process.env.AMPLIFY_DP_STAGE || "prod");
+  return buildApiEndpoint(region);
+}
+
+/**
+ * Deployment identity carried in every cache invalidation request body. Read
+ * from the platform-injected AMPLIFY_APP_NAME / AMPLIFY_ENVIRONMENT_NAME /
+ * AMPLIFY_DEPLOYMENT_ID. Returns null (warning once) when any field is
+ * missing.
+ */
+function resolveDeploymentIdentity() {
+  const appName = process.env.AMPLIFY_APP_NAME;
+  const environmentName = process.env.AMPLIFY_ENVIRONMENT_NAME;
+  const deploymentId = process.env.AMPLIFY_DEPLOYMENT_ID;
+  if (appName && environmentName && deploymentId) {
+    return {
+      AppName: appName,
+      EnvironmentName: environmentName,
+      DeploymentId: deploymentId,
+    };
+  }
+  if (!missingEnvWarned) {
+    console.warn(
+      `${LOG_PREFIX} Missing env vars (AMPLIFY_APP_NAME, AMPLIFY_ENVIRONMENT_NAME, AMPLIFY_DEPLOYMENT_ID), skipping cache invalidation`,
+    );
+    missingEnvWarned = true;
+  }
+  return null;
+}
+
+function identityEnvPresence() {
+  return {
+    AMPLIFY_APP_NAME: Boolean(process.env.AMPLIFY_APP_NAME),
+    AMPLIFY_ENVIRONMENT_NAME: Boolean(process.env.AMPLIFY_ENVIRONMENT_NAME),
+    AMPLIFY_DEPLOYMENT_ID: Boolean(process.env.AMPLIFY_DEPLOYMENT_ID),
+  };
 }
 
 const NEXT_DEFAULT_EXPIRE_SECONDS = 31536000;
@@ -222,11 +263,9 @@ debug("module loaded (handler initializing)", {
   node: process.version,
   cwd: process.cwd(),
   dirname: __dirname,
-  dpBaseUrl: process.env.AMPLIFY_DP_BASE_URL || null,
+  apiEndpoint: process.env.AMPLIFY_API_ENDPOINT || null,
   env: {
-    AMPLIFY_PROJECT_NAME: Boolean(process.env.AMPLIFY_PROJECT_NAME),
-    AMPLIFY_ENVIRONMENT_NAME: Boolean(process.env.AMPLIFY_ENVIRONMENT_NAME),
-    AMPLIFY_CP_DEPLOYMENT_ID: Boolean(process.env.AMPLIFY_CP_DEPLOYMENT_ID),
+    ...identityEnvPresence(),
     AWS_REGION: process.env.AWS_REGION || null,
     hasCredentials: Boolean(
       process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY,
@@ -473,18 +512,18 @@ function signRequest(method, url, headers, body, region, service) {
  * errors, timeouts, or status >= 400. Callers are expected to swallow rejection
  * so cache invalidation never throws into Next.js.
  */
-async function postToDataPlane(dpBaseUrl, apiPath, body, apiName) {
-  const endpoint = new URL(`${dpBaseUrl}${apiPath}`);
+async function postToDataPlane(apiBaseUrl, apiPath, body, apiName) {
+  const endpoint = new URL(`${apiBaseUrl}${apiPath}`);
   const payload = JSON.stringify(body);
 
-  // Explicit region wins; deriving it from the endpoint hostname is a
-  // fallback that only works for *.<region>.amazonaws.com URLs.
+  // The endpoint hostname names the region for *.<region>.amazonaws.com and
+  // *.<region>.api.aws URLs; AWS_REGION covers any other override.
   const regionMatch = endpoint.hostname.match(
     /\.([a-z]{2}-[a-z]+-\d)\.(?:amazonaws\.com|api\.aws)/,
   );
-  const region =
-    process.env.AMPLIFY_DP_REGION ||
-    (regionMatch ? regionMatch[1] : process.env.AWS_REGION || DEFAULT_REGION);
+  const region = regionMatch
+    ? regionMatch[1]
+    : process.env.AWS_REGION || DEFAULT_REGION;
 
   const baseHeaders = {
     "Content-Type": "application/json",
@@ -576,40 +615,27 @@ async function postToDataPlane(dpBaseUrl, apiPath, body, apiName) {
  * it.
  */
 async function hardPurgeTags(cacheTags, id) {
-  const projectName = process.env.AMPLIFY_PROJECT_NAME;
-  const environmentName = process.env.AMPLIFY_ENVIRONMENT_NAME;
-  const deploymentId = process.env.AMPLIFY_CP_DEPLOYMENT_ID;
-
-  if (!projectName || !environmentName || !deploymentId) {
+  const identity = resolveDeploymentIdentity();
+  if (!identity) {
     debug("hardPurgeTags() ← skip (missing env vars)", {
       id,
-      AMPLIFY_PROJECT_NAME: Boolean(projectName),
-      AMPLIFY_ENVIRONMENT_NAME: Boolean(environmentName),
-      AMPLIFY_CP_DEPLOYMENT_ID: Boolean(deploymentId),
+      ...identityEnvPresence(),
     });
-    if (!missingEnvWarned) {
-      console.warn(
-        `${LOG_PREFIX} Missing env vars (AMPLIFY_PROJECT_NAME, AMPLIFY_ENVIRONMENT_NAME, AMPLIFY_CP_DEPLOYMENT_ID), skipping cache invalidation`,
-      );
-      missingEnvWarned = true;
-    }
     return;
   }
 
-  const dpBaseUrl = resolveDpBaseUrl();
-  if (!dpBaseUrl) {
-    debug("hardPurgeTags() ← skip (AMPLIFY_DP_BASE_URL not set)", { id });
+  const apiBaseUrl = resolveApiBaseUrl();
+  if (!apiBaseUrl) {
+    debug("hardPurgeTags() ← skip (no API endpoint)", { id });
     return;
   }
 
   const body = {
-    AppName: projectName,
-    EnvironmentName: environmentName,
-    DeploymentId: deploymentId,
+    ...identity,
     CacheTags: prepareCacheTagsForPurge(cacheTags),
   };
 
-  await postToDataPlane(dpBaseUrl, RESET_CACHE_PATH, body, "ResetCache API");
+  await postToDataPlane(apiBaseUrl, RESET_CACHE_PATH, body, "ResetCache API");
 }
 
 // Suffixes Next writes next to a prerendered app page, from next/dist/lib/constants.
@@ -625,6 +651,10 @@ const RSC_SEGMENT_SUFFIX = ".segment.rsc";
  * already carries that prefix (next/dist/server/lib/route-cache-key).
  */
 const ROUTE_CACHE_PREFIX = "/route-cache/";
+
+function hasUnresolvedParamSegment(key) {
+  return key.includes("[");
+}
 
 /**
  * The directory the artifacts for `key` live under, and the path of the one
@@ -747,6 +777,13 @@ async function readPrerenderedAppPageUncached(serverDistDir, key, ctx) {
       }),
     );
   }
+  // Pinned fresh with the tags header stripped: an updateTag-expired shell
+  // would re-enter the runtime template prerender that CLIENT_HOOK_DYNAMICs.
+  let headers = meta ? meta.headers : undefined;
+  if (headers && headers[NEXT_CACHE_TAGS_HEADER] !== undefined) {
+    headers = { ...headers };
+    delete headers[NEXT_CACHE_TAGS_HEADER];
+  }
   return {
     lastModified:
       meta && typeof meta.routeCacheLastModified === "number"
@@ -757,11 +794,11 @@ async function readPrerenderedAppPageUncached(serverDistDir, key, ctx) {
       html: html.toString("utf8"),
       rscData,
       postponed,
-      headers: meta ? meta.headers : undefined,
+      headers,
       status: meta ? meta.status : undefined,
       segmentData,
     },
-    cacheControl: meta ? meta.cacheControl : undefined,
+    cacheControl: { revalidate: false },
   };
 }
 
@@ -791,24 +828,21 @@ class CacheHandler {
       softTags: ctx && ctx.softTags,
       isFallback: ctx && ctx.isFallback,
     });
-    // One read path exists: the prerendered shell of a partially prerendered
-    // (PPR) page. Next asks the incremental cache for it on every request to
-    // such a page and resumes the postponed render from `meta.postponed`. A
-    // miss there does not fall back to a dynamic render; it makes Next rerun
-    // the whole page under runtime rules, which fails for content that is
-    // only valid as a build-time prerender. Next's own file-system cache reads
-    // these files from `<serverDistDir>/app`; the compute bundle keeps them,
-    // so the same read is done here, for this one case only.
-    //
-    // Everything else stays a miss: ISR pages, route handlers and fetch
-    // entries are cached by the platform edge, so Next must treat them as
-    // not-locally-cached and render.
-    if (ctx && ctx.kind === "APP_PAGE" && ctx.isRoutePPREnabled) {
+    // Serve only build-only PPR shells (template params are unknowable at
+    // runtime: CLIENT_HOOK_DYNAMIC); concrete keys miss so Next renders them
+    // per request.
+    if (
+      ctx &&
+      ctx.kind === "APP_PAGE" &&
+      ctx.isRoutePPREnabled &&
+      (ctx.isFallback || hasUnresolvedParamSegment(key))
+    ) {
       const entry = await readPrerenderedAppPage(this._serverDistDir, key, ctx);
       if (entry) {
-        debug("get() ← prerendered PPR shell", {
+        debug("get() ← build-time PPR shell", {
           id,
           key,
+          isFallback: Boolean(ctx && ctx.isFallback),
           hasPostponed: typeof entry.value.postponed === "string",
           segments: entry.value.segmentData ? entry.value.segmentData.size : 0,
         });
@@ -885,29 +919,18 @@ class CacheHandler {
   async revalidateTag(tags, durations) {
     const id = ++invocationSeq;
     debug("revalidateTag() →", { id, tags, durations });
-    const projectName = process.env.AMPLIFY_PROJECT_NAME;
-    const environmentName = process.env.AMPLIFY_ENVIRONMENT_NAME;
-    const deploymentId = process.env.AMPLIFY_CP_DEPLOYMENT_ID;
-
-    if (!projectName || !environmentName || !deploymentId) {
+    const identity = resolveDeploymentIdentity();
+    if (!identity) {
       debug("revalidateTag() ← skip (missing env vars)", {
         id,
-        AMPLIFY_PROJECT_NAME: Boolean(projectName),
-        AMPLIFY_ENVIRONMENT_NAME: Boolean(environmentName),
-        AMPLIFY_CP_DEPLOYMENT_ID: Boolean(deploymentId),
+        ...identityEnvPresence(),
       });
-      if (!missingEnvWarned) {
-        console.warn(
-          `${LOG_PREFIX} Missing env vars (AMPLIFY_PROJECT_NAME, AMPLIFY_ENVIRONMENT_NAME, AMPLIFY_CP_DEPLOYMENT_ID), skipping cache invalidation`,
-        );
-        missingEnvWarned = true;
-      }
       return;
     }
 
-    const dpBaseUrl = resolveDpBaseUrl();
-    if (!dpBaseUrl) {
-      debug("revalidateTag() ← skip (AMPLIFY_DP_BASE_URL not set)", { id });
+    const apiBaseUrl = resolveApiBaseUrl();
+    if (!apiBaseUrl) {
+      debug("revalidateTag() ← skip (no API endpoint)", { id });
       return;
     }
 
@@ -942,16 +965,14 @@ class CacheHandler {
         await hardPurgeTags(cacheTags, id);
       } else {
         const body = {
-          AppName: projectName,
-          EnvironmentName: environmentName,
-          DeploymentId: deploymentId,
+          ...identity,
           CacheTags: cacheTags,
         };
         if (invalidation.expirationPeriod !== null) {
           body.ExpirationPeriodSeconds = invalidation.expirationPeriod;
         }
         await postToDataPlane(
-          dpBaseUrl,
+          apiBaseUrl,
           START_CACHE_REVALIDATION_PATH,
           body,
           "StartCacheRevalidation API",
@@ -979,3 +1000,10 @@ CacheHandler.prepareCacheTagsForPurge = prepareCacheTagsForPurge;
 globalThis.__amplifyPurge = { hardPurgeTags, loadPreviewModeId };
 
 module.exports = CacheHandler;
+// Test seam: the module holds state for the life of the process on purpose;
+// a test suite needs a known starting point per test.
+module.exports._resetForTests = () => {
+  prerenderMemo.clear();
+  missingEnvWarned = false;
+  missingUrlWarned = false;
+};

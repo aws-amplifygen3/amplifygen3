@@ -9,7 +9,7 @@ import { amplifyAdapter } from "@aws-amplifygen3/adapter-astro/integration";
 //     Cache-Control directive + the `x-amplify-cache-tags` header (setHeaders), and
 //   - routes both `cache.invalidate({ tags })` and `cache.invalidate({ path })`
 //     to the Amplify cache invalidation API (hard purge).
-// The E2E test points AMPLIFY_DP_BASE_URL at a stub data-plane endpoint so the
+// The E2E test points AMPLIFY_API_ENDPOINT at a stub data-plane endpoint so the
 // invalidation calls can be captured and asserted by the e2e tests.
 export default defineConfig({
   output: "server",

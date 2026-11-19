@@ -371,9 +371,31 @@ export function createSlashRedirect(
   trailingSlash: boolean,
 ): RouteConfiguration {
   if (trailingSlash) {
-    // Match path WITHOUT trailing slash, redirect to path WITH trailing slash
+    // The root has no unslashed form: "/" is already slashed. Only a basePath
+    // root has one (/docs -> /docs/). Without this, "/" matched its own
+    // redirect and was sent to "//".
+    if (routePath === "/") {
+      return {
+        source: `^${basePath}$`,
+        target: {
+          kind: "redirect",
+          statusCode: 308,
+          targetUri: `${basePath}/`,
+        },
+        fallback: { kind: "static" },
+      };
+    }
+    // Match path WITHOUT trailing slash, redirect to path WITH trailing slash.
+    // path-to-regexp ends the regex with an optional slash, "(?:\/$)?$"; strip
+    // it so /about/ does not match too and redirect to itself (as the native
+    // adapter's createSlashRedirect does).
+    const baseRegex = toRegex(routePath);
+    const optionalSlashSuffix = "(?:\\/$)?$";
+    const withoutSlash = baseRegex.endsWith(optionalSlashSuffix)
+      ? baseRegex.slice(0, -optionalSlashSuffix.length) + "$"
+      : baseRegex;
     return {
-      source: prependBasePath(basePath, toRegex(routePath)),
+      source: prependBasePath(basePath, withoutSlash),
       target: {
         kind: "redirect",
         statusCode: 308,

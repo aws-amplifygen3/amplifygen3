@@ -1,4 +1,5 @@
 import type { Builder } from "@sveltejs/kit";
+import { kitConfig } from "./kit_config.js";
 import fs from "fs-extra";
 import * as path from "path";
 import { validateStaticAssetSizes } from "./size_validator.js";
@@ -23,17 +24,15 @@ export class StaticAssetProcessor {
     // dead file that reads "location.href=/login" is still worth not shipping.
     // Only those stubs are removed: prerendered assets (sitemap.xml) and
     // dependencies (__data.json, fetched endpoints) are legitimate output.
-    const base = builder.config.kit.paths.base;
+    const kit = kitConfig(builder);
+    const base = kit.paths.base;
     for (const redirectPath of builder.prerendered.redirects.keys()) {
       const file = redirectStubFile(redirectPath, base);
       if (prerenderedFiles.has(file)) {
         fs.removeSync(path.join(this.staticDir, file));
       }
     }
-    this.publicAssetPaths = collectPublicAssetPaths(
-      clientFiles,
-      builder.config.kit.appDir,
-    );
+    this.publicAssetPaths = collectPublicAssetPaths(clientFiles, kit.appDir);
   }
 
   async validateSizes(): Promise<void> {

@@ -36,7 +36,13 @@ export const PUBLIC_DENY = [
     name: "API Gateway endpoint",
     pattern: /[a-z0-9]{10}\.execute-api\.[a-z0-9-]+\.amazonaws\.com/,
   },
-  { name: "AWS account id", pattern: /\b\d{12}\b/ },
+  // Any twelve-digit number, except the two ids AWS documentation reserves for
+  // examples (111122223333, 123456789012). The public tree's .gitleaks.toml
+  // allows the same two.
+  {
+    name: "AWS account id",
+    pattern: /\b(?!111122223333\b|123456789012\b)\d{12}\b/,
+  },
 ];
 
 /**

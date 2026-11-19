@@ -1,6 +1,6 @@
 {
   "@aws-amplifygen3/adapter-nextjs": {
-    "version": "0.1.13",
+    "version": "0.1.17",
     "inputs": [
       "node_modules/@ast-grep/napi-darwin-arm64@0.40.5",
       "node_modules/@ast-grep/napi-darwin-x64@0.40.5",
@@ -364,7 +364,7 @@
     ]
   },
   "@aws-amplifygen3/adapter-astro": {
-    "version": "0.1.10",
+    "version": "0.1.11",
     "inputs": [
       "node_modules/@isaacs/cliui/node_modules/ansi-regex@6.4.0",
       "node_modules/@isaacs/cliui/node_modules/strip-ansi@7.2.0",
@@ -509,7 +509,7 @@
     ]
   },
   "@aws-amplifygen3/adapter-sveltekit": {
-    "version": "0.1.8",
+    "version": "0.1.9",
     "inputs": [
       "node_modules/fast-deep-equal@3.1.3",
       "node_modules/fast-uri@3.1.9",
@@ -573,7 +573,7 @@
     ]
   },
   "@aws-amplifygen3/adapter-nodejs": {
-    "version": "0.1.8",
+    "version": "0.1.10",
     "inputs": [
       "node_modules/@isaacs/fs-minipass/node_modules/minipass@7.1.3",
       "node_modules/@isaacs/fs-minipass@4.0.1",

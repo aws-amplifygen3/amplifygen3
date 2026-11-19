@@ -161,6 +161,28 @@ describe("generateHostingManifest", () => {
     expect(manifest.routes[0].source).toBe("^/docs/_next/static/.*$");
   });
 
+  it("never redirects a server-rendered root / to // with trailingSlash", () => {
+    const base = createMinimalBuildContext();
+    for (const basePath of ["", "/docs"]) {
+      const ctx = createMinimalBuildContext({
+        config: { basePath, trailingSlash: true },
+        outputs: {
+          ...base.outputs,
+          appPages: [{ pathname: basePath || "/" } as any],
+        },
+      });
+      const redirects = generateHostingManifest(ctx).routes.filter(
+        (r) => r.target.kind === "redirect",
+      );
+      for (const r of redirects) {
+        expect(new RegExp(r.source).test(`${basePath}/`)).toBe(false);
+        expect((r.target as { targetUri: string }).targetUri).not.toMatch(
+          /\/\/$/,
+        );
+      }
+    }
+  });
+
   it("does not double-prepend basePath for literal-pathname routes", () => {
     // Real Next reports outputs.*.pathname WITH basePath baked in (/docs/faq).
     // The manifest must not prepend basePath again — the served URL is /docs/faq,
@@ -441,6 +463,50 @@ describe("generateHostingManifest", () => {
       runtime: "NodeJs-24.x",
       directory: "compute/middleware",
       entrypoint: "index.js",
+    });
+  });
+
+  it("keeps Next's trailing-slash redirects as edge rules with basePath + trailingSlash", () => {
+    // Verbatim from a Next 16.4 build with basePath "/docs" and trailingSlash:
+    // true. These run at the edge; the compute's copies are removed separately
+    // (stripTrailingSlashRedirectsFromCompute), so /docs must still reach /docs/.
+    const base = createMinimalBuildContext();
+    const ctx = createMinimalBuildContext({
+      config: { basePath: "/docs", trailingSlash: true },
+      routing: {
+        ...base.routing,
+        beforeMiddleware: [
+          {
+            source: "/docs",
+            sourceRegex: "^\\/docs$",
+            headers: { Location: "/docs/" },
+            status: 308,
+            priority: true,
+          },
+          {
+            source: "/:notfile((?!\\.well-known(?:/.*)?)(?:[^/]+/)*[^/\\.]+)",
+            sourceRegex:
+              "^(?:\\/((?!\\.well-known(?:\\/.*)?)(?:[^/]+\\/)*[^/\\.]+))$",
+            headers: { Location: "/$1/" },
+            status: 308,
+            priority: true,
+          },
+        ],
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+
+    const redirectFor = (path: string) =>
+      manifest.routes.find(
+        (r) => r.target.kind === "redirect" && new RegExp(r.source).test(path),
+      )?.target;
+    expect(redirectFor("/docs")).toMatchObject({
+      statusCode: 308,
+      targetUri: "/docs/",
+    });
+    expect(redirectFor("/docs/about")).toMatchObject({
+      statusCode: 308,
+      targetUri: "/$1/",
     });
   });
 

@@ -1,6 +1,7 @@
 import * as path from "path";
 import { writeFileSync } from "node:fs";
 import type { Builder } from "@sveltejs/kit";
+import { kitConfig } from "./kit_config.js";
 import {
   validateFilepaths,
   scanSourceForExternalSymlinks,
@@ -36,7 +37,7 @@ export async function runAdaptPipeline(
   // bundle, leaving no symlink for the output scan to catch. Detect it at the
   // source, before the copy happens.
   builder.log.minor("Validating source filepaths");
-  const assetsDir = builder.config.kit.files.assets;
+  const assetsDir = kitConfig(builder).files.assets;
   assertValidFilepaths(
     scanSourceForExternalSymlinks(appRoot, [path.resolve(appRoot, assetsDir)]),
     "[sveltekit]",

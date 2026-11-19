@@ -304,9 +304,7 @@ describe("classifyWorkload unsupported compute combinations", () => {
     );
     expect(result.message).toContain("Next.js's native API routes");
     expect(result.message).toContain("consolidate into one server");
-    expect(result.message).toContain(
-      "deploy the API as its own Amplify project",
-    );
+    expect(result.message).toContain("deploy the API as its own Amplify app");
     expectAllowedWording(result.message);
   });
 
@@ -334,9 +332,7 @@ describe("classifyWorkload unsupported compute combinations", () => {
     );
     expect(result.message).toContain("native API routes");
     expect(result.message).toContain("consolidate into one server");
-    expect(result.message).toContain(
-      "deploy the API as its own Amplify project",
-    );
+    expect(result.message).toContain("deploy the API as its own Amplify app");
     expectAllowedWording(result.message);
   });
 

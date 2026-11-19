@@ -1,5 +1,17 @@
 # @aws-amplifygen3/adapter-nodejs
 
+## 0.1.10
+
+### Patch Changes
+
+- The package installs one command, `adapter-nodejs`, and the usage text now names it; before, the usage text said `amplify-nodejs`, which was never installed. When the project's own `build` script runs the adapter (`"build": "… && adapter-nodejs build …"`), the adapter no longer runs that script a second time, so every step before it runs once.
+
+## 0.1.9
+
+### Patch Changes
+
+- The build error for more than one application server now says to deploy the API as its own Amplify app, instead of its own Amplify project.
+
 ## 0.1.8
 
 ### Patch Changes

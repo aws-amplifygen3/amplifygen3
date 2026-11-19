@@ -11,7 +11,7 @@ import { PackageScopeError } from "./infer-entrypoint.js";
 import { RoutePrefixError } from "./routes/static-with-api.js";
 import { StaticAssetsError } from "./static-assets.js";
 
-export const USAGE = `Usage: amplify-nodejs build [project-root] [options]
+export const USAGE = `Usage: adapter-nodejs build [project-root] [options]
 
 Builds and packages a Node.js server project into an Amplify deployment artifact.
 The project root defaults to the current working directory.

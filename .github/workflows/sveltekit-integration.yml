@@ -15,7 +15,8 @@ permissions:
   contents: read
 
 jobs:
-  integration:
+  # SvelteKit 2: the adapter is set in svelte.config.js.
+  kit2:
     uses: ./.github/workflows/_adapter-integration.yml
     with:
       adapter: sveltekit
@@ -24,4 +25,16 @@ jobs:
       output-test: sveltekit.mjs
       fixture-build-command: "build"
       fixture-install-flags: ""
-      artifact-name: sveltekit-amplify-output
+      artifact-name: sveltekit-kit2-amplify-output
+  # SvelteKit 3: no svelte.config.js; the adapter is passed to the sveltekit()
+  # Vite plugin.
+  kit3:
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: sveltekit
+      package-name: "@aws-amplifygen3/adapter-sveltekit"
+      fixture-dir: packages/sveltekit/test/fixtures/kit3-fixture
+      output-test: sveltekit.mjs
+      fixture-build-command: "build"
+      fixture-install-flags: ""
+      artifact-name: sveltekit-kit3-amplify-output

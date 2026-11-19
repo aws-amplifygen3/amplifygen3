@@ -40,7 +40,7 @@
  * uncached vs static assertions) plus
  * `packages/nextjs/test/opennext/e2e/isr-reset-cache.e2e.test.ts` (mock data-plane
  * server recording requests + responding 202, emulator spawned with
- * AMPLIFY_DP_BASE_URL / identity env vars).
+ * AMPLIFY_API_ENDPOINT / identity env vars).
  *
  */
 import { spawn, type ChildProcess } from "node:child_process";
@@ -81,18 +81,18 @@ const EXPECTED_PATH_TAG = `astro-path:${CACHED_ROUTE}`;
 const AMPLIFY_CACHE_TAGS_HEADER = "x-amplify-cache-tags";
 const CACHE_TAG_PATTERN = /^[a-zA-Z0-9_.:=~/+@!$&()*-]+$/;
 
-// Data-plane API path the provider POSTs to (relative to AMPLIFY_DP_BASE_URL).
+// Data-plane API path the provider POSTs to (relative to AMPLIFY_API_ENDPOINT).
 // Both cache.invalidate({ tags }) and cache.invalidate({ path }) map to a hard
-// ResetCache call. With AMPLIFY_DP_BASE_URL=http://127.0.0.1:<mock>/test the mock
+// ResetCache call. With AMPLIFY_API_ENDPOINT=http://127.0.0.1:<mock>/test the mock
 // server records requests at /test/runtime/reset-cache.
 const RESET_CACHE_PATH = "/runtime/reset-cache";
 
 // Deployment identity passed to the emulator; the provider echoes these into
 // every data-plane invalidation request body.
 const IDENTITY = {
-  AMPLIFY_PROJECT_NAME: "test-project",
+  AMPLIFY_APP_NAME: "test-project",
   AMPLIFY_ENVIRONMENT_NAME: "main",
-  AMPLIFY_CP_DEPLOYMENT_ID: "dep-test-123",
+  AMPLIFY_DEPLOYMENT_ID: "dep-test-123",
 } as const;
 
 const INVALIDATE_TAGS = ["products", "product:1"];
@@ -305,7 +305,7 @@ describe.skipIf(!process.env.TEST_E2E)("Astro Cache Provider E2E Tests", () => {
         stdio: "pipe",
         env: {
           ...process.env,
-          AMPLIFY_DP_BASE_URL: `http://127.0.0.1:${mockPort}/test`,
+          AMPLIFY_API_ENDPOINT: `http://127.0.0.1:${mockPort}/test`,
           ...IDENTITY,
         },
       },
@@ -440,9 +440,9 @@ describe.skipIf(!process.env.TEST_E2E)("Astro Cache Provider E2E Tests", () => {
         expect(cacheTags).toContain(tag);
       }
 
-      expect(body.AppName).toBe(IDENTITY.AMPLIFY_PROJECT_NAME);
+      expect(body.AppName).toBe(IDENTITY.AMPLIFY_APP_NAME);
       expect(body.EnvironmentName).toBe(IDENTITY.AMPLIFY_ENVIRONMENT_NAME);
-      expect(body.DeploymentId).toBe(IDENTITY.AMPLIFY_CP_DEPLOYMENT_ID);
+      expect(body.DeploymentId).toBe(IDENTITY.AMPLIFY_DEPLOYMENT_ID);
     });
 
     it("maps cache.invalidate({ path }) to a ResetCache POST carrying the deployment identity", async () => {
@@ -462,9 +462,9 @@ describe.skipIf(!process.env.TEST_E2E)("Astro Cache Provider E2E Tests", () => {
       const body = request.body ?? {};
       expect(body.CacheTags).toEqual([INVALIDATE_PATH_EXPECTED_TAG]);
 
-      expect(body.AppName).toBe(IDENTITY.AMPLIFY_PROJECT_NAME);
+      expect(body.AppName).toBe(IDENTITY.AMPLIFY_APP_NAME);
       expect(body.EnvironmentName).toBe(IDENTITY.AMPLIFY_ENVIRONMENT_NAME);
-      expect(body.DeploymentId).toBe(IDENTITY.AMPLIFY_CP_DEPLOYMENT_ID);
+      expect(body.DeploymentId).toBe(IDENTITY.AMPLIFY_DEPLOYMENT_ID);
     });
   });
 });

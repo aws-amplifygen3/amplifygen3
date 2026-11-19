@@ -62,6 +62,32 @@ const MAX_BUILD_DEPTH = 4;
  * True when this project's build script is already running under an outer
  * adapter invocation, which will package the project once the script exits.
  */
+/**
+ * True when the adapter was started by this project's own `build` script, for
+ * example `"build": "node gen.mjs && adapter-nodejs build"`. That script is
+ * already running, so running it again would repeat every step before the
+ * adapter. npm, pnpm and yarn set `npm_lifecycle_event` to the script name and
+ * `npm_package_json` to the package.json whose script it is; requiring that
+ * path to be this project's keeps a monorepo root `build` that builds another
+ * package from skipping that package's own build.
+ */
+export function invokedFromOwnBuildScript(
+  projectRoot: string,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (env.npm_lifecycle_event !== "build" || !env.npm_package_json) {
+    return false;
+  }
+  try {
+    return (
+      realpathSync(env.npm_package_json) ===
+      realpathSync(path.join(projectRoot, "package.json"))
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function isProjectBuildInFlight(projectRoot: string): boolean {
   return activeBuildProjects().has(canonicalProjectKey(projectRoot));
 }

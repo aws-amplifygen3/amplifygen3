@@ -1,5 +1,11 @@
 # @aws-amplifygen3/adapter-astro
 
+## 0.1.11
+
+### Patch Changes
+
+- The cache handlers read the deployment identity and API location from the platform environment variables `AMPLIFY_APP_NAME`, `AMPLIFY_ENVIRONMENT_NAME`, `AMPLIFY_DEPLOYMENT_ID` and, where set, `AMPLIFY_API_ENDPOINT`. The previous names (`AMPLIFY_PROJECT_NAME`, `AMPLIFY_CP_DEPLOYMENT_ID`, `AMPLIFY_DP_BASE_URL`) are no longer read. The cache invalidation endpoint is `https://amplifygen3.<AWS_REGION>.api.aws` unless `AMPLIFY_API_ENDPOINT` overrides it. The Astro cache provider's runtime option `dpBaseUrl` is renamed `apiEndpoint`; the adapter never set it, so only a project that wires `cache.provider` by hand is affected.
+
 ## 0.1.10
 
 ### Patch Changes

@@ -51,9 +51,9 @@ describe("Amplify Cache Handler", () => {
   });
 
   describe("get() - prerendered shell of a partially prerendered page", () => {
-    // Next asks the incremental cache for a PPR page's shell on every request
-    // and resumes from `meta.postponed`. The handler reads the files Next's
-    // own file-system cache would read, from <serverDistDir>/app.
+    // Only build-only shells are served: the route-level fallback
+    // (`ctx.isFallback`) and template keys that still name unresolved params.
+    // Concrete per-URL keys miss so Next renders them per request.
     let serverDistDir: string;
     let appDir: string;
 
@@ -87,21 +87,22 @@ describe("Amplify Cache Handler", () => {
     });
 
     const ppr = { kind: "APP_PAGE", isRoutePPREnabled: true };
+    const fb = { ...ppr, isFallback: true };
 
-    it("returns the shell with its postponed state, headers, status and cacheControl", async () => {
-      await writePrerender("/blog/hello", {
+    it("returns the fallback shell pinned fresh with its postponed state and status", async () => {
+      await writePrerender("/blog/[slug]", {
         ".html": "<html>shell</html>",
         ".meta": {
           status: 200,
-          headers: { "x-next-cache-tags": "_N_T_/blog/hello" },
+          headers: { "x-next-cache-tags": "_N_T_/blog/hello", "x-build": "1" },
           postponed: '{"t":"data"}',
-          cacheControl: { revalidate: false, expire: undefined },
+          cacheControl: { revalidate: 300, expire: 86400 },
           routeCacheLastModified: 1700000000000,
         },
         ".rsc": "rsc-should-not-be-read-when-postponed",
       });
 
-      const entry = await handler.get("/blog/hello", ppr);
+      const entry = await handler.get("/blog/[slug]", fb);
       expect(entry).not.toBeNull();
       expect(entry.lastModified).toBe(1700000000000);
       expect(entry.cacheControl).toEqual({ revalidate: false });
@@ -110,10 +111,123 @@ describe("Amplify Cache Handler", () => {
         html: "<html>shell</html>",
         postponed: '{"t":"data"}',
         status: 200,
-        headers: { "x-next-cache-tags": "_N_T_/blog/hello" },
       });
-      // A postponed page has no complete RSC payload; Next does not read it.
+      expect(entry.value.headers).toEqual({ "x-build": "1" });
       expect(entry.value.rscData).toBeUndefined();
+    });
+
+    it("returns null for a concrete per-URL key even when a prerender exists", async () => {
+      await writePrerender("/blog/hello", {
+        ".html": "<html>shell</html>",
+        ".meta": { status: 200, headers: {}, postponed: "{}" },
+      });
+      expect(await handler.get("/blog/hello", ppr)).toBeNull();
+    });
+
+    describe("after revalidateTag", () => {
+      // The data-plane call is stubbed out; what is under test is the
+      // handler's own copy of the shell.
+      const shellMeta = (tags: string) => ({
+        status: 200,
+        headers: { "x-next-cache-tags": tags },
+        postponed: '{"t":"data"}',
+        routeCacheLastModified: 1700000000000,
+      });
+      const regenerated = (stamp: string) => ({
+        kind: "APP_PAGE",
+        html: `<html>${stamp}</html>`,
+        postponed: '{"t":"data"}',
+        headers: { "x-next-cache-tags": "_N_T_/blog/hello,posts" },
+        status: 200,
+      });
+      const setCtx = {
+        ...ppr,
+        cacheControl: { revalidate: 3600, expire: 86400 },
+      };
+
+      beforeEach(() => {
+        // The handler keeps revalidation state for the life of the process;
+        // each test starts from none so none depends on the one before it.
+        CacheHandler._resetForTests();
+        process.env.AMPLIFY_APP_NAME = "p";
+        process.env.AMPLIFY_ENVIRONMENT_NAME = "e";
+        process.env.AMPLIFY_DEPLOYMENT_ID = "d";
+        process.env.AMPLIFY_API_ENDPOINT = "https://dp.example.test/x";
+        vi.spyOn(https, "request").mockImplementation(((
+          _opts: unknown,
+          _reqOpts: unknown,
+          cb: (res: EventEmitter) => void,
+        ) => {
+          const res = new EventEmitter() as EventEmitter & {
+            statusCode: number;
+          };
+          res.statusCode = 202;
+          const req = new EventEmitter() as EventEmitter & {
+            write: () => void;
+            end: () => void;
+            setTimeout: () => void;
+            destroy: () => void;
+          };
+          req.write = () => {};
+          req.setTimeout = () => {};
+          req.destroy = () => {};
+          req.end = () => {
+            cb(res);
+            res.emit("end");
+          };
+          return req;
+        }) as never);
+      });
+
+      afterEach(() => {
+        delete process.env.AMPLIFY_APP_NAME;
+        delete process.env.AMPLIFY_ENVIRONMENT_NAME;
+        delete process.env.AMPLIFY_DEPLOYMENT_ID;
+        delete process.env.AMPLIFY_API_ENDPOINT;
+      });
+
+      it("serves the build-time fallback shell unchanged", async () => {
+        await writePrerender("/blog/[slug]", {
+          ".html": "<html>build</html>",
+          ".meta": shellMeta("_N_T_/blog/hello,posts"),
+        });
+        expect((await handler.get("/blog/[slug]", fb)).value.html).toBe(
+          "<html>build</html>",
+        );
+
+        await handler.revalidateTag(["posts"], { expire: 0 });
+        await handler.revalidateTag("posts", "max" as never);
+        await handler.revalidateTag(["_N_T_/blog/hello"], { expire: 0 });
+
+        const entry = await handler.get("/blog/[slug]", fb);
+        expect(entry).not.toBeNull();
+        expect(entry.value.html).toBe("<html>build</html>");
+        expect(entry.cacheControl).toEqual({ revalidate: false });
+      });
+
+      it("strips the tags header so Next's tag staleness cannot retire the shell", async () => {
+        await writePrerender("/blog/[slug]", {
+          ".html": "<html>build</html>",
+          ".meta": shellMeta("_N_T_/blog/hello,posts"),
+        });
+        const entry = await handler.get("/blog/[slug]", fb);
+        expect(entry.value.headers["x-next-cache-tags"]).toBeUndefined();
+      });
+
+      it("does not keep a shell handed to set()", async () => {
+        await writePrerender("/blog/[slug]", {
+          ".html": "<html>build</html>",
+          ".meta": shellMeta("_N_T_/blog/hello,posts"),
+        });
+        await handler.get("/blog/[slug]", fb);
+        await handler.set("/blog/[slug]", regenerated("fresh"), {
+          ...setCtx,
+          isFallback: true,
+        });
+        expect((await handler.get("/blog/[slug]", fb)).value.html).toBe(
+          "<html>build</html>",
+        );
+      });
     });
 
     it("reads a shell stored under Next 16.4's scoped route-cache key", async () => {
@@ -130,7 +244,7 @@ describe("Amplify Cache Handler", () => {
         JSON.stringify({ status: 200, headers: {}, postponed: '{"t":"x"}' }),
       );
 
-      const entry = await handler.get(scoped, ppr);
+      const entry = await handler.get(scoped, fb);
       expect(entry).not.toBeNull();
       expect(entry.value).toMatchObject({
         html: "<html>scoped shell</html>",
@@ -146,17 +260,17 @@ describe("Amplify Cache Handler", () => {
         path.join(serverDistDir, `${rootKey.slice(1)}.meta`),
         JSON.stringify({ status: 200, headers: {}, postponed: "p" }),
       );
-      const root = await handler.get(rootKey, ppr);
+      const root = await handler.get(rootKey, fb);
       expect(root.value.html).toBe("<html>root</html>");
     });
 
-    it("reads the RSC payload when the page did not postpone", async () => {
-      await writePrerender("/about", {
+    it("reads the RSC payload when a template-key page did not postpone", async () => {
+      await writePrerender("/about/[id]", {
         ".html": "<html>full</html>",
         ".meta": { status: 200, headers: {} },
         ".rsc": "rsc-bytes",
       });
-      const entry = await handler.get("/about", ppr);
+      const entry = await handler.get("/about/[id]", ppr);
       expect(entry.value.postponed).toBeUndefined();
       expect(entry.value.rscData.toString()).toBe("rsc-bytes");
     });
@@ -185,7 +299,7 @@ describe("Amplify Cache Handler", () => {
       await fsp.mkdir(segDir, { recursive: true });
       await fsp.writeFile(path.join(segDir, "_tree.segment.rsc"), "tree");
       // /_index is listed but missing: treated as dynamic, not an error.
-      const entry = await handler.get("/docs", ppr);
+      const entry = await handler.get("/docs", fb);
       expect([...entry.value.segmentData.keys()]).toEqual(["/_tree"]);
       expect(entry.value.segmentData.get("/_tree").toString()).toBe("tree");
     });
@@ -195,17 +309,18 @@ describe("Amplify Cache Handler", () => {
         ".html": "<html>root</html>",
         ".meta": { status: 200, headers: {}, postponed: "{}" },
       });
-      const entry = await handler.get("/", ppr);
+      const entry = await handler.get("/", fb);
       expect(entry.value.html).toBe("<html>root</html>");
     });
 
-    it("stays a miss without a prerender on disk (a dynamic PPR route)", async () => {
+    it("stays a miss without a prerender on disk", async () => {
+      expect(await handler.get("/blog/[slug]", fb)).toBeNull();
       expect(await handler.get("/blog/[slug]", ppr)).toBeNull();
     });
 
     it("stays a miss when the meta sidecar is missing", async () => {
       await writePrerender("/half", { ".html": "<html>half</html>" });
-      expect(await handler.get("/half", ppr)).toBeNull();
+      expect(await handler.get("/half", fb)).toBeNull();
     });
 
     it("stays a miss for the same key when the route is not PPR-enabled", async () => {
@@ -213,11 +328,17 @@ describe("Amplify Cache Handler", () => {
         ".html": "<html>shell</html>",
         ".meta": { status: 200, headers: {}, postponed: "{}" },
       });
-      expect(await handler.get("/blog/hello", { kind: "APP_PAGE" })).toBeNull();
+      expect(
+        await handler.get("/blog/hello", {
+          kind: "APP_PAGE",
+          isFallback: true,
+        }),
+      ).toBeNull();
       expect(
         await handler.get("/blog/hello", {
           kind: "APP_ROUTE",
           isRoutePPREnabled: true,
+          isFallback: true,
         }),
       ).toBeNull();
     });
@@ -225,7 +346,7 @@ describe("Amplify Cache Handler", () => {
     it("refuses a key that escapes the app directory", async () => {
       await fsp.writeFile(path.join(serverDistDir, "secret.html"), "x");
       await fsp.writeFile(path.join(serverDistDir, "secret.meta"), "{}");
-      expect(await handler.get("/../secret", ppr)).toBeNull();
+      expect(await handler.get("/../secret", fb)).toBeNull();
     });
 
     it("reads a key once and serves later lookups from memory", async () => {
@@ -233,50 +354,41 @@ describe("Amplify Cache Handler", () => {
         ".html": "<html>v1</html>",
         ".meta": { status: 200, headers: {}, postponed: "{}" },
       });
-      const first = await handler.get("/memo", ppr);
+      const first = await handler.get("/memo", fb);
       expect(first.value.html).toBe("<html>v1</html>");
       // Build output never changes within a deployment; a rewrite here stands
       // in for "disk is not consulted again".
       await fsp.writeFile(path.join(appDir, "memo.html"), "<html>v2</html>");
-      const second = await handler.get("/memo", ppr);
+      const second = await handler.get("/memo", fb);
       expect(second.value.html).toBe("<html>v1</html>");
       expect(second).toBe(first);
     });
 
     it("memoizes the fallback-shell and full variants separately", async () => {
-      await writePrerender("/variants", {
+      await writePrerender("/variants/[v]", {
         ".html": "<html>v</html>",
         ".meta": { status: 200, headers: {} },
         ".rsc": "rsc",
       });
-      const fallback = await handler.get("/variants", {
-        ...ppr,
-        isFallback: true,
-      });
-      const full = await handler.get("/variants", ppr);
+      const fallback = await handler.get("/variants/[v]", fb);
+      const full = await handler.get("/variants/[v]", ppr);
       expect(fallback.value.rscData).toBeUndefined();
       expect(full.value.rscData.toString()).toBe("rsc");
     });
 
-    it("does not memoize a miss, so the memo stays bounded by the prerendered set", async () => {
-      // A dynamic PPR route's key is the concrete request path; keeping misses
-      // would add an entry per distinct path requested.
-      for (let i = 0; i < 50; i++) {
-        expect(await handler.get(`/blog/missing-${i}`, ppr)).toBeNull();
-      }
-      // The same key read again still consults disk (a later prerender is
-      // found), which is what "not memoized" means here.
-      await writePrerender("/blog/missing-7", {
+    it("does not memoize a miss", async () => {
+      expect(await handler.get("/p/[id]", fb)).toBeNull();
+      await writePrerender("/p/[id]", {
         ".html": "<html>now here</html>",
         ".meta": { status: 200, headers: {}, postponed: "{}" },
       });
-      const entry = await handler.get("/blog/missing-7", ppr);
+      const entry = await handler.get("/p/[id]", fb);
       expect(entry.value.html).toBe("<html>now here</html>");
     });
 
     it("stays a miss when the handler has no serverDistDir", async () => {
       const bare = new CacheHandler();
-      expect(await bare.get("/blog/hello", ppr)).toBeNull();
+      expect(await bare.get("/blog/[slug]", fb)).toBeNull();
     });
   });
 
@@ -553,19 +665,18 @@ describe("Amplify Cache Handler - revalidateTag()", () => {
   let handler: InstanceType<typeof CacheHandler>;
 
   const DEPLOYMENT_ENV = {
-    AMPLIFY_PROJECT_NAME: "my-project",
+    AMPLIFY_APP_NAME: "my-project",
     AMPLIFY_ENVIRONMENT_NAME: "main",
-    AMPLIFY_CP_DEPLOYMENT_ID: "dep123",
+    AMPLIFY_DEPLOYMENT_ID: "dep123",
   };
 
   function setDeploymentEnv() {
-    process.env.AMPLIFY_PROJECT_NAME = DEPLOYMENT_ENV.AMPLIFY_PROJECT_NAME;
+    process.env.AMPLIFY_APP_NAME = DEPLOYMENT_ENV.AMPLIFY_APP_NAME;
     process.env.AMPLIFY_ENVIRONMENT_NAME =
       DEPLOYMENT_ENV.AMPLIFY_ENVIRONMENT_NAME;
-    process.env.AMPLIFY_CP_DEPLOYMENT_ID =
-      DEPLOYMENT_ENV.AMPLIFY_CP_DEPLOYMENT_ID;
+    process.env.AMPLIFY_DEPLOYMENT_ID = DEPLOYMENT_ENV.AMPLIFY_DEPLOYMENT_ID;
     // Required since the handler fails closed without an explicit endpoint.
-    process.env.AMPLIFY_DP_BASE_URL =
+    process.env.AMPLIFY_API_ENDPOINT =
       "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
   }
 
@@ -601,22 +712,21 @@ describe("Amplify Cache Handler - revalidateTag()", () => {
   }
 
   beforeEach(() => {
+    CacheHandler._resetForTests();
     handler = new CacheHandler();
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    delete process.env.AMPLIFY_PROJECT_NAME;
+    delete process.env.AMPLIFY_APP_NAME;
     delete process.env.AMPLIFY_ENVIRONMENT_NAME;
-    delete process.env.AMPLIFY_CP_DEPLOYMENT_ID;
-    delete process.env.AMPLIFY_DP_BASE_URL;
+    delete process.env.AMPLIFY_DEPLOYMENT_ID;
+    delete process.env.AMPLIFY_API_ENDPOINT;
     delete process.env.AWS_ACCESS_KEY_ID;
     delete process.env.AWS_SECRET_ACCESS_KEY;
     delete process.env.AWS_SESSION_TOKEN;
     delete process.env.AWS_REGION;
-    delete process.env.AMPLIFY_DP_REGION;
-    delete process.env.AMPLIFY_DP_STAGE;
   });
 
   describe("request construction", () => {
@@ -808,9 +918,9 @@ describe("Amplify Cache Handler - revalidateTag()", () => {
       }
     });
 
-    it("targets the AMPLIFY_DP_BASE_URL host when provided", async () => {
+    it("targets the AMPLIFY_API_ENDPOINT host when provided", async () => {
       setDeploymentEnv();
-      process.env.AMPLIFY_DP_BASE_URL =
+      process.env.AMPLIFY_API_ENDPOINT =
         "https://abc123.execute-api.eu-west-1.amazonaws.com/prod";
       const { requestSpy } = mockSuccessfulRequest();
 
@@ -821,9 +931,9 @@ describe("Amplify Cache Handler - revalidateTag()", () => {
       expect(url.pathname).toBe("/prod/runtime/start-cache-revalidation");
     });
 
-    it("fails closed (no request, one warning) when AMPLIFY_DP_BASE_URL is not set", async () => {
+    it("fails closed (no request, one warning) when AMPLIFY_API_ENDPOINT is not set", async () => {
       setDeploymentEnv();
-      delete process.env.AMPLIFY_DP_BASE_URL;
+      delete process.env.AMPLIFY_API_ENDPOINT;
       const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
       const { requestSpy } = mockSuccessfulRequest();
 
@@ -833,14 +943,14 @@ describe("Amplify Cache Handler - revalidateTag()", () => {
       expect(requestSpy).not.toHaveBeenCalled();
       expect(
         warnSpy.mock.calls.filter(([msg]) =>
-          String(msg).includes("AMPLIFY_DP_BASE_URL"),
+          String(msg).includes("AMPLIFY_API_ENDPOINT"),
         ),
       ).toHaveLength(1);
     });
 
-    it("constructs the standard regional endpoint when AMPLIFY_DP_BASE_URL is not set", async () => {
+    it("constructs the standard regional endpoint when AMPLIFY_API_ENDPOINT is not set", async () => {
       setDeploymentEnv();
-      delete process.env.AMPLIFY_DP_BASE_URL;
+      delete process.env.AMPLIFY_API_ENDPOINT;
       process.env.AWS_REGION = "eu-north-1";
       const { requestSpy } = mockSuccessfulRequest();
 
@@ -853,42 +963,6 @@ describe("Amplify Cache Handler - revalidateTag()", () => {
       const [url] = requestSpy.mock.calls[0] as [URL, any];
       expect(url.host).toBe("amplifygen3.eu-north-1.api.aws");
       expect(url.pathname).toBe("/runtime/reset-cache");
-    });
-
-    it("constructs the stage-suffixed endpoint when AMPLIFY_DP_STAGE is set", async () => {
-      setDeploymentEnv();
-      delete process.env.AMPLIFY_DP_BASE_URL;
-      process.env.AWS_REGION = "us-east-1";
-      process.env.AMPLIFY_DP_STAGE = "staging";
-      const { requestSpy } = mockSuccessfulRequest();
-
-      try {
-        await handler.revalidateTag("my-tag");
-      } finally {
-        delete process.env.AWS_REGION;
-        delete process.env.AMPLIFY_DP_STAGE;
-      }
-
-      const [url] = requestSpy.mock.calls[0] as [URL, any];
-      expect(url.host).toBe("amplifygen3-staging.us-east-1.api.aws");
-    });
-
-    it("prefers AMPLIFY_DP_REGION over AWS_REGION for endpoint construction", async () => {
-      setDeploymentEnv();
-      delete process.env.AMPLIFY_DP_BASE_URL;
-      process.env.AWS_REGION = "us-east-1";
-      process.env.AMPLIFY_DP_REGION = "ap-southeast-2";
-      const { requestSpy } = mockSuccessfulRequest();
-
-      try {
-        await handler.revalidateTag("my-tag");
-      } finally {
-        delete process.env.AWS_REGION;
-        delete process.env.AMPLIFY_DP_REGION;
-      }
-
-      const [url] = requestSpy.mock.calls[0] as [URL, any];
-      expect(url.host).toBe("amplifygen3.ap-southeast-2.api.aws");
     });
   });
 
@@ -992,9 +1066,9 @@ describe("Amplify Cache Handler - revalidateTag()", () => {
 
   describe("missing deployment env values", () => {
     it("skips the API call and warns when deployment env values are absent", async () => {
-      delete process.env.AMPLIFY_PROJECT_NAME;
+      delete process.env.AMPLIFY_APP_NAME;
       delete process.env.AMPLIFY_ENVIRONMENT_NAME;
-      delete process.env.AMPLIFY_CP_DEPLOYMENT_ID;
+      delete process.env.AMPLIFY_DEPLOYMENT_ID;
       const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
       const requestSpy = vi.spyOn(https, "request");
 
@@ -1006,9 +1080,9 @@ describe("Amplify Cache Handler - revalidateTag()", () => {
     });
 
     it("skips the API call when only some deployment env values are present", async () => {
-      process.env.AMPLIFY_PROJECT_NAME = "my-project";
+      process.env.AMPLIFY_APP_NAME = "my-project";
       delete process.env.AMPLIFY_ENVIRONMENT_NAME;
-      delete process.env.AMPLIFY_CP_DEPLOYMENT_ID;
+      delete process.env.AMPLIFY_DEPLOYMENT_ID;
       vi.spyOn(console, "warn").mockImplementation(() => {});
       const requestSpy = vi.spyOn(https, "request");
 
@@ -1017,9 +1091,9 @@ describe("Amplify Cache Handler - revalidateTag()", () => {
     });
 
     it("hardPurgeTags skips the POST when required env vars are absent", async () => {
-      delete process.env.AMPLIFY_PROJECT_NAME;
+      delete process.env.AMPLIFY_APP_NAME;
       delete process.env.AMPLIFY_ENVIRONMENT_NAME;
-      delete process.env.AMPLIFY_CP_DEPLOYMENT_ID;
+      delete process.env.AMPLIFY_DEPLOYMENT_ID;
       vi.spyOn(console, "warn").mockImplementation(() => {});
       const requestSpy = vi.spyOn(https, "request");
 
@@ -1066,7 +1140,7 @@ describe("Amplify Cache Handler - revalidateTag()", () => {
 
     it("signs with the region extracted from the endpoint host", async () => {
       setDeploymentEnv();
-      process.env.AMPLIFY_DP_BASE_URL =
+      process.env.AMPLIFY_API_ENDPOINT =
         "https://abc123.execute-api.eu-west-1.amazonaws.com/test";
       process.env.AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE";
       process.env.AWS_SECRET_ACCESS_KEY =
@@ -1081,11 +1155,11 @@ describe("Amplify Cache Handler - revalidateTag()", () => {
       );
     });
 
-    it("prefers AMPLIFY_DP_REGION over the region embedded in the endpoint host", async () => {
+    it("signs with the region embedded in the endpoint host, not AWS_REGION", async () => {
       setDeploymentEnv();
-      process.env.AMPLIFY_DP_BASE_URL =
+      process.env.AMPLIFY_API_ENDPOINT =
         "https://abc123.execute-api.eu-west-1.amazonaws.com/test";
-      process.env.AMPLIFY_DP_REGION = "eu-central-1";
+      process.env.AWS_REGION = "eu-central-1";
       process.env.AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE";
       process.env.AWS_SECRET_ACCESS_KEY =
         "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
@@ -1094,52 +1168,62 @@ describe("Amplify Cache Handler - revalidateTag()", () => {
       try {
         await handler.revalidateTag("my-tag");
       } finally {
-        delete process.env.AMPLIFY_DP_REGION;
+        delete process.env.AWS_REGION;
       }
 
       const [, opts] = requestSpy.mock.calls[0] as [URL, any];
       expect(opts.headers["Authorization"]).toContain(
-        "/eu-central-1/amplifygen3/aws4_request",
+        "/eu-west-1/amplifygen3/aws4_request",
       );
     });
   });
 });
 
-describe("buildDpEndpoint drift guard", () => {
-  // The endpoint-construction function is duplicated across the Next.js and
-  // OpenNext handlers because the .cjs files are copied into customer output
-  // and cannot share a module until the bundling seam lands. This guard fails
-  // the build if the two copies drift.
-  it("is byte-identical between the Next.js and OpenNext handlers", async () => {
-    const extract = (src: string, from: string): string => {
-      const match = src.match(
-        /function buildDpEndpoint\(region, stage\) \{[\s\S]*?\n\}/,
+describe("platform env helpers drift guard", () => {
+  // The endpoint / region / identity resolution functions are duplicated across
+  // the Next.js and OpenNext handlers because the .cjs files are copied into
+  // customer output and cannot share a module until the bundling seam lands.
+  // This guard fails the build if any of the copies drift.
+  const SHARED_HELPERS = [
+    "buildApiEndpoint",
+    "resolveRegion",
+    "resolveApiBaseUrl",
+    "resolveDeploymentIdentity",
+  ];
+
+  it.each(SHARED_HELPERS)(
+    "%s is byte-identical between the Next.js and OpenNext handlers",
+    async (name) => {
+      const extract = (src: string, from: string): string => {
+        const match = src.match(
+          new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`),
+        );
+        expect(match, `${name} not found in ${from}`).not.toBeNull();
+        return (match as RegExpMatchArray)[0];
+      };
+      const testDir = path.dirname(fileURLToPath(import.meta.url));
+      const here = path.join(
+        testDir,
+        "..",
+        "src",
+        "runtime",
+        "amplify-cache-handler.cjs",
       );
-      expect(match, `buildDpEndpoint not found in ${from}`).not.toBeNull();
-      return (match as RegExpMatchArray)[0];
-    };
-    const testDir = path.dirname(fileURLToPath(import.meta.url));
-    const here = path.join(
-      testDir,
-      "..",
-      "src",
-      "runtime",
-      "amplify-cache-handler.cjs",
-    );
-    const sibling = path.join(
-      testDir,
-      "..",
-      "src",
-      "opennext",
-      "runtime",
-      "isr-cache-handler.cjs",
-    );
-    const [a, b] = await Promise.all([
-      fsp.readFile(here, "utf-8"),
-      fsp.readFile(sibling, "utf-8"),
-    ]);
-    expect(extract(a, "nextjs")).toBe(extract(b, "opennext"));
-  });
+      const sibling = path.join(
+        testDir,
+        "..",
+        "src",
+        "opennext",
+        "runtime",
+        "isr-cache-handler.cjs",
+      );
+      const [a, b] = await Promise.all([
+        fsp.readFile(here, "utf-8"),
+        fsp.readFile(sibling, "utf-8"),
+      ]);
+      expect(extract(a, "nextjs")).toBe(extract(b, "opennext"));
+    },
+  );
 });
 
 describe("set() - route handler stale-while-revalidate", () => {

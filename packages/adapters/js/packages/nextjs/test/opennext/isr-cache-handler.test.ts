@@ -29,21 +29,20 @@ describe("ISR Cache Handler Methods", () => {
   let handler: InstanceType<typeof CacheHandler>;
 
   beforeEach(() => {
+    CacheHandler._resetForTests();
     handler = new CacheHandler();
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
-    delete process.env.AMPLIFY_PROJECT_NAME;
+    delete process.env.AMPLIFY_APP_NAME;
     delete process.env.AMPLIFY_ENVIRONMENT_NAME;
-    delete process.env.AMPLIFY_CP_DEPLOYMENT_ID;
-    delete process.env.AMPLIFY_DP_BASE_URL;
+    delete process.env.AMPLIFY_DEPLOYMENT_ID;
+    delete process.env.AMPLIFY_API_ENDPOINT;
     delete process.env.AWS_ACCESS_KEY_ID;
     delete process.env.AWS_SECRET_ACCESS_KEY;
     delete process.env.AWS_SESSION_TOKEN;
     delete process.env.AWS_REGION;
-    delete process.env.AMPLIFY_DP_REGION;
-    delete process.env.AMPLIFY_DP_STAGE;
   });
 
   describe("get()", () => {
@@ -239,10 +238,10 @@ describe("ISR Cache Handler Methods", () => {
 
   describe("revalidateTag()", () => {
     it("sends POST to correct endpoint with correct payload", async () => {
-      process.env.AMPLIFY_PROJECT_NAME = "my-project";
+      process.env.AMPLIFY_APP_NAME = "my-project";
       process.env.AMPLIFY_ENVIRONMENT_NAME = "main";
-      process.env.AMPLIFY_CP_DEPLOYMENT_ID = "dep123";
-      process.env.AMPLIFY_DP_BASE_URL =
+      process.env.AMPLIFY_DEPLOYMENT_ID = "dep123";
+      process.env.AMPLIFY_API_ENDPOINT =
         "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
 
       const mockRes = new EventEmitter() as any;
@@ -286,10 +285,10 @@ describe("ISR Cache Handler Methods", () => {
       // ResetCache rejects an empty CacheTags array with a 400. Next can call
       // revalidateTag with no usable tags, so hardPurgeTags must skip the call
       // entirely rather than fire a doomed request. (regression guard)
-      process.env.AMPLIFY_PROJECT_NAME = "my-project";
+      process.env.AMPLIFY_APP_NAME = "my-project";
       process.env.AMPLIFY_ENVIRONMENT_NAME = "main";
-      process.env.AMPLIFY_CP_DEPLOYMENT_ID = "dep123";
-      process.env.AMPLIFY_DP_BASE_URL =
+      process.env.AMPLIFY_DEPLOYMENT_ID = "dep123";
+      process.env.AMPLIFY_API_ENDPOINT =
         "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
 
       const requestSpy = vi.spyOn(https, "request");
@@ -300,10 +299,10 @@ describe("ISR Cache Handler Methods", () => {
     });
 
     it("does not send a purge request when all tags are dropped by the charset filter", async () => {
-      process.env.AMPLIFY_PROJECT_NAME = "my-project";
+      process.env.AMPLIFY_APP_NAME = "my-project";
       process.env.AMPLIFY_ENVIRONMENT_NAME = "main";
-      process.env.AMPLIFY_CP_DEPLOYMENT_ID = "dep123";
-      process.env.AMPLIFY_DP_BASE_URL =
+      process.env.AMPLIFY_DEPLOYMENT_ID = "dep123";
+      process.env.AMPLIFY_API_ENDPOINT =
         "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
 
       const requestSpy = vi.spyOn(https, "request");
@@ -316,10 +315,10 @@ describe("ISR Cache Handler Methods", () => {
     });
 
     it("does not send a purge request for empty-string / nullish tag input", async () => {
-      process.env.AMPLIFY_PROJECT_NAME = "my-project";
+      process.env.AMPLIFY_APP_NAME = "my-project";
       process.env.AMPLIFY_ENVIRONMENT_NAME = "main";
-      process.env.AMPLIFY_CP_DEPLOYMENT_ID = "dep123";
-      process.env.AMPLIFY_DP_BASE_URL =
+      process.env.AMPLIFY_DEPLOYMENT_ID = "dep123";
+      process.env.AMPLIFY_API_ENDPOINT =
         "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
 
       const requestSpy = vi.spyOn(https, "request");
@@ -331,10 +330,10 @@ describe("ISR Cache Handler Methods", () => {
     });
 
     it("handles array of tags", async () => {
-      process.env.AMPLIFY_PROJECT_NAME = "my-project";
+      process.env.AMPLIFY_APP_NAME = "my-project";
       process.env.AMPLIFY_ENVIRONMENT_NAME = "main";
-      process.env.AMPLIFY_CP_DEPLOYMENT_ID = "dep123";
-      process.env.AMPLIFY_DP_BASE_URL =
+      process.env.AMPLIFY_DEPLOYMENT_ID = "dep123";
+      process.env.AMPLIFY_API_ENDPOINT =
         "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
 
       const mockRes = new EventEmitter() as any;
@@ -370,10 +369,10 @@ describe("ISR Cache Handler Methods", () => {
     });
 
     it("sends purge request with identifiers and cacheTags in the body", async () => {
-      process.env.AMPLIFY_PROJECT_NAME = "my-project";
+      process.env.AMPLIFY_APP_NAME = "my-project";
       process.env.AMPLIFY_ENVIRONMENT_NAME = "main";
-      process.env.AMPLIFY_CP_DEPLOYMENT_ID = "dep123";
-      process.env.AMPLIFY_DP_BASE_URL =
+      process.env.AMPLIFY_DEPLOYMENT_ID = "dep123";
+      process.env.AMPLIFY_API_ENDPOINT =
         "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
 
       const mockRes = new EventEmitter() as any;
@@ -408,10 +407,10 @@ describe("ISR Cache Handler Methods", () => {
     });
 
     it("handles API errors gracefully (no throw)", async () => {
-      process.env.AMPLIFY_PROJECT_NAME = "my-project";
+      process.env.AMPLIFY_APP_NAME = "my-project";
       process.env.AMPLIFY_ENVIRONMENT_NAME = "main";
-      process.env.AMPLIFY_CP_DEPLOYMENT_ID = "dep123";
-      process.env.AMPLIFY_DP_BASE_URL =
+      process.env.AMPLIFY_DEPLOYMENT_ID = "dep123";
+      process.env.AMPLIFY_API_ENDPOINT =
         "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
       const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -444,10 +443,10 @@ describe("ISR Cache Handler Methods", () => {
     });
 
     it("handles network errors gracefully (no throw)", async () => {
-      process.env.AMPLIFY_PROJECT_NAME = "my-project";
+      process.env.AMPLIFY_APP_NAME = "my-project";
       process.env.AMPLIFY_ENVIRONMENT_NAME = "main";
-      process.env.AMPLIFY_CP_DEPLOYMENT_ID = "dep123";
-      process.env.AMPLIFY_DP_BASE_URL =
+      process.env.AMPLIFY_DEPLOYMENT_ID = "dep123";
+      process.env.AMPLIFY_API_ENDPOINT =
         "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
       const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -469,10 +468,10 @@ describe("ISR Cache Handler Methods", () => {
     });
 
     it("handles request timeout gracefully (no throw)", async () => {
-      process.env.AMPLIFY_PROJECT_NAME = "my-project";
+      process.env.AMPLIFY_APP_NAME = "my-project";
       process.env.AMPLIFY_ENVIRONMENT_NAME = "main";
-      process.env.AMPLIFY_CP_DEPLOYMENT_ID = "dep123";
-      process.env.AMPLIFY_DP_BASE_URL =
+      process.env.AMPLIFY_DEPLOYMENT_ID = "dep123";
+      process.env.AMPLIFY_API_ENDPOINT =
         "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
       const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -504,9 +503,9 @@ describe("ISR Cache Handler Methods", () => {
     });
 
     it("handles missing env vars gracefully", async () => {
-      delete process.env.AMPLIFY_PROJECT_NAME;
+      delete process.env.AMPLIFY_APP_NAME;
       delete process.env.AMPLIFY_ENVIRONMENT_NAME;
-      delete process.env.AMPLIFY_CP_DEPLOYMENT_ID;
+      delete process.env.AMPLIFY_DEPLOYMENT_ID;
       const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
       await expect(handler.revalidateTag("tag")).resolves.toBeUndefined();
@@ -515,11 +514,11 @@ describe("ISR Cache Handler Methods", () => {
       );
     });
 
-    it("fails closed (no request) when AMPLIFY_DP_BASE_URL is not set", async () => {
-      process.env.AMPLIFY_PROJECT_NAME = "my-project";
+    it("fails closed (no request) when AMPLIFY_API_ENDPOINT is not set", async () => {
+      process.env.AMPLIFY_APP_NAME = "my-project";
       process.env.AMPLIFY_ENVIRONMENT_NAME = "main";
-      process.env.AMPLIFY_CP_DEPLOYMENT_ID = "dep123";
-      delete process.env.AMPLIFY_DP_BASE_URL;
+      process.env.AMPLIFY_DEPLOYMENT_ID = "dep123";
+      delete process.env.AMPLIFY_API_ENDPOINT;
       vi.spyOn(console, "warn").mockImplementation(() => {});
       const requestSpy = vi.spyOn(https, "request");
 
@@ -528,11 +527,11 @@ describe("ISR Cache Handler Methods", () => {
       expect(requestSpy).not.toHaveBeenCalled();
     });
 
-    it("constructs the standard regional endpoint when AMPLIFY_DP_BASE_URL is not set", async () => {
-      process.env.AMPLIFY_PROJECT_NAME = "my-project";
+    it("constructs the standard regional endpoint when AMPLIFY_API_ENDPOINT is not set", async () => {
+      process.env.AMPLIFY_APP_NAME = "my-project";
       process.env.AMPLIFY_ENVIRONMENT_NAME = "main";
-      process.env.AMPLIFY_CP_DEPLOYMENT_ID = "dep123";
-      delete process.env.AMPLIFY_DP_BASE_URL;
+      process.env.AMPLIFY_DEPLOYMENT_ID = "dep123";
+      delete process.env.AMPLIFY_API_ENDPOINT;
       process.env.AWS_REGION = "eu-north-1";
 
       const mockRes = new EventEmitter() as any;
@@ -560,43 +559,11 @@ describe("ISR Cache Handler Methods", () => {
       expect((url as URL).pathname).toBe("/runtime/reset-cache");
     });
 
-    it("constructs the stage-suffixed endpoint when AMPLIFY_DP_STAGE is set", async () => {
-      process.env.AMPLIFY_PROJECT_NAME = "my-project";
-      process.env.AMPLIFY_ENVIRONMENT_NAME = "main";
-      process.env.AMPLIFY_CP_DEPLOYMENT_ID = "dep123";
-      delete process.env.AMPLIFY_DP_BASE_URL;
-      process.env.AWS_REGION = "us-east-1";
-      process.env.AMPLIFY_DP_STAGE = "staging";
-
-      const mockRes = new EventEmitter() as any;
-      mockRes.statusCode = 202;
-      mockRes.resume = vi.fn();
-      const mockReq = new EventEmitter() as any;
-      mockReq.write = vi.fn();
-      mockReq.end = vi.fn();
-      mockReq.setTimeout = vi.fn();
-      mockReq.destroy = vi.fn();
-      const requestSpy = vi
-        .spyOn(https, "request")
-        .mockImplementation((_url: any, _opts: any, cb: any) => {
-          process.nextTick(() => {
-            cb(mockRes);
-            process.nextTick(() => mockRes.emit("end"));
-          });
-          return mockReq;
-        });
-
-      await handler.revalidateTag("my-tag");
-
-      const [url] = requestSpy.mock.calls[0];
-      expect((url as URL).host).toBe("amplifygen3-staging.us-east-1.api.aws");
-    });
-
     it("includes SigV4 Authorization header when AWS credentials are present", async () => {
-      process.env.AMPLIFY_PROJECT_NAME = "my-project";
+      process.env.AMPLIFY_APP_NAME = "my-project";
       process.env.AMPLIFY_ENVIRONMENT_NAME = "main";
-      process.env.AMPLIFY_CP_DEPLOYMENT_ID = "dep123";
-      process.env.AMPLIFY_DP_BASE_URL =
+      process.env.AMPLIFY_DEPLOYMENT_ID = "dep123";
+      process.env.AMPLIFY_API_ENDPOINT =
         "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
       process.env.AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE";
       process.env.AWS_SECRET_ACCESS_KEY =
@@ -637,10 +604,10 @@ describe("ISR Cache Handler Methods", () => {
     });
 
     it("sends request without Authorization when AWS credentials are missing", async () => {
-      process.env.AMPLIFY_PROJECT_NAME = "my-project";
+      process.env.AMPLIFY_APP_NAME = "my-project";
       process.env.AMPLIFY_ENVIRONMENT_NAME = "main";
-      process.env.AMPLIFY_CP_DEPLOYMENT_ID = "dep123";
-      process.env.AMPLIFY_DP_BASE_URL =
+      process.env.AMPLIFY_DEPLOYMENT_ID = "dep123";
+      process.env.AMPLIFY_API_ENDPOINT =
         "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
       delete process.env.AWS_ACCESS_KEY_ID;
       delete process.env.AWS_SECRET_ACCESS_KEY;
@@ -673,10 +640,10 @@ describe("ISR Cache Handler Methods", () => {
     });
 
     it("signs with correct region extracted from endpoint URL", async () => {
-      process.env.AMPLIFY_PROJECT_NAME = "my-project";
+      process.env.AMPLIFY_APP_NAME = "my-project";
       process.env.AMPLIFY_ENVIRONMENT_NAME = "main";
-      process.env.AMPLIFY_CP_DEPLOYMENT_ID = "dep123";
-      process.env.AMPLIFY_DP_BASE_URL =
+      process.env.AMPLIFY_DEPLOYMENT_ID = "dep123";
+      process.env.AMPLIFY_API_ENDPOINT =
         "https://abc123.execute-api.eu-west-1.amazonaws.com/test";
       process.env.AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE";
       process.env.AWS_SECRET_ACCESS_KEY =
@@ -711,10 +678,10 @@ describe("ISR Cache Handler Methods", () => {
     });
 
     it("sanitizes tags through the shared sanitizer before purging", async () => {
-      process.env.AMPLIFY_PROJECT_NAME = "my-project";
+      process.env.AMPLIFY_APP_NAME = "my-project";
       process.env.AMPLIFY_ENVIRONMENT_NAME = "main";
-      process.env.AMPLIFY_CP_DEPLOYMENT_ID = "dep123";
-      process.env.AMPLIFY_DP_BASE_URL =
+      process.env.AMPLIFY_DEPLOYMENT_ID = "dep123";
+      process.env.AMPLIFY_API_ENDPOINT =
         "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
 
       const mockRes = new EventEmitter() as any;
@@ -756,10 +723,10 @@ describe("ISR Cache Handler Methods", () => {
     });
 
     it("hardPurgeTags signs, posts, and sanitizes the tags", async () => {
-      process.env.AMPLIFY_PROJECT_NAME = "my-project";
+      process.env.AMPLIFY_APP_NAME = "my-project";
       process.env.AMPLIFY_ENVIRONMENT_NAME = "main";
-      process.env.AMPLIFY_CP_DEPLOYMENT_ID = "dep123";
-      process.env.AMPLIFY_DP_BASE_URL =
+      process.env.AMPLIFY_DEPLOYMENT_ID = "dep123";
+      process.env.AMPLIFY_API_ENDPOINT =
         "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
       process.env.AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE";
       process.env.AWS_SECRET_ACCESS_KEY =
@@ -801,9 +768,9 @@ describe("ISR Cache Handler Methods", () => {
     });
 
     it("hardPurgeTags skips the POST when required env vars are absent", async () => {
-      delete process.env.AMPLIFY_PROJECT_NAME;
+      delete process.env.AMPLIFY_APP_NAME;
       delete process.env.AMPLIFY_ENVIRONMENT_NAME;
-      delete process.env.AMPLIFY_CP_DEPLOYMENT_ID;
+      delete process.env.AMPLIFY_DEPLOYMENT_ID;
 
       const requestSpy = vi.spyOn(https, "request");
 

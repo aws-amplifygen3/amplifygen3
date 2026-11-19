@@ -224,11 +224,11 @@ describe("invalidate", () => {
   let ORIGINAL_ENV: NodeJS.ProcessEnv;
 
   function setDeploymentEnv() {
-    process.env.AMPLIFY_PROJECT_NAME = "my-project";
+    process.env.AMPLIFY_APP_NAME = "my-project";
     process.env.AMPLIFY_ENVIRONMENT_NAME = "main";
-    process.env.AMPLIFY_CP_DEPLOYMENT_ID = "dep123";
+    process.env.AMPLIFY_DEPLOYMENT_ID = "dep123";
     // Required since the provider fails closed without an explicit endpoint.
-    process.env.AMPLIFY_DP_BASE_URL =
+    process.env.AMPLIFY_API_ENDPOINT =
       "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
   }
 
@@ -266,16 +266,14 @@ describe("invalidate", () => {
   beforeEach(() => {
     ORIGINAL_ENV = { ...process.env };
     vi.restoreAllMocks();
-    delete process.env.AMPLIFY_PROJECT_NAME;
+    delete process.env.AMPLIFY_APP_NAME;
     delete process.env.AMPLIFY_ENVIRONMENT_NAME;
-    delete process.env.AMPLIFY_CP_DEPLOYMENT_ID;
-    delete process.env.AMPLIFY_DP_BASE_URL;
+    delete process.env.AMPLIFY_DEPLOYMENT_ID;
+    delete process.env.AMPLIFY_API_ENDPOINT;
     delete process.env.AWS_ACCESS_KEY_ID;
     delete process.env.AWS_SECRET_ACCESS_KEY;
     delete process.env.AWS_SESSION_TOKEN;
     delete process.env.AWS_REGION;
-    delete process.env.AMPLIFY_DP_REGION;
-    delete process.env.AMPLIFY_DP_STAGE;
   });
 
   afterEach(() => {
@@ -283,9 +281,9 @@ describe("invalidate", () => {
     process.env = ORIGINAL_ENV;
   });
 
-  it("fails closed (no request, one warning) when AMPLIFY_DP_BASE_URL is not set", async () => {
+  it("fails closed (no request, one warning) when AMPLIFY_API_ENDPOINT is not set", async () => {
     setDeploymentEnv();
-    delete process.env.AMPLIFY_DP_BASE_URL;
+    delete process.env.AMPLIFY_API_ENDPOINT;
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { requestSpy } = mockSuccessfulRequest();
 
@@ -294,14 +292,14 @@ describe("invalidate", () => {
     expect(requestSpy).not.toHaveBeenCalled();
     expect(
       warnSpy.mock.calls.some(([msg]) =>
-        String(msg).includes("AMPLIFY_DP_BASE_URL"),
+        String(msg).includes("AMPLIFY_API_ENDPOINT"),
       ),
     ).toBe(true);
   });
 
-  it("constructs the standard regional endpoint when AMPLIFY_DP_BASE_URL is not set", async () => {
+  it("constructs the standard regional endpoint when AMPLIFY_API_ENDPOINT is not set", async () => {
     setDeploymentEnv();
-    delete process.env.AMPLIFY_DP_BASE_URL;
+    delete process.env.AMPLIFY_API_ENDPOINT;
     process.env.AWS_REGION = "eu-north-1";
     const { requestSpy } = mockSuccessfulRequest();
 
@@ -314,24 +312,6 @@ describe("invalidate", () => {
     const [url] = requestSpy.mock.calls[0] as [URL, any];
     expect(url.host).toBe("amplifygen3.eu-north-1.api.aws");
     expect(url.pathname).toBe("/runtime/reset-cache");
-  });
-
-  it("constructs the stage-suffixed endpoint when AMPLIFY_DP_STAGE is set", async () => {
-    setDeploymentEnv();
-    delete process.env.AMPLIFY_DP_BASE_URL;
-    process.env.AWS_REGION = "us-east-1";
-    process.env.AMPLIFY_DP_STAGE = "staging";
-    const { requestSpy } = mockSuccessfulRequest();
-
-    try {
-      await provider.invalidate({ tags: ["t"] });
-    } finally {
-      delete process.env.AWS_REGION;
-      delete process.env.AMPLIFY_DP_STAGE;
-    }
-
-    const [url] = requestSpy.mock.calls[0] as [URL, any];
-    expect(url.host).toBe("amplifygen3-staging.us-east-1.api.aws");
   });
 
   it("POSTs to ResetCache for { tags } with identity fields", async () => {

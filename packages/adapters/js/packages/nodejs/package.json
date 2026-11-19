@@ -1,6 +1,6 @@
 {
   "name": "@aws-amplifygen3/adapter-nodejs",
-  "version": "0.1.8",
+  "version": "0.1.10",
   "description": "Amplify hosting adapter that packages a Node.js HTTP server into a deployment artifact",
   "keywords": [
     "aws",
@@ -26,7 +26,9 @@
   "engines": {
     "node": ">=22"
   },
-  "bin": "./dist/bundle/cli.mjs",
+  "bin": {
+    "adapter-nodejs": "./dist/bundle/cli.mjs"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": "./dist/index.js",

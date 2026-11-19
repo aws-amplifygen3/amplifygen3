@@ -25,10 +25,10 @@ const SUPPORTED_VERSION = "16.2.0";
 
 afterEach(() => {
   vi.restoreAllMocks();
-  delete process.env.AMPLIFY_PROJECT_NAME;
+  delete process.env.AMPLIFY_APP_NAME;
   delete process.env.AMPLIFY_ENVIRONMENT_NAME;
-  delete process.env.AMPLIFY_CP_DEPLOYMENT_ID;
-  delete process.env.AMPLIFY_DP_BASE_URL;
+  delete process.env.AMPLIFY_DEPLOYMENT_ID;
+  delete process.env.AMPLIFY_API_ENDPOINT;
   delete process.env.AWS_ACCESS_KEY_ID;
   delete process.env.AWS_SECRET_ACCESS_KEY;
   delete process.env.AWS_SESSION_TOKEN;
@@ -471,10 +471,10 @@ describe("StartCacheRevalidation request construction", () => {
   for (const tagsInput of tagInputs) {
     for (const env of envs) {
       it(`POSTs sanitized tags and deployment fields for ${JSON.stringify(tagsInput)} / ${env.project}`, async () => {
-        process.env.AMPLIFY_PROJECT_NAME = env.project;
+        process.env.AMPLIFY_APP_NAME = env.project;
         process.env.AMPLIFY_ENVIRONMENT_NAME = env.environment;
-        process.env.AMPLIFY_CP_DEPLOYMENT_ID = env.deployment;
-        process.env.AMPLIFY_DP_BASE_URL =
+        process.env.AMPLIFY_DEPLOYMENT_ID = env.deployment;
+        process.env.AMPLIFY_API_ENDPOINT =
           "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
 
         const mockReq = new EventEmitter() as any;
@@ -565,10 +565,10 @@ describe("invalidation routing and ExpirationPeriodSeconds from durations", () =
 
   for (const { durations, mode, expected } of cases) {
     it(`routes durations ${JSON.stringify(durations)} to ${mode} with ExpirationPeriodSeconds ${expected}`, async () => {
-      process.env.AMPLIFY_PROJECT_NAME = "p";
+      process.env.AMPLIFY_APP_NAME = "p";
       process.env.AMPLIFY_ENVIRONMENT_NAME = "e";
-      process.env.AMPLIFY_CP_DEPLOYMENT_ID = "d";
-      process.env.AMPLIFY_DP_BASE_URL =
+      process.env.AMPLIFY_DEPLOYMENT_ID = "d";
+      process.env.AMPLIFY_API_ENDPOINT =
         "https://test-dp.execute-api.us-east-1.amazonaws.com/test";
 
       const mockReq = new EventEmitter() as any;

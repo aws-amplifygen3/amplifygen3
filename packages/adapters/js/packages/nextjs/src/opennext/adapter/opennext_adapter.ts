@@ -24,6 +24,7 @@ import {
   disableResponseCompression,
   injectIsrCacheHandler,
 } from "./compute_generator.js";
+import { stripTrailingSlashRedirectsFromCompute } from "../../trailing-slash-redirects.js";
 import {
   readBasePath,
   readRequiredServerConfig,
@@ -123,8 +124,9 @@ export async function createAmplifyBundle(options: buildHelper.BuildOptions) {
     validateComputeBundleSize(computeDest);
   });
 
-  await runStage("compute", () => {
+  await runStage("compute", async () => {
     clearMiddlewareManifest(computePackagePath);
+    await stripTrailingSlashRedirectsFromCompute(computePackagePath);
     disableResponseCompression(computePackagePath, options.nextVersion);
     injectIsrCacheHandler(
       computePackagePath,

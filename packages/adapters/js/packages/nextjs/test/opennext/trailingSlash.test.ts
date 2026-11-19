@@ -17,6 +17,7 @@ import {
   toTrailingSlashRegex,
   toRegex,
 } from "../../src/opennext/createAmplifyBundle.js";
+import { createSlashRedirect } from "../../src/opennext/adapter/route_transformer.js";
 import { makeMockOptions } from "./helpers/mock-options.js";
 import { setupManifestMocks } from "./helpers/setup-manifest-mocks.js";
 
@@ -308,6 +309,8 @@ describe("Property tests - manifest route generation invariants", () => {
           const re = new RegExp(redirect.source);
           if (trailingSlash) {
             expect(re.test(`${basePath}${rp}`)).toBe(true);
+            // The slashed form must not match, or it redirects to itself.
+            expect(re.test(`${basePath}${rp}/`)).toBe(false);
           } else {
             expect(re.test(`${basePath}${rp}/`)).toBe(true);
             expect(re.test(`${basePath}${rp}`)).toBe(false);
@@ -568,4 +571,20 @@ describe("Property 8: Trailing slash non-interference", () => {
       expect(configRedirectIdx).toBeLessThan(appSlashRedirectIdx);
     },
   );
+});
+
+describe("createSlashRedirect for the root path with trailingSlash", () => {
+  it("never redirects / (to //)", () => {
+    const r = createSlashRedirect("/", "", true);
+    expect(new RegExp(r.source).test("/")).toBe(false);
+    expect((r.target as { targetUri: string }).targetUri).not.toBe("//");
+  });
+
+  it("redirects a bare basePath to basePath/", () => {
+    const r = createSlashRedirect("/", "/docs", true);
+    const re = new RegExp(r.source);
+    expect(re.test("/docs")).toBe(true);
+    expect(re.test("/docs/")).toBe(false);
+    expect((r.target as { targetUri: string }).targetUri).toBe("/docs/");
+  });
 });

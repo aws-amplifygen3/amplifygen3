@@ -28,6 +28,7 @@ import {
   generateMiddlewareCompute,
   stripMiddlewareFromCompute,
 } from "./compute-generator.js";
+import { stripTrailingSlashRedirectsFromCompute } from "./trailing-slash-redirects.js";
 import {
   validateComputeBundleSize,
   validateStaticAssetSizes,
@@ -585,6 +586,9 @@ const adapter = {
       log("Middleware compute generated.");
       await stripMiddlewareFromCompute(computeAppDir);
     }
+
+    // Stage 3a: the edge owns the trailing-slash redirect, not the compute.
+    await stripTrailingSlashRedirectsFromCompute(computeAppDir);
 
     // Stage 3b: position is load-bearing. After Stage 2b (which rewrites
     // server.cjs) so the exact entrypoint that ships is what gets validated, and
