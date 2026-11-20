@@ -51,7 +51,7 @@
   },
   "optionalDependencies": {
     "@rollup/rollup-linux-x64-gnu": "^4.0.0",
-    "@rollup/rollup-linux-arm64-gnu": "^4.0.0",
+    "@rollup/rollup-linux-arm64-gnu": "^4.68.5",
     "@ast-grep/napi-linux-x64-gnu": "0.40.5",
     "@ast-grep/napi-linux-arm64-gnu": "0.40.5"
   },
