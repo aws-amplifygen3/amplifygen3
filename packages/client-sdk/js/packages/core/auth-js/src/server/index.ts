@@ -602,7 +602,14 @@ export interface ServerAdmin {
     userId: string
     data: Record<string, unknown>
   }): Promise<{ data: { user: AdminUser | null }; error: AuthError | null }>
-  /** Deletes a user. `POST /auth/admin/remove-user`. */
+  /**
+   * Deletes a user, with their sessions and sign-in accounts. `POST /auth/admin/remove-user`.
+   *
+   * When one of your tables still references the user through a foreign key with no ON DELETE
+   * action, the backend deletes nothing and returns `error` with status `409` and code
+   * `USER_HAS_DEPENDENT_ROWS`, naming the table. Delete or reassign those rows, or declare the
+   * foreign key with `on delete cascade` or `on delete set null`, then delete the user again.
+   */
   deleteUser(params: {
     userId: string
   }): Promise<{ data: { success: boolean }; error: AuthError | null }>
@@ -796,10 +803,13 @@ export function createServerAdmin(options: ServerAdminOptions): ServerAdmin {
         (typeof parsed === 'string' && parsed
           ? parsed
           : `admin request failed (${response.status})`)
+      // The auth server's admin routes answer a caller-actionable refusal with a `code`, such as
+      // remove-user's 409 `USER_HAS_DEPENDENT_ROWS`; pass it through so callers can branch on it.
+      const code = (parsed as { code?: unknown } | null)?.code
       throw new AuthError(
         message,
         response.status,
-        undefined,
+        typeof code === 'string' && code ? code : undefined,
         undefined,
         response.headers.get('x-request-id') || undefined
       )
