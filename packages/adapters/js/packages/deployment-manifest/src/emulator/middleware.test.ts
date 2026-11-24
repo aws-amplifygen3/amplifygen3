@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { MiddlewareConfig } from "../types.js";
 import {
   applyRequestModifications,
+  applyResponseHeaderOps,
   decodeOutcome,
   matchesMiddleware,
 } from "./middleware.js";
@@ -79,6 +80,158 @@ describe("matchesMiddleware", () => {
     };
     expect(matchesMiddleware(bad, fakeReq("/x"))).toBe(false);
   });
+
+  describe("router-style has/missing patterns", () => {
+    const anchored: MiddlewareConfig = {
+      computeName: "middleware",
+      includeBody: false,
+      matcher: [
+        {
+          source: "^/.*$",
+          has: [
+            {
+              headers: { "^x-ver$": "^v(\\d+)$" },
+              query: { "^mw$": "^(?:1)$" },
+            },
+          ],
+        },
+      ],
+    };
+
+    it.each([
+      { name: "full match", url: "/p?mw=1", ver: "v12", expected: true },
+      { name: "value suffix", url: "/p?mw=1", ver: "v12x", expected: false },
+      { name: "query suffix", url: "/p?mw=1+", ver: "v12", expected: false },
+      { name: "missing query", url: "/p", ver: "v12", expected: false },
+    ])("has: $name", ({ url, ver, expected }) => {
+      expect(matchesMiddleware(anchored, fakeReq(url, { "x-ver": ver }))).toBe(
+        expected,
+      );
+    });
+
+    it("a missing entry with two keys rejects when either key matches", () => {
+      const config: MiddlewareConfig = {
+        computeName: "middleware",
+        includeBody: false,
+        matcher: [
+          {
+            source: "^/.*$",
+            missing: [{ headers: { "^x-a$": ".+", "^x-b$": ".+" } }],
+          },
+        ],
+      };
+      expect(matchesMiddleware(config, fakeReq("/p", { "x-a": "1" }))).toBe(
+        false,
+      );
+      expect(matchesMiddleware(config, fakeReq("/p", { "x-c": "1" }))).toBe(
+        true,
+      );
+    });
+
+    it("a missing entry with a header key and a query key rejects when only the query key matches", () => {
+      const config: MiddlewareConfig = {
+        computeName: "middleware",
+        includeBody: false,
+        matcher: [
+          {
+            source: "^/.*$",
+            missing: [{ headers: { "^x-a$": ".+" }, query: { "^q$": ".+" } }],
+          },
+        ],
+      };
+
+      expect(matchesMiddleware(config, fakeReq("/p?q=1"))).toBe(false);
+      expect(matchesMiddleware(config, fakeReq("/p"))).toBe(true);
+    });
+
+    it("treats a pattern JS cannot compile as not matching", () => {
+      const config: MiddlewareConfig = {
+        computeName: "middleware",
+        includeBody: false,
+        matcher: [
+          {
+            source: "^/.*$",
+            has: [{ headers: { "^x-a$": "(" } }],
+          },
+          {
+            source: "^/other$",
+            missing: [{ headers: { "^x-a$": "(" } }],
+          },
+        ],
+      };
+
+      expect(matchesMiddleware(config, fakeReq("/p", { "x-a": "1" }))).toBe(
+        false,
+      );
+      expect(matchesMiddleware(config, fakeReq("/other", { "x-a": "1" }))).toBe(
+        true,
+      );
+    });
+
+    it("matches each repeated header line on its own", () => {
+      const config: MiddlewareConfig = {
+        computeName: "middleware",
+        includeBody: false,
+        matcher: [
+          {
+            source: "^/.*$",
+            has: [{ headers: { "^x-mode$": "^(?:open)$" } }],
+          },
+        ],
+      };
+      const req = {
+        url: "/p",
+        method: "GET",
+        headers: { "x-mode": "closed, open" },
+        headersDistinct: { "x-mode": ["closed", "open"] },
+      } as unknown as IncomingMessage;
+
+      expect(matchesMiddleware(config, req)).toBe(true);
+    });
+
+    it("missing a cookie pattern keyed on the lowercase cookie header", () => {
+      const missingCookie: MiddlewareConfig = {
+        computeName: "middleware",
+        includeBody: false,
+        matcher: [
+          {
+            source: "^/.*$",
+            missing: [
+              { headers: { "^cookie$": "(?:^|;\\s*)gate=on\\s*(?:;|$)" } },
+            ],
+          },
+        ],
+      };
+      expect(
+        matchesMiddleware(missingCookie, fakeReq("/p", { cookie: "gate=on" })),
+      ).toBe(false);
+      expect(
+        matchesMiddleware(missingCookie, fakeReq("/p", { cookie: "a=1" })),
+      ).toBe(true);
+    });
+
+    it("reads a (?i) prefix as a case-insensitive flag", () => {
+      const hostOnly: MiddlewareConfig = {
+        computeName: "middleware",
+        includeBody: false,
+        matcher: [
+          {
+            source: "^/.*$",
+            has: [{ headers: { "^host$": "(?i)^example\\.com(?::\\d+)?$" } }],
+          },
+        ],
+      };
+      expect(
+        matchesMiddleware(
+          hostOnly,
+          fakeReq("/p", { host: "Example.COM:3000" }),
+        ),
+      ).toBe(true);
+      expect(
+        matchesMiddleware(hostOnly, fakeReq("/p", { host: "example.org" })),
+      ).toBe(false);
+    });
+  });
 });
 
 describe("decodeOutcome", () => {
@@ -131,6 +284,26 @@ describe("decodeOutcome", () => {
     });
   });
 
+  it("decodes set directives on both sides", () => {
+    const outcome = decodeOutcome(
+      {
+        statusCode: 200,
+        headers: {
+          "x-amplify-middleware-result": "modifiedRequest",
+          "x-amplify-middleware-req-0-header-set-x-auth": "injected",
+          "x-amplify-middleware-res-1-header-set-x-proxy": "hit",
+        },
+      },
+      Buffer.from(""),
+    );
+    expect(outcome).toMatchObject({
+      requestHeaderOps: [
+        { seq: 0, op: "set", name: "x-auth", value: "injected" },
+      ],
+      responseHeaderOps: [{ seq: 1, op: "set", name: "x-proxy", value: "hit" }],
+    });
+  });
+
   it("treats unmodifiedRequest and a missing result header as passthrough", () => {
     expect(
       decodeOutcome(
@@ -165,5 +338,53 @@ describe("applyRequestModifications", () => {
     expect(req.url).toBe("/weather/reykjavik");
     expect(req.method).toBe("POST");
     expect(req.headers).toEqual({ host: "h", "x-auth": "injected" });
+  });
+
+  it("deletes a header through set-to-empty then remove", () => {
+    const outcome = decodeOutcome(
+      {
+        statusCode: 200,
+        headers: {
+          "x-amplify-middleware-result": "modifiedRequest",
+          "x-amplify-middleware-req-1-header-remove-x-drop": "",
+          "x-amplify-middleware-req-0-header-set-x-drop": "",
+        },
+      },
+      Buffer.from(""),
+    );
+    if (outcome.kind !== "modifiedRequest") {
+      throw new Error("expected modifiedRequest");
+    }
+    const req = fakeReq("/x", { "x-drop": "1", "x-keep": "2" });
+    applyRequestModifications(req, outcome);
+    expect(req.headers).toEqual({ "x-keep": "2" });
+  });
+
+  it("replaces an existing header value on set", () => {
+    const req = fakeReq("/x", { "x-auth": "from-client" });
+    applyRequestModifications(req, {
+      kind: "modifiedRequest",
+      requestHeaderOps: [
+        { seq: 0, op: "set", name: "x-auth", value: "from-mw" },
+      ],
+      responseHeaderOps: [],
+    });
+    expect(req.headers["x-auth"]).toBe("from-mw");
+  });
+});
+
+describe("applyResponseHeaderOps", () => {
+  it("replaces the origin's value on set", () => {
+    const values = new Map<string, string>([["vary", "origin"]]);
+    const res = {
+      getHeader: (name: string) => values.get(name.toLowerCase()),
+      setHeader: (name: string, value: string) =>
+        values.set(name.toLowerCase(), value),
+      removeHeader: (name: string) => values.delete(name.toLowerCase()),
+    } as unknown as ServerResponse;
+    applyResponseHeaderOps(res, [
+      { seq: 0, op: "set", name: "vary", value: "accept" },
+    ]);
+    expect(values.get("vary")).toBe("accept");
   });
 });

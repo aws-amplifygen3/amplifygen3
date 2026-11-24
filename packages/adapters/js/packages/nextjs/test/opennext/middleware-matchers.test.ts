@@ -9,6 +9,7 @@ import {
   readMiddlewareManifest,
   toFancyRegex,
   transformConditions,
+  transformConditionEntries,
   transformMiddlewareMatchers,
 } from "../../src/opennext/createAmplifyBundle.js";
 import type { MiddlewareManifest } from "../../src/opennext/createAmplifyBundle.js";
@@ -95,64 +96,155 @@ describe("toFancyRegex", () => {
 
 describe("transformConditions", () => {
   it("returns empty object for empty conditions array", () => {
-    const result = transformConditions([]);
-    expect(result).toEqual({});
+    expect(transformConditions([])).toEqual({});
   });
 
-  it("maps header condition with value", () => {
-    const result = transformConditions([
-      { type: "header", key: "x-feature", value: "beta" },
-    ]);
-    expect(result).toEqual({ headers: { "x-feature": "beta" } });
+  it("defaults host to an anchored non-empty pattern when value is missing", () => {
+    const result = transformConditions([{ type: "host", key: "host" }]);
+    expect(result.headers).toEqual({ "^host$": "(?i)^.+(?::\\d+)?$" });
   });
 
-  it("maps query condition with value", () => {
+  const search = (pattern: string, text: string) =>
+    pattern.startsWith("(?i)")
+      ? new RegExp(pattern.slice(4), "i").test(text)
+      : new RegExp(pattern).test(text);
+
+  it("lowercases and anchors header names so the router's lowercase names match", () => {
     const result = transformConditions([
-      { type: "query", key: "utm", value: "campaign" },
+      { type: "header", key: "X-Custom", value: "foo" },
     ]);
-    expect(result).toEqual({ query: { utm: "campaign" } });
+
+    expect(result.headers).toEqual({ "^x-custom$": "^foo$" });
+    expect(result.query).toBeUndefined();
   });
 
-  it("maps single cookie to Cookie header pattern", () => {
-    const result = transformConditions([
-      { type: "cookie", key: "session", value: "abc" },
-    ]);
-    expect(result.headers!["Cookie"]).toBe("(?:^|;\\s*)session=(?:abc)(?:;|$)");
+  it("maps header without value to an anchored non-empty pattern", () => {
+    const result = transformConditions([{ type: "header", key: "x-present" }]);
+    const pattern = result.headers!["^x-present$"];
+
+    expect(search(pattern, "1")).toBe(true);
+    expect(search(pattern, "")).toBe(false);
   });
 
-  it("combines multiple cookies into Cookie header pattern", () => {
+  it("anchors query keys and values", () => {
     const result = transformConditions([
-      { type: "cookie", key: "session", value: "abc" },
-      { type: "cookie", key: "token", value: "xyz" },
+      { type: "query", key: "mw", value: "1" },
     ]);
-    expect(result.headers!["Cookie"]).toBe(
-      "(?=.*(?:^|;\\s*)session=(?:abc)(?:;|$))(?=.*(?:^|;\\s*)token=(?:xyz)(?:;|$)).*",
-    );
+
+    expect(result.query).toEqual({ "^mw$": "^1$" });
+    expect(search(result.query!["^mw$"], "1")).toBe(true);
+    expect(search(result.query!["^mw$"], "1 ")).toBe(false);
   });
 
-  it("escapes regex metacharacters in cookie names", () => {
+  it.each([
+    { name: "same header prefix", value: "v(\\d+)", ok: "v12", bad: "v12x" },
+    {
+      name: "repeated header value",
+      value: "open",
+      ok: "open",
+      bad: "open, open",
+    },
+    { name: "alternation", value: "a|b", ok: "b", bad: "bc" },
+  ])("anchors header value: $name", ({ value, ok, bad }) => {
     const result = transformConditions([
-      { type: "cookie", key: "my.session", value: "abc" },
+      { type: "header", key: "x-ver", value },
     ]);
-    expect(result.headers!["Cookie"]).toBe(
-      "(?:^|;\\s*)my\\.session=(?:abc)(?:;|$)",
-    );
+    const pattern = result.headers!["^x-ver$"];
+
+    expect(search(pattern, ok)).toBe(true);
+    expect(search(pattern, bad)).toBe(false);
+    expect(() => toFancyRegex(pattern)).not.toThrow();
   });
 
-  it("maps host condition with value", () => {
+  it("anchors the implicit x-prerender-revalidate missing rule", () => {
     const result = transformConditions([
-      { type: "host", key: "host", value: "example.com" },
+      { type: "header", key: "x-prerender-revalidate", value: "abc123" },
     ]);
-    expect(result.headers!["host"]).toBe("example.com");
+    const pattern = result.headers!["^x-prerender-revalidate$"];
+
+    expect(search(pattern, "abc123")).toBe(true);
+    expect(search(pattern, "abc1234")).toBe(false);
   });
 
-  it("combines header and cookie conditions without conflict", () => {
-    const result = transformConditions([
-      { type: "header", key: "x-flag", value: "1" },
-      { type: "cookie", key: "session", value: "abc" },
+  it("matches the Cookie header under its lowercase name", () => {
+    const result = transformConditions([{ type: "cookie", key: "mwgate" }]);
+
+    expect(Object.keys(result.headers!)).toEqual(["^cookie$"]);
+    expect(search("^cookie$", "cookie")).toBe(true);
+    expect(search("^cookie$", "Cookie")).toBe(false);
+  });
+
+  describe("cookie value", () => {
+    const cookieMatches = (value: string | undefined, header: string) => {
+      const result = transformConditions([
+        { type: "cookie", key: "mwval", value },
+      ]);
+      const pattern = result.headers!["^cookie$"];
+      expect(() => toFancyRegex(pattern)).not.toThrow();
+      return search(pattern, header);
+    };
+
+    it.each([
+      { name: "plain", header: "mwval=open", expected: true },
+      {
+        name: "among other cookies",
+        header: "a=1; mwval=open; b=2",
+        expected: true,
+      },
+      { name: "percent-encoded", header: "mwval=%6Fpen", expected: true },
+      {
+        name: "percent-encoded lowercase hex",
+        header: "mwval=%6fpen",
+        expected: true,
+      },
+      { name: "quoted", header: 'mwval="open"', expected: true },
+      { name: "longer value", header: "mwval=opened", expected: false },
+      {
+        name: "prefix of a longer value",
+        header: "mwval=ope",
+        expected: false,
+      },
+      { name: "different value", header: "mwval=closed", expected: false },
+      { name: "name suffix", header: "xmwval=open", expected: false },
+      {
+        name: "other cookie holds the value",
+        header: "other=mwval=open",
+        expected: false,
+      },
+    ])("literal value: $name", ({ header, expected }) => {
+      expect(cookieMatches("open", header)).toBe(expected);
+    });
+
+    it("accepts any non-empty value without a value condition", () => {
+      const result = transformConditions([{ type: "cookie", key: "mwgate" }]);
+      expect(search(result.headers!["^cookie$"], "mwgate=yes")).toBe(true);
+      expect(search(result.headers!["^cookie$"], "mwgate=")).toBe(false);
+    });
+
+    it("emits presence-only for a regex value so percent-encoded spellings still run middleware", () => {
+      expect(cookieMatches("admin|owner", "mwval=%61dmin")).toBe(true);
+      expect(cookieMatches("admin|owner", "mwval=zzz")).toBe(true);
+      expect(cookieMatches("admin|owner", "other=1")).toBe(false);
+    });
+
+    it("does not read other cookies for a regex value", () => {
+      expect(cookieMatches(".+", "other=1; mwv=2")).toBe(false);
+    });
+
+    it("cannot express first-duplicate-wins", () => {
+      expect(cookieMatches("open", "mwval=closed; mwval=open")).toBe(true);
+    });
+  });
+
+  it("emits one entry per cookie condition", () => {
+    const entries = transformConditionEntries([
+      { type: "cookie", key: "a", value: "1" },
+      { type: "cookie", key: "b", value: "2" },
     ]);
-    expect(result.headers!["x-flag"]).toBe("1");
-    expect(result.headers!["Cookie"]).toBe("(?:^|;\\s*)session=(?:abc)(?:;|$)");
+
+    expect(entries).toHaveLength(2);
+    expect(search(entries[0].headers!["^cookie$"], "a=1")).toBe(true);
+    expect(search(entries[1].headers!["^cookie$"], "a=1")).toBe(false);
   });
 
   it("throws when header Cookie and cookie conditions conflict", () => {
@@ -164,24 +256,101 @@ describe("transformConditions", () => {
     ).toThrow(/Conflicting conditions/);
   });
 
-  it("defaults host to .+ when value is missing", () => {
-    const result = transformConditions([{ type: "host", key: "host" }]);
-    expect(result.headers!["host"]).toBe(".+");
+  it("maps host condition to anchored host header", () => {
+    const result = transformConditions([
+      { type: "host", key: "host", value: "example.com" },
+    ]);
+
+    expect(result.headers).toEqual({
+      "^host$": "(?i)^example.com(?::\\d+)?$",
+    });
   });
 
-  it("defaults header/query to .+ and cookie to [^;]+ when value is missing", () => {
+  it.each([
+    { name: "bare host", host: "example.com", expected: true },
+    { name: "host with port", host: "example.com:3000", expected: true },
+    { name: "longer host", host: "example.com.evil.test", expected: false },
+    { name: "non-numeric port", host: "example.com:abc", expected: false },
+  ])("host condition accepts a port: $name", ({ host, expected }) => {
     const result = transformConditions([
-      { type: "header", key: "x-flag" },
-      { type: "query", key: "debug" },
-      { type: "cookie", key: "token" },
+      { type: "host", key: "host", value: "example.com" },
     ]);
-    expect(result.headers!["x-flag"]).toBe(".+");
-    expect(result.query!["debug"]).toBe(".+");
-    expect(result.headers!["Cookie"]).toBe("(?:^|;\\s*)token=(?:[^;]+)(?:;|$)");
+
+    expect(search(result.headers!["^host$"], host)).toBe(expected);
+  });
+
+  it.each([
+    {
+      name: "header",
+      condition: { type: "header", key: "x-a", value: "(a" },
+    },
+    {
+      name: "query",
+      condition: { type: "query", key: "q", value: "(a" },
+    },
+  ] as const)(
+    "rejects a $name value the router engine cannot compile",
+    ({ condition }) => {
+      expect(() => transformConditions([condition])).toThrow(
+        /Regex pattern rejected/,
+      );
+    },
+  );
+
+  it("escapes special regex characters in cookie names", () => {
+    const result = transformConditions([
+      { type: "cookie", key: "my.cookie", value: "val" },
+    ]);
+    const pattern = result.headers!["^cookie$"];
+
+    expect(search(pattern, "my.cookie=val")).toBe(true);
+    expect(search(pattern, "myXcookie=val")).toBe(false);
+  });
+
+  it("combines header and query conditions", () => {
+    const result = transformConditions([
+      { type: "header", key: "x-auth", value: "bearer" },
+      { type: "query", key: "debug", value: "true" },
+    ]);
+
+    expect(result.headers).toEqual({ "^x-auth$": "^bearer$" });
+    expect(result.query).toEqual({ "^debug$": "^true$" });
   });
 });
 
 describe("transformMiddlewareMatchers", () => {
+  it("emits one missing entry per condition so each cookie is negated on its own", () => {
+    const manifest = makeManifest(["/"], {
+      "/": {
+        files: [],
+        name: "middleware",
+        page: "/",
+        matchers: [
+          {
+            regexp: "^/dashboard$",
+            originalSource: "/dashboard",
+            has: [{ type: "cookie", key: "a", value: "1" }],
+            missing: [
+              { type: "cookie", key: "a", value: "1" },
+              { type: "cookie", key: "b", value: "2" },
+              { type: "cookie", key: "c", value: ".+" },
+            ],
+          },
+        ],
+        wasm: [],
+        assets: [],
+      },
+    } as unknown as MiddlewareManifest["middleware"]);
+    const statement = transformMiddlewareMatchers(manifest)[0];
+
+    expect(statement.missing).toHaveLength(3);
+    const cookiePattern = (index: number) =>
+      statement.missing![index].headers!["^cookie$"];
+    expect(new RegExp(cookiePattern(0)).test("a=1")).toBe(true);
+    expect(new RegExp(cookiePattern(0)).test("a=2")).toBe(false);
+    expect(new RegExp(cookiePattern(1)).test("b=2")).toBe(true);
+    expect(cookiePattern(2)).toBe("(?!)");
+  });
   it("returns empty array for empty middleware", () => {
     expect(transformMiddlewareMatchers(makeManifest([], {}))).toEqual([]);
   });
@@ -238,10 +407,10 @@ describe("transformMiddlewareMatchers", () => {
         },
       }),
     );
-    expect(result[0].has![0].headers!["x-api-key"]).toBe("valid");
-    expect(result[0].missing![0].headers!["Cookie"]).toBe(
-      "(?:^|;\\s*)session=(?:[^;]+)(?:;|$)",
-    );
+    expect(result[0].has![0].headers).toEqual({
+      "^x-api-key$": "^valid$",
+    });
+    expect(Object.keys(result[0].missing![0].headers!)).toEqual(["^cookie$"]);
   });
 });
 

@@ -1,5 +1,19 @@
 # @aws-amplifygen3/adapter-astro
 
+## 0.1.13
+
+### Patch Changes
+
+- Updated the bundled `@aws-amplifygen3/deployment-manifest` to 0.1.6, which fixes middleware `has` and `missing` conditions: header and query values are anchored, header names are lowercased, and cookie conditions match the lowercase `cookie` header.
+- Updated dependencies
+  - @aws-amplifygen3/deployment-manifest@0.1.6
+
+## 0.1.12
+
+### Patch Changes
+
+- The file tracer bundled into the build step is updated to `@vercel/nft` 1.x, which drops the vulnerable `glob` and `minimatch` versions it carried.
+
 ## 0.1.11
 
 ### Patch Changes

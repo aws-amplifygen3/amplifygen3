@@ -1,5 +1,20 @@
 # @aws-amplifygen3/adapter-nodejs
 
+## 0.1.12
+
+### Patch Changes
+
+- A source file the dependency trace cannot read now fails the build and names the file. The trace reads JavaScript only, so a TypeScript file reached from the entrypoint, or a file with a syntax error, was packaged while the modules it imports were left out of the artifact; the build warned and exited 0, and the server failed at request time. Parse notes on files that carry no imports (a `LICENSE` read at runtime, a native addon, JSON) stay warnings.
+- A TypeScript entrypoint (`.ts`, `.tsx`, `.mts` or `.cts`) is now rejected before the project build while dependency tracing is on, with a message that says to point the entrypoint at the compiled JavaScript (for example `dist/server.js`) or to pass `--no-trace`. Before, tracing kept the file but could not follow its imports, warned about a runtime-built path, and exited 0 with an artifact missing the modules the server imports, so the deploy succeeded and the server failed to start.
+- Updated dependencies
+  - @aws-amplifygen3/deployment-manifest@0.1.6
+
+## 0.1.11
+
+### Patch Changes
+
+- Bumped the bundled `@vercel/nft` file tracer to 1.11.2.
+
 ## 0.1.10
 
 ### Patch Changes

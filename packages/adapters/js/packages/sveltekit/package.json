@@ -1,6 +1,6 @@
 {
   "name": "@aws-amplifygen3/adapter-sveltekit",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Amplify hosting adapter for SvelteKit",
   "keywords": [
     "aws",
@@ -57,7 +57,7 @@
     "esbuild": "0.25.4"
   },
   "devDependencies": {
-    "@aws-amplifygen3/deployment-manifest": "^0.1.5",
+    "@aws-amplifygen3/deployment-manifest": "^0.1.6",
     "@aws-amplifygen3/nodejs-server-runtime": "^0.1.4",
     "@sveltejs/kit": "^3.1.1",
     "@types/fs-extra": "^11.0.4",

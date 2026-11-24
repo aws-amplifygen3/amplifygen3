@@ -1,6 +1,6 @@
 {
   "name": "@aws-amplifygen3/adapter-astro",
-  "version": "0.1.11",
+  "version": "0.1.13",
   "description": "Amplify hosting adapter for Astro",
   "keywords": [
     "aws",
@@ -65,9 +65,9 @@
     "test:e2e": "TEST_E2E=true vitest run"
   },
   "dependencies": {
-    "@aws-amplifygen3/deployment-manifest": "^0.1.5",
+    "@aws-amplifygen3/deployment-manifest": "^0.1.6",
     "@aws-amplifygen3/nodejs-server-runtime": "^0.1.4",
-    "@vercel/nft": "^0.30.4",
+    "@vercel/nft": "^1.11.2",
     "esbuild": "0.25.4",
     "fs-extra": "^11.2.0"
   },
@@ -82,7 +82,7 @@
   "devDependencies": {
     "@types/fs-extra": "^11.0.4",
     "@types/node": "^20.0.0",
-    "astro": "^7.3.2",
+    "astro": "^7.4.11",
     "typescript": "~5.4.5"
   }
 }

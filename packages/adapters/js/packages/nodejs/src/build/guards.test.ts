@@ -15,6 +15,7 @@ import type { NormalizedServer } from "../types.js";
 import { normalizeServers } from "../types.js";
 import {
   AmplifyBuildConfigError,
+  assertEntrypointTraceable,
   assertOutputDirectorySafe,
   assertStaticNotShadowed,
   assertStaticOutsideOutput,
@@ -33,6 +34,11 @@ function serverWith(routes?: string[]): NormalizedServer {
     ? { entrypoint: "server.js", routes }
     : { entrypoint: "server.js" };
   const [server] = normalizeServers({ web: declaration });
+  return server;
+}
+
+function serverAt(entrypoint: string): NormalizedServer {
+  const [server] = normalizeServers({ web: { entrypoint } });
   return server;
 }
 
@@ -165,6 +171,61 @@ describe("assertStaticOutsideOutput", () => {
     expect(() => {
       assertStaticOutsideOutput(root, "public", ".amplify");
     }).toThrow(AmplifyBuildConfigError);
+  });
+});
+
+describe("assertEntrypointTraceable", () => {
+  // The default (`trace` undefined) and an explicit `true` both mean tracing
+  // is on; only `--no-trace` (`false`) turns the guard off.
+  it.each([".ts", ".tsx", ".mts", ".cts"])(
+    "throws for a %s entrypoint while tracing is on",
+    (extension) => {
+      const entrypoint = `server/main${extension}`;
+
+      for (const trace of [undefined, true]) {
+        try {
+          assertEntrypointTraceable(serverAt(entrypoint), trace);
+          expect.unreachable("expected the TypeScript entrypoint to be rejected");
+        } catch (error) {
+          expect(error).toBeInstanceOf(AmplifyBuildConfigError);
+          const { message } = error as AmplifyBuildConfigError;
+          expect(message).toContain(`"web"`);
+          expect(message).toContain(`"${entrypoint}"`);
+          expect(message).toContain("TypeScript");
+          // Both ways forward, in the customer's own terms.
+          expect(message).toContain('"dist/server.js"');
+          expect(message).toContain("--no-trace");
+        }
+      }
+    },
+  );
+
+  it("matches the extension case-insensitively", () => {
+    expect(() => {
+      assertEntrypointTraceable(serverAt("Server.TS"), undefined);
+    }).toThrow(AmplifyBuildConfigError);
+  });
+
+  it("does not throw for a TypeScript entrypoint when tracing is off", () => {
+    expect(() => {
+      assertEntrypointTraceable(serverAt("server/main.ts"), false);
+    }).not.toThrow();
+  });
+
+  it.each(["server.js", "server.mjs", "server.cjs", "dist/server.js", "bin/server"])(
+    "does not throw for the JavaScript entrypoint %s",
+    (entrypoint) => {
+      expect(() => {
+        assertEntrypointTraceable(serverAt(entrypoint), undefined);
+      }).not.toThrow();
+    },
+  );
+
+  // A ".ts" directory segment is not a TypeScript file.
+  it("judges the file extension, not a directory name", () => {
+    expect(() => {
+      assertEntrypointTraceable(serverAt("lib.ts/server.js"), undefined);
+    }).not.toThrow();
   });
 });
 
@@ -342,6 +403,7 @@ describe("assertOutputDirectorySafe", () => {
           outputDirectory: ".",
           entrypoints: ["server.js"],
         }),
+      () => assertEntrypointTraceable(serverAt("server.ts"), undefined),
     ]) {
       try {
         guard();
@@ -351,7 +413,7 @@ describe("assertOutputDirectorySafe", () => {
       }
     }
 
-    expect(thrown).toHaveLength(3);
+    expect(thrown).toHaveLength(4);
     for (const error of thrown) {
       expect(error).toBeInstanceOf(AmplifyBuildConfigError);
       expect(error).toBeInstanceOf(Error);

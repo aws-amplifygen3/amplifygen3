@@ -189,7 +189,7 @@ describe("translateRewrite", () => {
     const result = translateRewrite(response);
     expect(result.headers.get("x-amplify-middleware-req-uri")).toBe("/api");
     expect(
-      result.headers.get("x-amplify-middleware-req-1-header-append-x-user-id"),
+      result.headers.get("x-amplify-middleware-req-0-header-set-x-user-id"),
     ).toBe("user-42");
   });
 
@@ -324,7 +324,7 @@ describe("translateNext", () => {
       "modifiedRequest",
     );
     expect(
-      result.headers.get("x-amplify-middleware-req-1-header-append-x-custom"),
+      result.headers.get("x-amplify-middleware-req-0-header-set-x-custom"),
     ).toBe("value1");
   });
 
@@ -341,7 +341,7 @@ describe("translateNext", () => {
       "modifiedRequest",
     );
     expect(
-      result.headers.get("x-amplify-middleware-req-0-header-remove-x-removed"),
+      result.headers.get("x-amplify-middleware-req-1-header-remove-x-removed"),
     ).toBe("");
   });
 
@@ -387,22 +387,15 @@ describe("translateNext", () => {
 
     const result = translateNext(response);
     expect(
-      result.headers.has(
-        "x-amplify-middleware-req-1-header-append-x-req-header",
-      ),
+      result.headers.has("x-amplify-middleware-req-0-header-set-x-req-header"),
     ).toBe(true);
     expect(
       result.headers.has(
-        "x-amplify-middleware-res-2-header-remove-x-custom-response",
+        "x-amplify-middleware-res-1-header-set-x-custom-response",
       ),
     ).toBe(true);
     expect(
-      result.headers.has(
-        "x-amplify-middleware-res-3-header-append-x-custom-response",
-      ),
-    ).toBe(true);
-    expect(
-      result.headers.has("x-amplify-middleware-res-4-header-append-Set-Cookie"),
+      result.headers.has("x-amplify-middleware-res-2-header-append-Set-Cookie"),
     ).toBe(true);
   });
 
@@ -424,12 +417,12 @@ describe("translateNext", () => {
     );
     expect(
       result.headers.get(
-        "x-amplify-middleware-req-1-header-append-x-middleware-set-cookie",
+        "x-amplify-middleware-req-0-header-set-x-middleware-set-cookie",
       ),
     ).toBe("sessionCartId=cart-1; Path=/");
     // Still sent to the browser as a real Set-Cookie.
     expect(
-      result.headers.get("x-amplify-middleware-res-2-header-append-Set-Cookie"),
+      result.headers.get("x-amplify-middleware-res-1-header-append-Set-Cookie"),
     ).toBe("sessionCartId=cart-1; Path=/");
   });
 });
@@ -550,9 +543,7 @@ describe("handler (via createHandler)", () => {
       "modifiedRequest",
     );
     expect(
-      response.headers.get(
-        "x-amplify-middleware-req-1-header-append-x-user-id",
-      ),
+      response.headers.get("x-amplify-middleware-req-0-header-set-x-user-id"),
     ).toBe("user-123");
   });
 

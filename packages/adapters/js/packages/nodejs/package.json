@@ -1,6 +1,6 @@
 {
   "name": "@aws-amplifygen3/adapter-nodejs",
-  "version": "0.1.10",
+  "version": "0.1.12",
   "description": "Amplify hosting adapter that packages a Node.js HTTP server into a deployment artifact",
   "keywords": [
     "aws",
@@ -49,7 +49,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@aws-amplifygen3/deployment-manifest": "^0.1.4",
+    "@aws-amplifygen3/deployment-manifest": "^0.1.6",
     "@aws-amplifygen3/nodejs-server-runtime": "^0.1.4",
     "@vercel/nft": "^1.10.2",
     "esbuild": "0.25.4",

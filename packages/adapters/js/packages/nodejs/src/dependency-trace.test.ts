@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  TraceParseError,
   isUninstalledPackage,
   selectionFromFiles,
   traceProjectDependencies,
@@ -267,6 +268,107 @@ describe("traceProjectDependencies", () => {
     );
 
     expect(warnings.join("\n")).toContain("./missing.js");
+  });
+});
+
+describe("traceProjectDependencies — files the trace cannot read", () => {
+  it("fails on a TypeScript module reached from the entry, naming the file and the cause", async () => {
+    write("server.js", `import "./app.ts";\n`);
+    write(
+      "app.ts",
+      `import pad from "left-pad";\nexport function greet(name: string): string { return pad(name, 5); }\n`,
+    );
+    write(
+      "node_modules/left-pad/package.json",
+      '{"name":"left-pad","main":"index.js"}',
+    );
+    write("node_modules/left-pad/index.js", "module.exports = (s) => s;\n");
+    write("package.json", '{"type":"module"}');
+
+    const failure = await traceProjectDependencies(
+      projectRoot,
+      "server.js",
+    ).then(
+      () => null,
+      (e: unknown) => e,
+    );
+
+    expect(failure).toBeInstanceOf(TraceParseError);
+    const message = (failure as Error).message;
+    expect(message).toContain("app.ts");
+    expect(message).toContain("TypeScript");
+    expect(message).toContain("Compile the server first");
+  });
+
+  it("fails on a JavaScript file with a syntax error, without the TypeScript advice", async () => {
+    write("server.js", `require("./broken.js");\n`);
+    write("broken.js", "module.exports = {;\n");
+
+    const failure = await traceProjectDependencies(
+      projectRoot,
+      "server.js",
+    ).then(
+      () => null,
+      (e: unknown) => e,
+    );
+
+    expect(failure).toBeInstanceOf(TraceParseError);
+    const message = (failure as Error).message;
+    expect(message).toContain("broken.js");
+    expect(message).toContain("syntax error");
+    expect(message).not.toContain("TypeScript");
+  });
+
+  it("reports each unreadable file once, although nft tries two module systems", async () => {
+    write("server.js", `require("./a.ts"); require("./b.ts");\n`);
+    write("a.ts", "export const a: number = 1;\n");
+    write("b.ts", "export const b: number = 2;\n");
+
+    const failure = (await traceProjectDependencies(
+      projectRoot,
+      "server.js",
+    ).then(
+      () => null,
+      (e: unknown) => e,
+    )) as Error;
+
+    expect(failure.message).toMatch(/2 files/);
+    expect(failure.message.match(/a\.ts/g)).toHaveLength(1);
+  });
+
+  it("keeps a parse failure on a non-source file as a warning and still packages it", async () => {
+    // nft "parses" every file in the closure: a LICENSE read with fs, a native
+    // addon, a JSON file. None of them carries imports.
+    write(
+      "server.js",
+      `require("fs").readFileSync(__dirname + "/LICENSE");\n` +
+        `require("./build/Release/binding.node");\n` +
+        `require("./data.json");\n`,
+    );
+    write("LICENSE", "MIT License\nCopyright (c) someone\n");
+    write("build/Release/binding.node", "\x7fELF not an addon {{{");
+    write("data.json", '{"a":1}');
+
+    const { files, warnings } = await traceProjectDependencies(
+      projectRoot,
+      "server.js",
+    );
+
+    expect(files.has("LICENSE")).toBe(true);
+    expect(files.has("build/Release/binding.node")).toBe(true);
+    expect(files.has("data.json")).toBe(true);
+    expect(warnings.join("\n")).toContain("LICENSE");
+  });
+
+  it("still only warns for an unresolved dynamic reference", async () => {
+    write("server.js", `require(process.env.PLUGIN);\n`);
+
+    const { warnings } = await traceProjectDependencies(
+      projectRoot,
+      "server.js",
+    );
+
+    expect(Array.isArray(warnings)).toBe(true);
   });
 });
 

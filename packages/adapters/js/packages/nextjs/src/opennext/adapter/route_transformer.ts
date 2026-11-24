@@ -12,6 +12,18 @@ import logger from "@opennextjs/aws/logger.js";
 import { pathToRegexp } from "path-to-regexp";
 import { readMiddlewareManifest } from "./build_analyzer.js";
 import { MIDDLEWARE_COMPUTE_NAME, NEXT_DATA_PATTERN } from "./types.js";
+import { replaceAnyCharClass } from "../../route-regex.js";
+import {
+  COOKIE_HEADER_KEY,
+  anchorHeaderName,
+  anchorHostValue,
+  anchorKey,
+  anchorValue,
+  assignOnce,
+  hasCookiePattern,
+  missingCookiePattern,
+  presenceOr,
+} from "../../condition-patterns.js";
 import type {
   RouteHasCondition,
   RoutesManifestRewrite,
@@ -53,48 +65,59 @@ export function toFancyRegex(jsRegex: string): string {
   return jsRegex;
 }
 
+export function transformConditionEntries(
+  conditions: RouteHasCondition[],
+  options: { negated: boolean } = { negated: false },
+): MatcherCondition[] {
+  return conditions.map((condition) =>
+    transformConditions([condition], options),
+  );
+}
+
 export function transformConditions(
   conditions: RouteHasCondition[],
+  options: { negated: boolean } = { negated: false },
 ): MatcherCondition {
   const headers: Record<string, string> = {};
   const query: Record<string, string> = {};
-  const cookiePatterns: string[] = [];
 
   for (const condition of conditions) {
     switch (condition.type) {
       case "header":
-        headers[condition.key] = condition.value ?? ".+";
+        assignOnce(
+          headers,
+          anchorHeaderName(condition.key),
+          anchorValue(presenceOr(condition.value, ".+")),
+        );
         break;
       case "query":
-        query[condition.key] = condition.value ?? ".+";
-        break;
-      case "cookie": {
-        const escapedName = condition.key.replace(
-          /[.*+?^${}()|[\]\\]/g,
-          "\\$&",
+        assignOnce(
+          query,
+          anchorKey(condition.key),
+          anchorValue(presenceOr(condition.value, ".+")),
         );
-        const value = condition.value ?? "[^;]+";
-        // Wrap value in (?:) to prevent alternation (|) from escaping the pattern boundary.
-        cookiePatterns.push(`(?:^|;\\s*)${escapedName}=(?:${value})(?:;|$)`);
         break;
-      }
+      case "cookie":
+        assignOnce(
+          headers,
+          COOKIE_HEADER_KEY,
+          options.negated
+            ? missingCookiePattern(condition.key, condition.value)
+            : hasCookiePattern(condition.key, condition.value),
+        );
+        break;
       case "host":
-        headers["host"] = condition.value ?? ".+";
+        assignOnce(
+          headers,
+          anchorHeaderName("host"),
+          anchorHostValue(presenceOr(condition.value, ".+"), options.negated),
+        );
         break;
     }
   }
 
-  if (cookiePatterns.length > 0) {
-    if (headers["Cookie"]) {
-      throw new Error(
-        "Conflicting conditions: both a 'header' condition for 'Cookie' and " +
-          "'cookie' type conditions are specified. Use one or the other.",
-      );
-    }
-    headers["Cookie"] =
-      cookiePatterns.length === 1
-        ? cookiePatterns[0]
-        : cookiePatterns.map((p) => `(?=.*${p})`).join("") + ".*";
+  for (const pattern of Object.values(headers).concat(Object.values(query))) {
+    toFancyRegex(pattern);
   }
 
   const result: MatcherCondition = {};
@@ -118,10 +141,12 @@ export function transformMiddlewareMatchers(
       };
 
       if (matcher.has && matcher.has.length > 0) {
-        statement.has = [transformConditions(matcher.has)];
+        statement.has = transformConditionEntries(matcher.has);
       }
       if (matcher.missing && matcher.missing.length > 0) {
-        statement.missing = [transformConditions(matcher.missing)];
+        statement.missing = transformConditionEntries(matcher.missing, {
+          negated: true,
+        });
       }
 
       statements.push(statement);
@@ -342,14 +367,7 @@ function withCondition(
   return route;
 }
 
-/**
- * Adjusts the regex source to enforce or strip a trailing slash.
- *
- * ASSUMPTION: baseRegexSource (from path-to-regexp ~8.3.x) ends with `$`
- * or `\/?$`. If path-to-regexp changes this format, this replace will
- * silently produce incorrect regexes. The dependency is pinned to ~8.3.0
- * in package.json to limit exposure to breaking output format changes.
- */
+/** Adjusts the regex source to enforce or strip a trailing slash. */
 export function toTrailingSlashRegex(
   baseRegexSource: string,
   trailingSlash: boolean,
@@ -448,5 +466,7 @@ export function toRegex(routePath: string): string {
     .replace(/\[\[\.\.\.(\w+)\]\]/g, "{*$1}")
     .replace(/\[\.\.\.(\w+)\]/g, "*$1")
     .replace(/\[(\w+)\]/g, ":$1");
-  return pathToRegexp(converted).regexp.source;
+  return toFancyRegex(
+    replaceAnyCharClass(pathToRegexp(converted).regexp.source),
+  );
 }

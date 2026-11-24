@@ -93,8 +93,10 @@ export function translateRewrite(
   return { status: 200, headers };
 }
 
-/** `set` is encoded as remove then append; the protocol has only those two. */
-type HeaderOp = { op: "append" | "remove" | "set"; value: string };
+type HeaderOp = {
+  op: "append" | "remove" | "set" | "delete";
+  value: string;
+};
 
 /** Writes one header operation as directives and returns the next sequence number. */
 function encodeHeaderOperation(
@@ -104,9 +106,9 @@ function encodeHeaderOperation(
   key: string,
   { op, value }: HeaderOp,
 ): number {
-  if (op === "set") {
-    headers.set(`${prefix}-${seq}-header-remove-${key}`, "");
-    headers.set(`${prefix}-${seq + 1}-header-append-${key}`, value);
+  if (op === "delete") {
+    headers.set(`${prefix}-${seq}-header-set-${key}`, "");
+    headers.set(`${prefix}-${seq + 1}-header-remove-${key}`, "");
     return seq + 2;
   }
   headers.set(`${prefix}-${seq}-header-${op}-${key}`, value);
@@ -161,13 +163,23 @@ export function encodeHeaderOperations(
 const PLATFORM_REQUEST_HEADERS = new Set([
   "host",
   "content-length",
+  "content-encoding",
   "transfer-encoding",
   "connection",
+  "x-deployment-id",
+  "x-project-id",
   "x-forwarded-host",
   "x-forwarded-proto",
   "x-forwarded-for",
   "x-forwarded-port",
 ]);
+
+// `x-amplify-*` is the platform's own namespace. The router rejects any
+// middleware edit to a name it reserves, so this check only saves emitting a
+// directive the router would drop.
+function isPlatformOwned(name: string): boolean {
+  return PLATFORM_REQUEST_HEADERS.has(name) || name.startsWith("x-amplify-");
+}
 
 function extractRequestHeaderOps(
   response: Response,
@@ -200,14 +212,14 @@ function extractRequestHeaderOps(
     .filter((h) => h.length > 0);
 
   for (const name of overriddenNames) {
-    if (PLATFORM_REQUEST_HEADERS.has(name)) continue;
+    if (isPlatformOwned(name)) continue;
     const value = response.headers.get(`x-middleware-request-${name}`);
     const current = requestHeaders?.get(name) ?? null;
     if (value === current) continue;
     if (value !== null) {
       reqHeaders.set(name, { op: "set", value });
-    } else {
-      reqHeaders.set(name, { op: "remove", value: "" });
+    } else if (current !== null) {
+      reqHeaders.set(name, { op: "delete", value: "" });
     }
   }
 
@@ -217,9 +229,9 @@ function extractRequestHeaderOps(
     const kept = new Set(overriddenNames);
     requestHeaders.forEach((_value, name) => {
       const lower = name.toLowerCase();
-      if (PLATFORM_REQUEST_HEADERS.has(lower) || kept.has(lower)) return;
+      if (isPlatformOwned(lower) || kept.has(lower)) return;
       if (lower.startsWith("x-middleware-")) return;
-      reqHeaders.set(lower, { op: "remove", value: "" });
+      reqHeaders.set(lower, { op: "delete", value: "" });
     });
   }
 

@@ -95,6 +95,14 @@ exits without packaging and the outer invocation packages the project once.
 The entrypoint can name generated output such as `dist/server.js`. Its
 existence is checked after the customer's build script finishes.
 
+With dependency tracing on (the default), the entrypoint must be JavaScript. A
+TypeScript entrypoint (`.ts`, `.tsx`, `.mts` or `.cts`) is rejected before the
+build script runs: tracing follows imports in JavaScript only, so the modules a
+TypeScript file imports would be missing from the artifact (see "Dependency
+tracing"). Have the build script compile the server and point the entrypoint at
+its output, such as `dist/server.js`. `--no-trace` packages the whole project
+and does not apply this check.
+
 ### Configuration conflicts
 
 The build stops when a server route of `/` would shadow a declared static
@@ -427,6 +435,11 @@ There is no `amplify.jsonc` equivalent. Tracing is on for every build, and optin
 out is a deliberate per-build choice rather than project state — a committed key
 would quietly ship an oversized artifact long after the reason for it was gone.
 Programmatic callers pass `trace: false` to `packageServer` or `contributeServer`.
+
+Tracing reads JavaScript. A TypeScript entrypoint is rejected before the build
+(see "Project build order"). A TypeScript file reached from a JavaScript
+entrypoint is packaged, but its imports are not followed; the trace reports it
+as a file it failed to parse. Compile such files, or pass `--no-trace`.
 
 Native addons keep working either way: a `.node` file reached by a static
 `require` is traced and copied unprocessed (the adapter never runs customer code

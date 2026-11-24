@@ -241,6 +241,67 @@ describe("resolveBuildPlan", () => {
 
     expect(options.servers).toEqual({ web: { entrypoint: "dist/server.js" } });
   });
+
+  // (j) The file need not exist: the rejection is about the language the
+  // tracer can read, decided before the customer build runs.
+  it("rejects a TypeScript entrypoint while tracing is on", () => {
+    const projectRoot = makeProjectRoot();
+
+    for (const trace of [undefined, true]) {
+      const error = captureError(() => {
+        resolveBuildPlan({
+          projectRoot,
+          outputDirectory: ".amplify",
+          servers: serverMap({ api: { entrypoint: "server/amplify.ts" } }),
+          ...(trace === undefined ? {} : { trace }),
+        });
+      });
+
+      expect(error).toBeInstanceOf(AmplifyBuildConfigError);
+      expect(error.message).toContain('"server/amplify.ts"');
+      expect(error.message).toContain("TypeScript");
+    }
+  });
+
+  // (k) `--no-trace` copies the whole project, so nothing can be left out and
+  // the entrypoint passes through unchanged.
+  it("accepts a TypeScript entrypoint when tracing is off", () => {
+    const projectRoot = makeProjectRoot();
+
+    const options = resolveBuildPlan({
+      projectRoot,
+      outputDirectory: ".amplify",
+      servers: serverMap({ api: { entrypoint: "server/amplify.ts" } }),
+      trace: false,
+    });
+
+    expect(options.servers).toEqual({
+      api: { entrypoint: "server/amplify.ts" },
+    });
+    expect(options.trace).toBe(false);
+  });
+
+  // (l) Ordering control for step 6b: a config that can never succeed is
+  // reported for the reason that applies to the whole config, not for one
+  // server's entrypoint.
+  it("reports the one-server limit before a TypeScript entrypoint", () => {
+    const projectRoot = makeProjectRoot();
+
+    const error = captureError(() => {
+      resolveBuildPlan({
+        projectRoot,
+        outputDirectory: ".amplify",
+        servers: serverMap({
+          api: { entrypoint: "server/api.ts" },
+          web: { entrypoint: "server/web.ts" },
+        }),
+      });
+    });
+
+    expect(error).toBeInstanceOf(AmplifyBuildConfigError);
+    expect(error.message).toContain(GENERIC_MULTI_COMPUTE_FRAGMENT);
+    expect(error.message).not.toContain("TypeScript");
+  });
 });
 
 describe("resolveBuildPlan input handling", () => {

@@ -66,5 +66,10 @@
     "typescript": "~5.4.5",
     "vitest": "^4.1.12"
   },
-  "packageManager": "npm@10.9.4"
+  "packageManager": "npm@10.9.4",
+  "overrides": {
+    "@node-minify/core": {
+      "glob": "^14.0.6"
+    }
+  }
 }
