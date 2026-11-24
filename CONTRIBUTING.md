@@ -126,8 +126,13 @@ workflow. Merging a pull request that contains changesets makes the workflow
 open (or update) a "Version Packages" pull request, which bumps the affected
 packages, writes their `CHANGELOG.md`, refreshes the lockfile, and refreshes
 `packages/adapters/js/scripts/repo-checks/bundled-inputs.json`, the record of the dependency
-versions each bundling package shipped (all three via `npm run version`). Merging that pull request publishes
-the bumped packages to npm.
+versions each bundling package shipped (all three via `npm run version`). Merging that pull request stages
+the bumped packages on npm, and a maintainer approves each one before it becomes installable (see below).
+
+Developers never edit `version` fields by hand. To release a change, run `npx changeset` in
+`packages/adapters/js`, pick the affected packages and the semver bump (patch, minor or major),
+write a one-line summary, and commit the generated `.changeset/*.md` file with the change.
+Changes that should not release anything (docs, tests, CI) need no changeset.
 
 A published version is immutable. Verification compares a registry's tarball
 against the hash recorded when that version was published, never against a
@@ -135,10 +140,10 @@ rebuild: a later lockfile change rebuilds different bytes under the same
 version, which is exactly what the bundled-inputs check exists to turn into a
 new version.
 
-Publishing is switched off until the packages move to public npm: the
-`release.yml` push trigger is commented out and the publish job runs only when
-the repository variable `PUBLISH_ENABLED` is `true`. Only `main` can version or
-publish; a run from any other branch does neither.
+The `release` workflow runs on every push to `main`; its publish job runs only
+when the repository variable `PUBLISH_ENABLED` is `true`, so unsetting it pauses
+publishing. Only `main` can version or publish; a run from any other branch does
+neither.
 
 Releases are staged, not published directly. When a "version packages" pull
 request is merged, the workflow runs `npm stage publish` for every package
@@ -152,8 +157,8 @@ npm stage list                 # the stage ids
 npm stage view <stage-id>      # inspect the tarball before approving
 npm stage approve <stage-id>   # dependencies first: deployment-manifest,
                                # nodejs-server-runtime, then the adapters
-npm view <name>@<version> _npmUser dist.attestations   # GitHub Actions, present
-npm view <name> dist-tags                               # latest where intended
+npm view <name>@<version> _npmUser   # GitHub Actions
+npm view <name> dist-tags            # latest where intended
 ```
 
 A bad version caught at this point is removed with `npm stage reject` and was
@@ -164,7 +169,8 @@ Authentication is npm trusted publishing: no npm token is stored in this
 repository. Each package on npmjs.com names this repository, the `release.yml`
 workflow and the `release` environment as its trusted publisher, allowing
 stage-publish only, and the publish job presents GitHub's short-lived OIDC
-token. Every version carries a provenance attestation. Adding a package means
+token. Versions carry no provenance attestation: npm generates provenance only
+from public source repositories, and this repository is private. Adding a package means
 publishing its first version by hand and then registering the trusted publisher
 under the package's **Access** settings on npmjs.com, within two days of the
 first staged release.

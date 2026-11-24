@@ -15,8 +15,13 @@ name: release
 # own release public. Authentication is npm trusted publishing (OIDC): no npm
 # token exists in this repository; each package's trusted publisher on
 # npmjs.com names this repository, this workflow file and the `release`
-# environment, and allows stage-publish only. Provenance is attached to every
-# version.
+# environment, and allows stage-publish only.
+#
+# No provenance is attached. npm generates provenance only from public source
+# repositories, and this repository is private: a publish that forces
+# provenance from a private repository is rejected with E422. If the
+# repository becomes public, set NPM_CONFIG_PROVENANCE: "true" on the stage
+# step to attach an attestation to every version.
 #
 # One-time setup per package, on npmjs.com under
 # https://www.npmjs.com/package/<name>/access -> Trusted Publisher:
@@ -31,22 +36,20 @@ name: release
 # a registered passkey, not a recovery code. Renaming this file or the
 # `release` environment breaks every trusted-publisher binding.
 #
-# Two switches keep this from publishing before the packages move to public
-# npm. The push trigger below is commented out, so nothing runs on merge; and
-# the publish job runs only when the repository variable PUBLISH_ENABLED is
-# "true" (Settings -> Secrets and variables -> Actions -> Variables), so a
-# manual workflow_dispatch cannot publish either. Enabling for real means
-# setting the variable AND restoring the push trigger, in that order.
+# The workflow runs on every push to main. The publish job additionally runs
+# only when the repository variable PUBLISH_ENABLED is "true" (Settings ->
+# Secrets and variables -> Actions -> Variables); unset it to pause publishing
+# without editing this file. With nothing pending (no changesets, every
+# version already on the registry) a run versions nothing and stages nothing.
 #
-# Only main publishes, in every state of those switches: the version and
-# publish jobs check github.ref, so a workflow_dispatch from any other branch
-# versions nothing and publishes nothing. At GA the same rule is enforced
-# outside this file too, by a GitHub Environment restricted to main on the
-# publish job and by naming that environment in each package's trusted
-# publisher on npmjs.com.
+# Only main publishes: the version and publish jobs check github.ref, so a
+# workflow_dispatch from any other branch versions nothing and publishes
+# nothing. The same rule is enforced outside this file by the `release`
+# GitHub Environment, restricted to main, on the publish job, and by naming
+# that environment in each package's trusted publisher on npmjs.com.
 on:
-  # push:
-  #   branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
 
 concurrency: ${{ github.workflow }}-${{ github.ref }}
@@ -144,10 +147,7 @@ jobs:
       # staged against the repository's deny list; the script greps the
       # decompressed stream, not an extraction, which can silently fail.
       - run: node scripts/scan-tarballs.mjs build/registry-tarballs
+      # No NPM_CONFIG_PROVENANCE: this repository is private, and npm rejects
+      # a provenance publish from a private repository (see the header).
       - name: Stage unpublished versions
-        env:
-          # Attach a provenance attestation to each version. Each package's
-          # repository field names this repository, which the attestation
-          # requires.
-          NPM_CONFIG_PROVENANCE: "true"
         run: node scripts/stage-publish.mjs
