@@ -467,7 +467,10 @@ app's host, so a deployed app runs in token mode in every environment.
   to pin a mode.
 - `sessionStore` — where token mode keeps the session: `'localStorage'` (the default, shared
   by the app's tabs and kept across reloads), `'sessionStorage'` (one tab), `'memory'` (this
-  page only), or your own `{ getItem, setItem, removeItem }`. When the chosen storage is
+  page only), or your own `{ getItem, setItem, removeItem }`. Its `getItem` must be
+  synchronous, like `localStorage`'s: if it returns a Promise the client logs a warning and
+  keeps the session in memory for the page, so it does not survive a reload. `setItem` and
+  `removeItem` may return a Promise; it is not awaited, and a rejection is logged once. When the chosen storage is
   unavailable (private browsing, blocked site data) the client keeps the session in memory
   and logs a warning.
 - **The XSS tradeoff.** In token mode the session is not an HTTP-only cookie: with the

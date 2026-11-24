@@ -558,6 +558,9 @@ export interface ServerAdminOptions {
  * The server-only admin surface. Every call goes to `/auth/admin/*` as `service_role`, SigV4-signed
  * (with placeholder credentials against a local `aws amplifygen3 local run` backend). Results
  * follow the `{ data, error }` convention used across `@aws-amplifygen3/auth-js`.
+ *
+ * A method added here must also be added to `SERVER_ADMIN_METHODS` (`lib/admin-methods.ts`), which
+ * gives the browser client's throwing `admin` stub the same names; a test fails until it is.
  */
 export interface ServerAdmin {
   /** Creates a user. `POST /auth/admin/create-user`. */
@@ -594,6 +597,9 @@ export interface ServerAdmin {
   }): Promise<{ data: { user: AdminUser | null }; error: AuthError | null }>
   /**
    * Updates a user's profile fields. `POST /auth/admin/update-user`.
+   *
+   * A new `email` is stored lowercased and unverified (`emailVerified: false`) unless `data` also
+   * sets `emailVerified`; re-sending the stored address leaves it as it is.
    *
    * The ban fields (`banned`, `banReason`, `banExpires`) are refused with a 400 `error`: use
    * {@link banUser} and {@link unbanUser}, which also sign the user out.

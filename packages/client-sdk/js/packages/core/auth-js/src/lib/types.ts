@@ -141,7 +141,9 @@ export type BackendAuthClientOptions = {
    * and kept across reloads), `'sessionStorage'` (one tab), `'memory'` (this page only), `'cookie'`
    * (a first-party cookie on the app's host, `__Host-<storageKey>.session` on an `https:` page, so
    * the app's own server can read the session: see `createServerAuth` in `/server`), or an object
-   * with `getItem`/`setItem`/`removeItem`. When the chosen store is unavailable (private browsing,
+   * with `getItem`/`setItem`/`removeItem`. Its `getItem` must be synchronous (an `async` one
+   * cannot be read in time: the client warns and keeps the session in memory); `setItem` and
+   * `removeItem` may return a Promise, which is not awaited. When the chosen store is unavailable (private browsing,
    * blocked site data or cookies) the client falls back to memory and warns. Anything
    * that runs script on the app's origin can read a stored session, as with any token kept by
    * the page; keep the app free of injected script (a Content-Security-Policy helps). Ignored in
