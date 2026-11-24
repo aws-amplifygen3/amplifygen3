@@ -1,6 +1,6 @@
 {
   "name": "@aws-amplifygen3/auth-js",
-  "version": "0.0.1",
+  "version": "1.0.0",
   "description": "Backend authentication client (BetterAuth cookie session exchanged for a JWT)",
   "keywords": [
     "backend",

@@ -1,6 +1,6 @@
 {
   "name": "@aws-amplifygen3/db-js",
-  "version": "0.0.1",
+  "version": "1.0.0",
   "description": "Short-lived Postgres credentials for a backend branch, for server-side drivers and ORMs",
   "keywords": [
     "amplifygen3",
