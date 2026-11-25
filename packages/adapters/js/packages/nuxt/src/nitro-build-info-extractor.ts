@@ -13,6 +13,19 @@ import type {
 const DEFAULT_IMAGE_SIZES = [320, 640, 768, 1024, 1280, 1536];
 const DEFAULT_IMAGE_FORMATS = ["webp", "avif", "jpeg", "png", "gif"];
 
+/**
+ * Crawled routes can carry the app base (links in rendered HTML include it);
+ * configured routes do not. Strip it so both are keyed the same way.
+ */
+function stripBaseURL(routePath: string, baseURL: string): string {
+  if (!baseURL || baseURL === "/") return routePath;
+  const base = baseURL.endsWith("/") ? baseURL.slice(0, -1) : baseURL;
+  if (routePath === base) return "/";
+  return routePath.startsWith(base + "/")
+    ? routePath.slice(base.length)
+    : routePath;
+}
+
 export class NitroBuildInfoExtractor {
   constructor(private nitro: Nitro) {}
 
@@ -31,6 +44,7 @@ export class NitroBuildInfoExtractor {
 
     const hasSSR = await this.detectSSR(serverDir);
     const prerenderedPages = this.detectPrerenderedPages();
+    const prerenderedPaths = this.detectPrerenderedPaths(nitroConfig.baseURL);
     const { detected, config } = this.detectImageOptimization();
 
     return {
@@ -41,6 +55,7 @@ export class NitroBuildInfoExtractor {
       nuxtVersion: this.extractNuxtVersion(),
       nitroConfig,
       prerenderedPages,
+      prerenderedPaths,
       serverRoutes: this.detectServerRoutes(),
       hasIPXImageOptimization: detected,
       imageConfig: config,
@@ -82,6 +97,21 @@ export class NitroBuildInfoExtractor {
         routePath === "/" ? "index.html" : `${routePath.slice(1)}/index.html`;
       return { routePath, htmlPath };
     });
+  }
+
+  /**
+   * Every path with a prerendered file: the configured `prerender.routes` and
+   * what the prerenderer actually wrote, which includes pages reached through
+   * `crawlLinks` and the `_payload.json` files next to them. Entries the
+   * prerenderer skipped or failed on have no file and are left out.
+   */
+  private detectPrerenderedPaths(baseURL: string): string[] {
+    const paths = new Set<string>(this.nitro.options.prerender?.routes ?? []);
+    for (const route of this.nitro._prerenderedRoutes ?? []) {
+      if (!route.route || route.skip || route.error) continue;
+      paths.add(stripBaseURL(route.route, baseURL));
+    }
+    return [...paths].sort();
   }
 
   private detectImageOptimization(): {

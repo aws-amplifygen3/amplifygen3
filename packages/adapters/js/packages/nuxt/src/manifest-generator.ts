@@ -78,7 +78,7 @@ export class ManifestGenerator {
     if (hasSSR) {
       const parser = new RouteRuleParser(baseURL, COMPUTE_NAME);
       const ruleRoutes = parser.parseAll(nitroConfig.routeRules);
-      routes.push(...ruleRoutes);
+      routes.push(...this.servePrerenderedPathsStatically(ruleRoutes, baseURL));
     }
 
     // 4. Prerendered page routes (excluding error pages handled separately)
@@ -219,6 +219,70 @@ export class ManifestGenerator {
         kind: "compute",
         computeName: COMPUTE_NAME,
       },
+    };
+  }
+
+  /**
+   * A route rule that targets the compute (`isr`, `swr`, `cors`) can match a
+   * path the prerenderer wrote to the static output, for example a page the
+   * crawler reached. The server bundle does not serve prerendered files, so
+   * such a request would fail at the compute instead of returning the page.
+   *
+   * For every prerendered path a compute-first rule matches, an exact static
+   * route carrying the rule's headers is emitted ahead of the rule. The file
+   * is served statically with the same cache-control or CORS headers, and
+   * paths under the rule that have no file still reach the compute.
+   */
+  private servePrerenderedPathsStatically(
+    ruleRoutes: RouteConfiguration[],
+    baseURL: string,
+  ): RouteConfiguration[] {
+    const prerendered = (this.buildInfo.prerenderedPaths ?? []).map((p) =>
+      prependBaseURL(p, baseURL),
+    );
+    if (prerendered.length === 0) return ruleRoutes;
+
+    const claimed = new Set<string>();
+    const routes: RouteConfiguration[] = [];
+    for (const rule of ruleRoutes) {
+      let shadowed = false;
+      if (rule.target?.kind === "compute") {
+        const matcher = new RegExp(rule.source);
+        for (const requestPath of prerendered) {
+          if (claimed.has(requestPath) || !matcher.test(requestPath)) continue;
+          claimed.add(requestPath);
+          const fileRoute = this.prerenderedFileRoute(requestPath, rule);
+          routes.push(fileRoute);
+          // An exact rule for a prerendered path is fully replaced by its
+          // file route; keeping it would add a route no request can reach.
+          if (fileRoute.source === rule.source) shadowed = true;
+        }
+      }
+      if (!shadowed) routes.push(rule);
+    }
+    return routes;
+  }
+
+  /**
+   * Static route for one prerendered file, with the headers of the rule it
+   * would otherwise have matched. The default prerender cache-control applies
+   * only when the rule does not set its own.
+   */
+  private prerenderedFileRoute(
+    requestPath: string,
+    rule: RouteConfiguration,
+  ): RouteConfiguration {
+    const headers = rule.headers ? { ...rule.headers } : undefined;
+    const setsCacheControl = Object.keys(headers ?? {}).some(
+      (key) => key.toLowerCase() === "cache-control",
+    );
+    return {
+      source: globToRegex(requestPath),
+      target: setsCacheControl
+        ? { kind: "static" }
+        : { kind: "static", cacheControl: PRERENDER_CACHE_CONTROL },
+      ...(headers ? { headers } : {}),
+      fallback: rule.fallback,
     };
   }
 

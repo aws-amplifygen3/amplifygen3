@@ -6,6 +6,7 @@ import type {
   NitroConfig,
   PrerenderedPage,
 } from "../src/types.js";
+import type { RouteConfiguration } from "@aws-amplifygen3/deployment-manifest";
 
 function createBuildInfo(
   overrides: Partial<NuxtBuildInfo> = {},
@@ -606,6 +607,190 @@ describe("ManifestGenerator", () => {
       const manifest = generator.generate();
 
       expect(() => validateHostingManifest(manifest)).not.toThrow();
+    });
+  });
+
+  describe("prerendered paths under compute-first route rules", () => {
+    const nitroConfig = (
+      routeRules: NitroConfig["routeRules"],
+    ): NitroConfig => ({
+      routeRules,
+      baseURL: "/",
+      publicAssets: [],
+      preset: "node-server",
+    });
+
+    function routeFor(
+      manifest: { routes: RouteConfiguration[] },
+      path: string,
+    ) {
+      const route = manifest.routes.find((r) =>
+        new RegExp(r.source).test(path),
+      );
+      expect(route, `no route matches ${path}`).toBeDefined();
+      return route!;
+    }
+
+    it("serves a prerendered page matched by an isr rule from static, with the rule's headers", () => {
+      const manifest = new ManifestGenerator(
+        createBuildInfo({
+          nitroConfig: nitroConfig({ "/news": { isr: 60 } }),
+          prerenderedPaths: ["/", "/news", "/news/_payload.json"],
+        }),
+      ).generate();
+
+      const news = routeFor(manifest, "/news");
+      expect(news.source).toBe("^/news$");
+      expect(news.target).toEqual({ kind: "static" });
+      expect(news.headers).toEqual({
+        "cache-control": "s-maxage=60, stale-while-revalidate=31535940",
+      });
+      expect(news.fallback).toEqual({
+        kind: "compute",
+        computeName: "default",
+      });
+
+      // The exact rule is fully replaced by the file route: no second
+      // `^/news$` entry pointing at the compute remains.
+      expect(
+        manifest.routes.filter((r) => r.source === "^/news$"),
+      ).toHaveLength(1);
+      expect(() => validateHostingManifest(manifest)).not.toThrow();
+    });
+
+    it("covers the payload file of a cached page the same way", () => {
+      const manifest = new ManifestGenerator(
+        createBuildInfo({
+          nitroConfig: nitroConfig({
+            "/feed": { swr: 30 },
+            "/feed/_payload.json": { swr: 30 },
+          }),
+          prerenderedPaths: ["/feed", "/feed/_payload.json"],
+        }),
+      ).generate();
+
+      const payload = routeFor(manifest, "/feed/_payload.json");
+      expect(payload.target).toEqual({ kind: "static" });
+      expect(payload.headers?.["cache-control"]).toBe(
+        "s-maxage=30, stale-while-revalidate=31535970",
+      );
+    });
+
+    it("keeps the default prerender cache-control when the rule sets none (cors)", () => {
+      const manifest = new ManifestGenerator(
+        createBuildInfo({
+          nitroConfig: nitroConfig({ "/embed": { cors: true } }),
+          prerenderedPaths: ["/embed"],
+        }),
+      ).generate();
+
+      const embed = routeFor(manifest, "/embed");
+      expect(embed.target).toEqual({
+        kind: "static",
+        cacheControl: "public, max-age=3600",
+      });
+      expect(embed.headers?.["Access-Control-Allow-Origin"]).toBe("*");
+    });
+
+    it("emits one file route per prerendered path under a glob rule and leaves the rest to the compute", () => {
+      const manifest = new ManifestGenerator(
+        createBuildInfo({
+          nitroConfig: nitroConfig({ "/blog/**": { isr: 120 } }),
+          prerenderedPaths: ["/", "/blog/one", "/blog/two", "/about"],
+        }),
+      ).generate();
+
+      expect(routeFor(manifest, "/blog/one").target).toEqual({
+        kind: "static",
+      });
+      expect(routeFor(manifest, "/blog/two").target).toEqual({
+        kind: "static",
+      });
+      expect(routeFor(manifest, "/blog/three").target).toEqual({
+        kind: "compute",
+        computeName: "default",
+      });
+      expect(
+        manifest.routes.some(
+          (r) => r.source === "^/blog(/.*)?$" && r.target?.kind === "compute",
+        ),
+      ).toBe(true);
+      // Prerendered paths the rule does not match get no extra route.
+      const staticExact = manifest.routes.filter(
+        (r) => r.source === "^/about$" || r.source === "^/$",
+      );
+      expect(staticExact).toHaveLength(0);
+    });
+
+    it("lets the first matching rule claim a path", () => {
+      const manifest = new ManifestGenerator(
+        createBuildInfo({
+          nitroConfig: nitroConfig({
+            "/docs/intro": { isr: 60 },
+            "/docs/**": { cors: true },
+          }),
+          prerenderedPaths: ["/docs/intro"],
+        }),
+      ).generate();
+
+      const fileRoutes = manifest.routes.filter(
+        (r) => r.source === "^/docs/intro$" && r.target?.kind === "static",
+      );
+      expect(fileRoutes).toHaveLength(1);
+      expect(fileRoutes[0].headers).toEqual({
+        "cache-control": "s-maxage=60, stale-while-revalidate=31535940",
+      });
+    });
+
+    it("does not touch redirect, ssr:false or headers-only rules", () => {
+      const rules = {
+        "/old": { redirect: { to: "/", statusCode: 301 } },
+        "/spa": { ssr: false },
+        "/plain": { headers: { "x-test": "1" } },
+      };
+      const withPaths = new ManifestGenerator(
+        createBuildInfo({
+          nitroConfig: nitroConfig(rules),
+          prerenderedPaths: ["/old", "/spa", "/plain"],
+        }),
+      ).generate();
+      const without = new ManifestGenerator(
+        createBuildInfo({ nitroConfig: nitroConfig(rules) }),
+      ).generate();
+
+      expect(withPaths.routes).toEqual(without.routes);
+    });
+
+    it("prefixes the app base on both the rule and the file route", () => {
+      const manifest = new ManifestGenerator(
+        createBuildInfo({
+          nitroConfig: {
+            routeRules: { "/news": { isr: 60 } },
+            baseURL: "/app",
+            publicAssets: [],
+            preset: "node-server",
+          },
+          prerenderedPaths: ["/news"],
+        }),
+      ).generate();
+
+      const news = routeFor(manifest, "/app/news");
+      expect(news.source).toBe("^/app/news$");
+      expect(news.target).toEqual({ kind: "static" });
+    });
+
+    it("changes nothing when no path was prerendered", () => {
+      const withEmpty = new ManifestGenerator(
+        createBuildInfo({
+          nitroConfig: nitroConfig({ "/news": { isr: 60 } }),
+          prerenderedPaths: [],
+        }),
+      ).generate();
+      const withoutField = new ManifestGenerator(
+        createBuildInfo({ nitroConfig: nitroConfig({ "/news": { isr: 60 } }) }),
+      ).generate();
+
+      expect(withEmpty.routes).toEqual(withoutField.routes);
     });
   });
 });
