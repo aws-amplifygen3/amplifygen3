@@ -150,8 +150,7 @@ export function translateRewrite(
   return { status: 200, headers };
 }
 
-/** `set` is encoded as remove then append; the protocol has only those two. */
-type HeaderOp = { op: "append" | "remove" | "set"; value: string };
+type HeaderOp = { op: "append" | "set" | "delete"; value: string };
 
 /** Writes one header operation as directives and returns the next sequence number. */
 function encodeHeaderOperation(
@@ -161,9 +160,9 @@ function encodeHeaderOperation(
   key: string,
   { op, value }: HeaderOp,
 ): number {
-  if (op === "set") {
-    headers.set(`${prefix}-${seq}-header-remove-${key}`, "");
-    headers.set(`${prefix}-${seq + 1}-header-append-${key}`, value);
+  if (op === "delete") {
+    headers.set(`${prefix}-${seq}-header-set-${key}`, "");
+    headers.set(`${prefix}-${seq + 1}-header-remove-${key}`, "");
     return seq + 2;
   }
   headers.set(`${prefix}-${seq}-header-${op}-${key}`, value);
@@ -238,7 +237,7 @@ export function extractRequestHeaderOps(
     if (value !== null) {
       reqHeaders.set(name, { op: "set", value });
     } else {
-      reqHeaders.set(name, { op: "remove", value: "" });
+      reqHeaders.set(name, { op: "delete", value: "" });
     }
   }
 

@@ -254,7 +254,7 @@ describe("middleware adapter", () => {
       result.headers.forEach((value, key) => {
         if (
           key.startsWith("x-amplify-middleware-req-") &&
-          key.includes("-header-append-")
+          key.includes("-header-set-")
         ) {
           foundReqHeader = true;
           expect(value).toBe("Bearer token123");
@@ -588,10 +588,7 @@ describe("Middleware adapter response translation", () => {
       );
       let hasOp = false;
       result.headers.forEach((_value, key) => {
-        if (
-          key.includes("-header-append-") ||
-          key.includes("-header-remove-")
-        ) {
+        if (key.includes("-header-set-") || key.includes("-header-remove-")) {
           hasOp = true;
         }
       });
@@ -811,8 +808,7 @@ describe("header edits replace the existing value", () => {
     const result = translateNext(nextResponse({ "x-request-url": "/page" }));
 
     expect(directives(result.headers)).toEqual([
-      ["x-amplify-middleware-res-0-header-remove-x-request-url", ""],
-      ["x-amplify-middleware-res-1-header-append-x-request-url", "/page"],
+      ["x-amplify-middleware-res-0-header-set-x-request-url", "/page"],
     ]);
   });
 
@@ -825,8 +821,7 @@ describe("header edits replace the existing value", () => {
     );
 
     expect(directives(result.headers)).toEqual([
-      ["x-amplify-middleware-req-0-header-remove-x-geo-country", ""],
-      ["x-amplify-middleware-req-1-header-append-x-geo-country", "FR"],
+      ["x-amplify-middleware-req-0-header-set-x-geo-country", "FR"],
     ]);
   });
 
@@ -839,6 +834,32 @@ describe("header edits replace the existing value", () => {
     expect(directives(result.headers)).toEqual([
       ["x-amplify-middleware-res-0-header-append-set-cookie", "a=1; Path=/"],
       ["x-amplify-middleware-res-1-header-append-set-cookie", "b=2; Path=/"],
+    ]);
+  });
+});
+
+describe("request header overrides on the wire", () => {
+  function overrideResponse(init: Record<string, string>): Response {
+    return new Response(null, {
+      status: 200,
+      headers: { "x-middleware-next": "1", ...init },
+    });
+  }
+
+  function directiveList(headers: Headers): [string, string][] {
+    return Array.from(headers.entries())
+      .filter(([key]) => key.startsWith("x-amplify-middleware-req-"))
+      .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
+  }
+
+  it("deletes a request header with a set to empty followed by a remove", () => {
+    const result = translateNext(
+      overrideResponse({ "x-middleware-override-headers": "x-delete-me" }),
+    );
+
+    expect(directiveList(result.headers)).toEqual([
+      ["x-amplify-middleware-req-0-header-set-x-delete-me", ""],
+      ["x-amplify-middleware-req-1-header-remove-x-delete-me", ""],
     ]);
   });
 });
