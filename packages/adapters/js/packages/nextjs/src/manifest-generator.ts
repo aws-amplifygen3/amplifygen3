@@ -6,6 +6,12 @@ import { assertValidRegex } from "@aws-amplifygen3/deployment-manifest/regex";
 import { hasUserCacheTags } from "./cache-tags.js";
 import { replaceAnyCharClass } from "./route-regex.js";
 import {
+  localizeMiddlewareMatcherRegex,
+  localizeOptionsFor,
+  pickMiddlewareNextConfig,
+  unlocalizedMatcherMessage,
+} from "./runtime/i18n-middleware.js";
+import {
   COOKIE_HEADER_KEY,
   anchorHeaderName,
   anchorHostValue,
@@ -98,7 +104,7 @@ export function generateHostingManifest(ctx: BuildContext): HostingManifest {
   const basePath: string = ctx.config.basePath ?? "";
   const trailingSlash: boolean = ctx.config.trailingSlash === true;
   const imageSettings = extractImageSettings(ctx.config);
-  const middleware = generateMiddlewareSection(ctx.outputs);
+  const middleware = generateMiddlewareSection(ctx.outputs, ctx.config);
 
   const routes: RouteConfiguration[] = [];
 
@@ -613,6 +619,7 @@ function extractImageSettings(
 
 function generateMiddlewareSection(
   outputs: AdapterOutputs,
+  config: Record<string, any> = {},
 ): MiddlewareSection | undefined {
   const mw = outputs.middleware;
   if (!mw) return undefined;
@@ -620,10 +627,26 @@ function generateMiddlewareSection(
   const matchers = mw.config.matchers;
   if (!matchers || matchers.length === 0) return undefined;
 
+  const nextConfig = pickMiddlewareNextConfig(config);
+  const locales = nextConfig?.i18n?.locales ?? [];
+  const localizeOptions = {
+    ...localizeOptionsFor(nextConfig),
+    onUnrecognized: (regexSource: string) => {
+      console.warn(
+        `${MANIFEST_LOG_PREFIX} ${unlocalizedMatcherMessage(regexSource)}`,
+      );
+    },
+  };
   const statements: MatcherStatement[] = [];
   for (const matcher of matchers) {
     const statement: MatcherStatement = {
-      source: toFancyRegex(matcher.sourceRegex),
+      source: toFancyRegex(
+        localizeMiddlewareMatcherRegex(
+          matcher.sourceRegex,
+          locales,
+          localizeOptions,
+        ),
+      ),
     };
     if (matcher.has && matcher.has.length > 0) {
       statement.has = transformConditionEntries(matcher.has);

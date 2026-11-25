@@ -1235,6 +1235,39 @@ describe("bundleMiddleware via createAmplifyBundle", () => {
     expect(String(serverMjs![1])).toContain("__middlewareHandler");
   });
 
+  it("should wrap the middleware with the basePath and i18n config in the handler entry", async () => {
+    const options = makeMockOptions();
+    setupHappyPathMocks({
+      existsSync: (p) => {
+        if (p === "/app/.open-next/.build/middleware.mjs") return true;
+        if (p.includes("required-server-files.json")) return true;
+        return undefined;
+      },
+      readFileSync: (p) => {
+        if (p.includes("required-server-files.json")) {
+          return JSON.stringify({
+            config: {
+              basePath: "/docs",
+              i18n: { locales: ["en", "fr"], defaultLocale: "en" },
+            },
+          });
+        }
+        return undefined;
+      },
+    });
+
+    await createAmplifyBundle(options);
+
+    const entry = vi
+      .mocked(fs.writeFileSync)
+      .mock.calls.find((call) =>
+        String(call[0]).endsWith("_handler_entry.mjs"),
+      );
+    expect(String(entry![1])).toContain(
+      'createHandler(withNextConfig(middleware, {"basePath":"/docs","i18n":{"locales":["en","fr"],"defaultLocale":"en"}}))',
+    );
+  });
+
   it("should patch middleware.mjs to pass request headers as a plain object", async () => {
     // Next's edge adapter rebuilds the middleware request headers with
     // Object.entries(request.headers). A `Headers` instance has no own

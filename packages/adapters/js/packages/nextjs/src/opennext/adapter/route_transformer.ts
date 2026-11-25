@@ -14,6 +14,13 @@ import { readMiddlewareManifest } from "./build_analyzer.js";
 import { MIDDLEWARE_COMPUTE_NAME, NEXT_DATA_PATTERN } from "./types.js";
 import { replaceAnyCharClass } from "../../route-regex.js";
 import {
+  type LocalizeMatcherOptions,
+  localizeMiddlewareMatcherRegex,
+  localizeOptionsFor,
+  pickMiddlewareNextConfig,
+  unlocalizedMatcherMessage,
+} from "../../runtime/i18n-middleware.js";
+import {
   COOKIE_HEADER_KEY,
   anchorHeaderName,
   anchorHostValue,
@@ -128,6 +135,8 @@ export function transformConditions(
 
 export function transformMiddlewareMatchers(
   manifest: MiddlewareManifest,
+  locales: readonly string[] = [],
+  options: LocalizeMatcherOptions = {},
 ): MatcherStatement[] {
   const statements: MatcherStatement[] = [];
 
@@ -137,7 +146,9 @@ export function transformMiddlewareMatchers(
 
     for (const matcher of entry.matchers) {
       const statement: MatcherStatement = {
-        source: toFancyRegex(matcher.regexp),
+        source: toFancyRegex(
+          localizeMiddlewareMatcherRegex(matcher.regexp, locales, options),
+        ),
       };
 
       if (matcher.has && matcher.has.length > 0) {
@@ -158,11 +169,22 @@ export function transformMiddlewareMatchers(
 
 export function generateMiddlewareSection(
   appBuildOutputPath: string,
+  config: Record<string, any> = {},
 ): MiddlewareSection | undefined {
   const manifest = readMiddlewareManifest(appBuildOutputPath);
   if (!manifest) return undefined;
 
-  const matcher = transformMiddlewareMatchers(manifest);
+  const nextConfig = pickMiddlewareNextConfig(config);
+  const matcher = transformMiddlewareMatchers(
+    manifest,
+    nextConfig?.i18n?.locales ?? [],
+    {
+      ...localizeOptionsFor(nextConfig),
+      onUnrecognized: (regexSource) => {
+        logger.warn(unlocalizedMatcherMessage(regexSource));
+      },
+    },
+  );
   if (matcher.length === 0) return undefined;
 
   // Always append _next/data matcher per Amplify Middleware-Adapter API spec.

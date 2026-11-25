@@ -67,6 +67,7 @@ const NATIVE_RUNTIME_FILES = [
   "proxy-entrypoint.ts",
   "middleware-proxy-entrypoint.ts",
   "middleware-adapter.ts",
+  "i18n-middleware.ts",
   "middleware-http-server.ts",
   "amplify-cache-handler.cjs",
 ];

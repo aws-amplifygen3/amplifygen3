@@ -11,6 +11,11 @@ import {
   reportUntracedConditionBranches,
 } from "./external-conditions.js";
 import type { CopiedManifest } from "./external-conditions.js";
+import {
+  pickMiddlewareNextConfig,
+  renderAdapterImport,
+  renderCreateHandlerCall,
+} from "./runtime/i18n-middleware.js";
 import type { BuildContext } from "./types.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -727,6 +732,7 @@ export async function generateMiddlewareCompute(
 
   // Bundle middleware adapter handler
   const adapterSourcePath = resolveRuntimeFile("middleware-adapter.ts");
+  const middlewareNextConfig = pickMiddlewareNextConfig(ctx.config);
 
   // The registry key the middleware registers itself under; the edge chunks
   // (loaded in server.mjs) populate globalThis._ENTRIES[entryKey].
@@ -737,10 +743,10 @@ export async function generateMiddlewareCompute(
     // handler.mjs is imported) so _ENTRIES is already populated. Handler just
     // resolves the middleware function from the registry.
     const handlerEntrypointCode = [
-      `import { createHandler } from "${adapterSourcePath.replace(/\\/g, "/")}";`,
+      renderAdapterImport(adapterSourcePath, middlewareNextConfig),
       `const entry = await globalThis._ENTRIES["${entryKey}"];`,
       `const middleware = entry.default || entry;`,
-      `export default createHandler(middleware, { contract: "adapter" });`,
+      `export default ${renderCreateHandlerCall("adapter", middlewareNextConfig)};`,
     ].join("\n");
     const handlerEntrypointPath = path.join(
       middlewareDest,
@@ -779,7 +785,7 @@ export async function generateMiddlewareCompute(
 
     const handlerEntrypointCode = [
       `import { createRequire } from "node:module";`,
-      `import { createHandler } from "${adapterSourcePath.replace(/\\/g, "/")}";`,
+      renderAdapterImport(adapterSourcePath, middlewareNextConfig),
       `const require = createRequire(import.meta.url);`,
       // A proxy that imports a serverExternalPackage is an async Turbopack
       // module (it awaits `externalImport`), so its exports are a promise.
@@ -791,7 +797,7 @@ export async function generateMiddlewareCompute(
       // returns `{ response, waitUntil }` (it reads `arg.request.url`
       // directly). Pass the contract explicitly so the adapter does not rely
       // on the throw-and-retry auto-detection.
-      `export default createHandler(middleware, { contract: "adapter" });`,
+      `export default ${renderCreateHandlerCall("adapter", middlewareNextConfig)};`,
     ].join("\n");
     const handlerEntrypointPath = path.join(
       middlewareDest,
@@ -817,8 +823,8 @@ export async function generateMiddlewareCompute(
     );
     const handlerEntrypointCode = [
       `import middleware from "./middleware.mjs";`,
-      `import { createHandler } from "${adapterSourcePath.replace(/\\/g, "/")}";`,
-      `export default createHandler(middleware);`,
+      renderAdapterImport(adapterSourcePath, middlewareNextConfig),
+      `export default ${renderCreateHandlerCall(undefined, middlewareNextConfig)};`,
     ].join("\n");
     const handlerEntrypointPath = path.join(
       middlewareDest,

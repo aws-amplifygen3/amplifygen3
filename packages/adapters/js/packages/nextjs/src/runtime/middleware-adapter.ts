@@ -1,3 +1,5 @@
+export { withNextConfig } from "./i18n-middleware.js";
+
 interface AmplifyMiddlewareResponse {
   status: number;
   headers: Headers;

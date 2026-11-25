@@ -151,6 +151,190 @@ describe("generateMiddlewareCompute", () => {
     await fsp.rm(outsideDir, { recursive: true, force: true });
   });
 
+  it("passes the i18n and basePath config to the middleware handler", async () => {
+    const chunksDir = path.join(distDir, "server", "chunks");
+    const runtimeChunk = path.join(chunksDir, "[turbopack]_runtime.js");
+    fs.writeFileSync(
+      runtimeChunk,
+      `module.exports = function(id) { return { c: function(){}, m: function(){ return { exports: { default: function(req) { return new Response(null, {status:200}); } } }; } }; };`,
+    );
+    const middlewareFile = path.join(distDir, "server", "middleware.js");
+    fs.writeFileSync(
+      middlewareFile,
+      `var R=require("./chunks/[turbopack]_runtime.js")("server/middleware.js")\nmodule.exports=R.m(12345).exports`,
+    );
+    const mw: MiddlewareOutput = {
+      type: "MIDDLEWARE",
+      id: "middleware",
+      filePath: middlewareFile,
+      pathname: "/",
+      sourcePage: "/middleware",
+      runtime: "edge",
+      assets: { [path.relative(tempDir, runtimeChunk)]: runtimeChunk },
+      config: { matchers: [] },
+    };
+    const ctx = {
+      ...makeCtx(mw),
+      config: {
+        basePath: "/docs",
+        i18n: { locales: ["en", "fr"], defaultLocale: "en" },
+      },
+    };
+
+    await generateMiddlewareCompute(ctx, amplifyDir);
+
+    const handlerContent = fs.readFileSync(
+      path.join(amplifyDir, "compute", "middleware", "handler.mjs"),
+      "utf-8",
+    );
+    expect(handlerContent).toContain('"basePath": "/docs"');
+    expect(handlerContent).toContain('"locales": ["en", "fr"]');
+  });
+
+  it("leaves the middleware handler unchanged for an app with only a basePath", async () => {
+    const chunksDir = path.join(distDir, "server", "chunks");
+    const runtimeChunk = path.join(chunksDir, "[turbopack]_runtime.js");
+    fs.writeFileSync(
+      runtimeChunk,
+      `module.exports = function(id) { return { c: function(){}, m: function(){ return { exports: { default: function(req) { return new Response(null, {status:200}); } } }; } }; };`,
+    );
+    const middlewareFile = path.join(distDir, "server", "middleware.js");
+    fs.writeFileSync(
+      middlewareFile,
+      `var R=require("./chunks/[turbopack]_runtime.js")("server/middleware.js")\nmodule.exports=R.m(12345).exports`,
+    );
+    const mw: MiddlewareOutput = {
+      type: "MIDDLEWARE",
+      id: "middleware",
+      filePath: middlewareFile,
+      pathname: "/",
+      sourcePage: "/middleware",
+      runtime: "edge",
+      assets: { [path.relative(tempDir, runtimeChunk)]: runtimeChunk },
+      config: { matchers: [] },
+    };
+    const ctx = {
+      ...makeCtx(mw),
+      config: {
+        basePath: "/docs",
+      },
+    };
+
+    await generateMiddlewareCompute(ctx, amplifyDir);
+
+    const handlerContent = fs.readFileSync(
+      path.join(amplifyDir, "compute", "middleware", "handler.mjs"),
+      "utf-8",
+    );
+    expect(handlerContent).toContain(
+      'createHandler(middleware, { contract: "adapter" })',
+    );
+    expect(handlerContent).not.toContain("withNextConfig");
+  });
+
+  async function edgeRuntimeMiddleware(): Promise<MiddlewareOutput> {
+    const edgeChunksDir = path.join(distDir, "server", "edge", "chunks");
+    await fsp.mkdir(edgeChunksDir, { recursive: true });
+    const bootChunk = path.join(
+      edgeChunksDir,
+      "turbopack-edge-wrapper_boot.js",
+    );
+    fs.writeFileSync(
+      bootChunk,
+      `(globalThis.TURBOPACK||(globalThis.TURBOPACK=[])).push(["chunks/boot.js",94924,(e,t,l)=>{self._ENTRIES||={};self._ENTRIES.middleware_middleware={default:()=>new Response(null,{status:200})}}]);`,
+    );
+    return {
+      type: "MIDDLEWARE",
+      id: "middleware",
+      filePath: bootChunk,
+      pathname: "/",
+      sourcePage: "/middleware",
+      runtime: "edge",
+      assets: {
+        "server/edge/chunks/turbopack-edge-wrapper_boot.js": bootChunk,
+      },
+      edgeRuntime: {
+        modulePath: bootChunk,
+        entryKey: "middleware_middleware",
+        handlerExport: "handler",
+      },
+      config: { matchers: [] },
+    };
+  }
+
+  async function esmMiddleware(): Promise<MiddlewareOutput> {
+    const middlewareFile = path.join(distDir, "server", "middleware.js");
+    await fsp.mkdir(path.dirname(middlewareFile), { recursive: true });
+    fs.writeFileSync(
+      middlewareFile,
+      "export default function middleware() { return new Response(null, { status: 200 }); }\n",
+    );
+    return {
+      type: "MIDDLEWARE",
+      id: "middleware",
+      filePath: middlewareFile,
+      pathname: "/",
+      sourcePage: "/middleware",
+      runtime: "nodejs",
+      assets: {},
+      config: { matchers: [] },
+    };
+  }
+
+  async function handlerFor(
+    mw: MiddlewareOutput,
+    config: Record<string, unknown>,
+  ): Promise<string> {
+    await generateMiddlewareCompute({ ...makeCtx(mw), config }, amplifyDir);
+    return fs.readFileSync(
+      path.join(amplifyDir, "compute", "middleware", "handler.mjs"),
+      "utf-8",
+    );
+  }
+
+  const I18N_APP_CONFIG = {
+    basePath: "/docs",
+    i18n: { locales: ["en", "fr"], defaultLocale: "en" },
+  };
+
+  it("passes the i18n and basePath config to the edge runtime middleware handler", async () => {
+    const handlerContent = await handlerFor(
+      await edgeRuntimeMiddleware(),
+      I18N_APP_CONFIG,
+    );
+    expect(handlerContent).toContain("withNextConfig");
+    expect(handlerContent).toContain('"basePath": "/docs"');
+    expect(handlerContent).toContain('"locales": ["en", "fr"]');
+  });
+
+  it("leaves the edge runtime middleware handler unchanged for an app with only a basePath", async () => {
+    const handlerContent = await handlerFor(await edgeRuntimeMiddleware(), {
+      basePath: "/docs",
+    });
+    expect(handlerContent).toContain(
+      'createHandler(middleware, { contract: "adapter" })',
+    );
+    expect(handlerContent).not.toContain("withNextConfig");
+  });
+
+  it("passes the i18n and basePath config to the ESM middleware handler", async () => {
+    const handlerContent = await handlerFor(
+      await esmMiddleware(),
+      I18N_APP_CONFIG,
+    );
+    expect(handlerContent).toContain("withNextConfig");
+    expect(handlerContent).toContain('"basePath": "/docs"');
+    expect(handlerContent).toContain('"locales": ["en", "fr"]');
+  });
+
+  it("leaves the ESM middleware handler unchanged for an app with only a basePath", async () => {
+    const handlerContent = await handlerFor(await esmMiddleware(), {
+      basePath: "/docs",
+    });
+    expect(handlerContent).toContain("createHandler(middleware)");
+    expect(handlerContent).not.toContain("withNextConfig");
+  });
+
   it("handles CJS middleware (Turbopack output) without .mjs extension error", async () => {
     // Simulate Turbopack CJS middleware output
     const chunksDir = path.join(distDir, "server", "chunks");
