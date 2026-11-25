@@ -169,7 +169,7 @@ export function transformMiddlewareMatchers(
 
 export function generateMiddlewareSection(
   appBuildOutputPath: string,
-  config: Record<string, any> = {},
+  config?: unknown,
 ): MiddlewareSection | undefined {
   const manifest = readMiddlewareManifest(appBuildOutputPath);
   if (!manifest) return undefined;

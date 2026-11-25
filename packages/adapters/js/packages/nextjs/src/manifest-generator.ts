@@ -619,7 +619,7 @@ function extractImageSettings(
 
 function generateMiddlewareSection(
   outputs: AdapterOutputs,
-  config: Record<string, any> = {},
+  config?: unknown,
 ): MiddlewareSection | undefined {
   const mw = outputs.middleware;
   if (!mw) return undefined;
