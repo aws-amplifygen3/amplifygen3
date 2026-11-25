@@ -9,6 +9,7 @@
   "include": ["src", "types"],
   "exclude": [
     "src/runtime/proxy-entrypoint.ts",
-    "src/runtime/listen-address.ts"
+    "src/runtime/listen-address.ts",
+    "src/runtime/render-error-logger.ts"
   ]
 }

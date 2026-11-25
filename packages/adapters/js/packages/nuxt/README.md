@@ -61,12 +61,23 @@ export default defineNuxtConfig({
 
 Apps that configure their own image provider are left untouched.
 
+## Logging
+
+Nitro's error handler logs only errors it considers unhandled or fatal. A page
+whose setup code throws during server-side rendering is turned into an ordinary
+500 before it gets there, so the visitor sees an error page and the server log
+stays empty. The preset adds a Nitro plugin that logs every such 5xx from the
+Nitro `error` hook as `[render error] [GET] /path -> 500` followed by the
+error, so the failure shows up in the runtime log. Errors Nitro already logs
+(`[request error]`) are not logged twice.
+
 ## Package contents
 
 The published package is compiled JavaScript with type declarations, plus the
 TypeScript sources under `src/runtime/`. Those are shipped on purpose: the
-Nitro preset points its `entry` at `src/runtime/proxy-entrypoint.ts`, and
-Nitro's own rollup build compiles it into your app's server output. They are
+Nitro preset points its `entry` at `src/runtime/proxy-entrypoint.ts` and its
+`plugins` at `src/runtime/render-error-logger.ts`, and Nitro's own rollup build
+compiles them into your app's server output. They are
 written in plain JavaScript syntax so that build needs no TypeScript transform.
 
 ## Development

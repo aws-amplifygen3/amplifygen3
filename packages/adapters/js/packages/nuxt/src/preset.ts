@@ -13,6 +13,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export default () => ({
   extends: "node-server",
   entry: path.resolve(__dirname, "../src/runtime/proxy-entrypoint"),
+  // Logs server-side render failures (5xx) that Nitro's error handler does
+  // not; appended to the application's own plugins.
+  plugins: [path.resolve(__dirname, "../src/runtime/render-error-logger")],
   serveStatic: true,
   sourceMap: false,
   output: {
