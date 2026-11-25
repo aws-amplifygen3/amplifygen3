@@ -687,10 +687,12 @@ export async function generateMiddlewareCompute(
     (middlewareSrc.includes("module.exports") ||
       middlewareSrc.includes("require("));
 
+  const assets = containMiddlewareAssets(ctx, mw.assets);
+
   // Copy middleware assets (chunks, node_modules required by Turbopack runtime).
   // These are .next-derived paths that fs.copyFile dereferences, so enforce
   // repo-root containment at the copy site (see assertRealPathInsideRoot).
-  for (const [relPath, absPath] of Object.entries(mw.assets)) {
+  for (const [relPath, absPath] of Object.entries(assets)) {
     if (fs.existsSync(absPath)) {
       assertRealPathInsideRoot(
         ctx.repoRoot,
@@ -702,7 +704,7 @@ export async function generateMiddlewareCompute(
       if ((await fsp.stat(absPath)).isDirectory()) {
         await materializeMiddlewareDirAsset(
           ctx,
-          mw.assets,
+          assets,
           relPath,
           absPath,
           dest,
@@ -729,6 +731,9 @@ export async function generateMiddlewareCompute(
     mw.filePath,
     path.join(middlewareDestDir, middlewareBasename),
   );
+  if (isCjs) {
+    await declareCommonJsDistScope(ctx, middlewareDest);
+  }
 
   // Bundle middleware adapter handler
   const adapterSourcePath = resolveRuntimeFile("middleware-adapter.ts");
@@ -866,7 +871,7 @@ export async function generateMiddlewareCompute(
       `globalThis.require = createRequire(import.meta.url);`,
       `globalThis.AsyncLocalStorage = AsyncLocalStorage;`,
     );
-    for (const rel of orderEdgeChunks(mw.assets)) {
+    for (const rel of orderEdgeChunks(assets)) {
       edgePreamble.push(`await import(${JSON.stringify("./" + rel)});`);
     }
     // Fail loud if no chunk registered the entry. Without this the missing
@@ -876,7 +881,7 @@ export async function generateMiddlewareCompute(
       `if (!globalThis._ENTRIES || !globalThis._ENTRIES[${JSON.stringify(entryKey)}]) {`,
       `  throw new Error(`,
       `    "[nextjs] middleware bundle did not register _ENTRIES[" + ${JSON.stringify(JSON.stringify(entryKey))} + "] after loading edge chunks. " +`,
-      `    "Loaded: " + ${JSON.stringify(orderEdgeChunks(mw.assets).join(", "))} + ". " +`,
+      `    "Loaded: " + ${JSON.stringify(orderEdgeChunks(assets).join(", "))} + ". " +`,
       `    "Available _ENTRIES keys: " + (globalThis._ENTRIES ? Object.keys(globalThis._ENTRIES).join(", ") : "(none)") + "."`,
       `  );`,
       `}`,
@@ -947,6 +952,73 @@ export async function generateMiddlewareCompute(
 
   console.log(`${LOG_PREFIX} Middleware compute bundled at ${middlewareDest}`);
   return true;
+}
+
+/**
+ * Keep every middleware asset inside the middleware compute directory.
+ *
+ * Next keys a middleware asset by its path relative to the build output
+ * directory, which is where the compute lays it out and where `server.mjs`
+ * imports it from. In a monorepo the key for an edge chunk comes out as
+ * `../apps/web/.next/server/edge/chunks/...`: relative to the build output
+ * *name* rather than its location, so it climbs out of the compute directory.
+ * Written as-is, the chunk lands beside the compute instead of inside it and
+ * is missing at runtime. Such keys are rewritten to the asset's path relative
+ * to the build output directory, which is the key Next produces for the same
+ * chunk in a single-package repository. Keys that already stay inside the
+ * compute are left unchanged.
+ */
+export function containMiddlewareAssets(
+  ctx: Pick<BuildContext, "distDir">,
+  assets: Record<string, string>,
+): Record<string, string> {
+  const contained: Record<string, string> = {};
+  for (const [relPath, absPath] of Object.entries(assets)) {
+    const normalized = path.normalize(relPath).replace(/\\/g, "/");
+    const escapes = normalized === ".." || normalized.startsWith("../");
+    if (!escapes) {
+      contained[relPath] = absPath;
+      continue;
+    }
+    const fromDist = path.relative(ctx.distDir, absPath).replace(/\\/g, "/");
+    if (fromDist === ".." || fromDist.startsWith("../")) {
+      throw new Error(
+        `${LOG_PREFIX} middleware asset "${relPath}" resolves outside the ` +
+          `middleware compute directory and is not under the build output ` +
+          `directory (${ctx.distDir}), so it cannot be packaged.`,
+      );
+    }
+    contained[fromDist] = absPath;
+  }
+  return contained;
+}
+
+/**
+ * A CommonJS middleware is loaded with `require()` from its place under the
+ * build output directory inside the compute. The compute root declares
+ * `"type": "module"` for the generated entry files, so the build output tree
+ * needs its own package.json declaring CommonJS or Node parses the compiled
+ * middleware and its chunks as ES modules. Next writes that file as
+ * `<distDir>/package.json`; a bundler's trace does not always include it, so
+ * copy it when present and otherwise write the same declaration.
+ */
+async function declareCommonJsDistScope(
+  ctx: Pick<BuildContext, "repoRoot" | "distDir">,
+  middlewareDest: string,
+): Promise<void> {
+  const distMirror = path.join(
+    middlewareDest,
+    path.relative(ctx.repoRoot, ctx.distDir),
+  );
+  const dest = path.join(distMirror, "package.json");
+  if (fs.existsSync(dest)) return;
+  await fsp.mkdir(distMirror, { recursive: true });
+  const source = path.join(ctx.distDir, "package.json");
+  if (fs.existsSync(source)) {
+    await fsp.copyFile(source, dest);
+    return;
+  }
+  await fsp.writeFile(dest, JSON.stringify({ type: "commonjs" }) + "\n");
 }
 
 function resolveRuntimeFile(filename: string): string {
