@@ -213,6 +213,24 @@ export function encodeHeaderOperations(
 }
 
 /**
+ * Request headers middleware cannot edit: the connection and framing headers
+ * and the forwarded-origin headers. A replacement `Request` that carries none
+ * of them is not asking for them to be removed, so none is ever forwarded as an
+ * operation.
+ */
+const NON_EDITABLE_REQUEST_HEADERS = new Set([
+  "host",
+  "content-length",
+  "content-encoding",
+  "transfer-encoding",
+  "connection",
+  "x-forwarded-host",
+  "x-forwarded-proto",
+  "x-forwarded-for",
+  "x-forwarded-port",
+]);
+
+/**
  * Extract request header operations from the middleware response.
  * Uses x-middleware-override-headers to determine which headers were modified,
  * and x-middleware-request-{name} for the new values.
@@ -233,10 +251,13 @@ export function extractRequestHeaderOps(
     .filter((h) => h.length > 0);
 
   for (const name of overriddenNames) {
+    if (NON_EDITABLE_REQUEST_HEADERS.has(name)) {
+      continue;
+    }
     const value = response.headers.get(`x-middleware-request-${name}`);
     if (value !== null) {
       reqHeaders.set(name, { op: "set", value });
-    } else {
+    } else if (!name.startsWith("x-amplify-")) {
       reqHeaders.set(name, { op: "delete", value: "" });
     }
   }

@@ -852,6 +852,35 @@ describe("request header overrides on the wire", () => {
       .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
   }
 
+  it("does not delete the headers a replacement Request leaves out when the platform owns them", () => {
+    const result = translateNext(
+      overrideResponse({
+        "x-middleware-override-headers":
+          "host,content-length,x-forwarded-host,x-forwarded-proto,x-amplify-astro-locals,x-gone",
+      }),
+    );
+
+    expect(directiveList(result.headers)).toEqual([
+      ["x-amplify-middleware-req-0-header-set-x-gone", ""],
+      ["x-amplify-middleware-req-1-header-remove-x-gone", ""],
+    ]);
+  });
+
+  it("does not let middleware set the headers the platform owns", () => {
+    const result = translateNext(
+      overrideResponse({
+        "x-middleware-override-headers": "host,x-forwarded-host,x-keep",
+        "x-middleware-request-host": "other.example",
+        "x-middleware-request-x-forwarded-host": "other.example",
+        "x-middleware-request-x-keep": "1",
+      }),
+    );
+
+    expect(directiveList(result.headers)).toEqual([
+      ["x-amplify-middleware-req-0-header-set-x-keep", "1"],
+    ]);
+  });
+
   it("deletes a request header with a set to empty followed by a remove", () => {
     const result = translateNext(
       overrideResponse({ "x-middleware-override-headers": "x-delete-me" }),
