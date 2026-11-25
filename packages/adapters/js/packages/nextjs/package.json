@@ -62,7 +62,7 @@
     "@ast-grep/napi": "^0.40.5",
     "@aws-amplifygen3/deployment-manifest": "^1.0.0",
     "@aws-amplifygen3/nodejs-server-runtime": "^1.0.0",
-    "@opennextjs/aws": "^3.0.0",
+    "@opennextjs/aws": "^4.2.0",
     "@vercel/nft": "^1.11.2",
     "esbuild": "0.25.4",
     "fs-extra": "^11.2.0",
