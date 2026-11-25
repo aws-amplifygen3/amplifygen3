@@ -1,5 +1,13 @@
 # @aws-amplifygen3/adapter-nextjs
 
+## 1.0.1
+
+### Patch Changes
+
+- Run middleware for default locale paths without a locale prefix on apps with i18n, and pass i18n and basePath to the middleware request so `nextUrl.pathname`, `nextUrl.locale` and `nextUrl.basePath` match Next.js. `locale: false` matchers are localized too. A matcher that cannot be localized exactly prints a build warning.
+- Pass the request body to Next.js-compiled middleware (the `{ request }` contract) as bytes instead of a stream. Middleware built for the edge runtime rejects a stream body without `duplex`, which made every POST, PUT or PATCH that reached it return 500.
+- Pass the request body to middleware. The middleware runtime built its `Request` without the body, so `request.text()`, `request.json()` and `request.arrayBuffer()` returned nothing for a POST, PUT or PATCH request even though the manifest sets `includeBody` for the middleware compute. GET and HEAD requests are unchanged.
+
 ## 1.0.0
 
 ### Major Changes
