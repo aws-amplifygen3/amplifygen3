@@ -1,6 +1,6 @@
 {
   "@aws-amplifygen3/adapter-nextjs": {
-    "version": "1.0.1",
+    "version": "1.0.2",
     "inputs": [
       "node_modules/@ast-grep/napi-darwin-arm64@0.40.5",
       "node_modules/@ast-grep/napi-darwin-x64@0.40.5",
