@@ -92,6 +92,27 @@ describe("exactPathPattern", () => {
   });
 });
 
+describe("encoded concrete paths", () => {
+  it.each([
+    "/cases/[slug]",
+    "/notes [draft].html",
+    "/日本語",
+    "/question?.html",
+    "/hash#.html",
+  ])(
+    "matches both spellings of %s without interpreting regex metacharacters",
+    (urlPath) => {
+      const pattern = new RegExp(exactPathPattern(urlPath));
+      expect(pattern.test(urlPath)).toBe(true);
+      expect(
+        pattern.test(urlPath.split("/").map(encodeURIComponent).join("/")),
+      ).toBe(true);
+      expect(pattern.test("/unrelated")).toBe(false);
+      expect(pattern.test(urlPath + "/extra")).toBe(false);
+    },
+  );
+});
+
 describe("ManifestGenerator public asset routes", () => {
   const gen = new ManifestGenerator("default");
 
@@ -120,7 +141,7 @@ describe("ManifestGenerator public asset routes", () => {
 
     // Asset routes come before the prerendered page and the catch-all.
     expect(sources.indexOf(robots.source)).toBeLessThan(
-      sources.indexOf("^/about$"),
+      sources.indexOf(exactPathPattern("/about")),
     );
   });
 
@@ -172,14 +193,18 @@ describe("prerendered pages", () => {
     const builder = fakeBuilder(["/about", "/faq"]);
     builder.prerendered.pages.set("/faq", { file: "faq/index.html" });
     const manifest = new ManifestGenerator("default").generate(builder);
-    const about = manifest.routes.find((r) => r.source === "^/about$")!;
+    const about = manifest.routes.find(
+      (r) => r.source === exactPathPattern("/about"),
+    )!;
     expect(about.target).toEqual({
       kind: "rewrite",
       targetUri: "/about.html",
       cacheControl: "public, max-age=3600",
     });
     expect(about.fallback).toEqual({ kind: "compute", computeName: "default" });
-    const faq = manifest.routes.find((r) => r.source === "^/faq$")!;
+    const faq = manifest.routes.find(
+      (r) => r.source === exactPathPattern("/faq"),
+    )!;
     expect(faq.target).toEqual({
       kind: "rewrite",
       targetUri: "/faq/index.html",
@@ -240,4 +265,25 @@ describe("prerendered assets (endpoints)", () => {
       false,
     );
   });
+});
+
+describe("literal prerendered URL paths", () => {
+  it.each(["/release(1)", "/file*", "/[slug]", "/draft("])(
+    "routes %s to its prerendered file without matching unrelated paths",
+    (urlPath) => {
+      const { routes } = new ManifestGenerator("default").generate(
+        fakeBuilder([urlPath]),
+      );
+      const routeFor = (path: string) =>
+        routes.find((route) => new RegExp(route.source).test(path));
+      expect(routeFor(urlPath)?.target.kind).toBe("rewrite");
+      expect(
+        routeFor(urlPath.split("/").map(encodeURIComponent).join("/"))?.target
+          .kind,
+      ).toBe("rewrite");
+      expect(routeFor("/release1")?.target.kind).toBe("compute");
+      expect(routeFor("/fileeeee")?.target.kind).toBe("compute");
+      expect(routeFor("/unrelated")?.target.kind).toBe("compute");
+    },
+  );
 });
