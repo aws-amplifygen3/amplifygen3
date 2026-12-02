@@ -112,10 +112,9 @@ export class RouteRuleParser {
         }
       }
       const route = this.parseCustomHeaders(pattern, { headers });
-      // A literal child must also win for its trailing-slash spelling, as it
-      // does in Nitro; otherwise the parent's wildcard would catch it again.
+      // Normalized literal paths must keep both slash spellings, even when
+      // there is no parent; otherwise a standalone `/page/` loses its route.
       if (
-        parents.length > 0 &&
         pattern !== "/" &&
         !pattern.includes("*") &&
         !route.source.endsWith("/?$")

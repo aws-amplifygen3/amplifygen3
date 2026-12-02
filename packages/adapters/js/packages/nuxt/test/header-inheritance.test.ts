@@ -4,6 +4,21 @@ import { RouteRuleParser } from "../src/route-rule-parser.js";
 import type { NitroRouteRule } from "../src/types.js";
 
 describe("nested header-only route rules", () => {
+  it.each(["/standalone", "/standalone/"])(
+    "keeps both URL spellings for a standalone literal rule %s",
+    (pattern) => {
+      const routes = new RouteRuleParser("/", "default").parseAll({
+        [pattern]: { headers: { standalone: "yes" } },
+      });
+      for (const path of ["/standalone", "/standalone/"]) {
+        expect(new RegExp(routes[0].source).test(path)).toBe(true);
+      }
+      expect(new RegExp(routes[0].source).test("/standalone/extra")).toBe(
+        false,
+      );
+      assertValidRegex(routes[0].source);
+    },
+  );
   it.each([
     ["/", false],
     ["/", true],
