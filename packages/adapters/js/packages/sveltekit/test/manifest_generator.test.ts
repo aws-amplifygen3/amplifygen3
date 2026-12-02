@@ -241,3 +241,57 @@ describe("prerendered assets (endpoints)", () => {
     );
   });
 });
+
+describe("paths.base", () => {
+  it.each(["/app", "/nested/app", "/app.v1"])(
+    "routes static output under %s while leaving SSR URLs intact",
+    (base) => {
+      const builder = fakeBuilder(
+        [`${base}/about`],
+        { [`${base}/account`]: `${base}/login` },
+        [`${base}/sitemap.xml`],
+      );
+      builder.config = { kit: { paths: { base } } } as Builder["config"];
+      builder.prerendered.pages.set(`${base}/about`, { file: "about.html" });
+      const { routes } = new ManifestGenerator("default").generate(builder, [
+        "/robots.txt",
+        "/app/robots.txt",
+      ]);
+      const routeFor = (url: string) =>
+        routes.find((r) => new RegExp(r.source).test(url))!;
+      expect(routeFor(`${base}/_app/immutable/main.js`).target).toEqual({
+        kind: "static",
+        cacheControl: "public, max-age=31536000, immutable",
+      });
+      for (const file of ["/robots.txt", "/app/robots.txt"]) {
+        expect(routeFor(`${base}${file}`).target).toEqual({
+          kind: "static",
+          cacheControl: "public, max-age=0, s-maxage=3600",
+        });
+      }
+      expect(routeFor(`${base}/about`).target).toMatchObject({
+        kind: "rewrite",
+        targetUri: `${base}/about.html`,
+      });
+      for (const file of ["about.html", "sitemap.xml"]) {
+        expect(routeFor(`${base}/${file}`).target).toMatchObject({
+          kind: "static",
+          cacheControl: "public, max-age=3600",
+        });
+      }
+      for (const url of [
+        `${base}/ssr`,
+        `${base}/account`,
+        `${base}-extra/robots.txt`,
+        `${base.replace(".", "X")}-extra/_app/main.js`,
+        "/robots.txt",
+        "/_app/main.js",
+      ]) {
+        expect(routeFor(url).target, url).toEqual({
+          kind: "compute",
+          computeName: "default",
+        });
+      }
+    },
+  );
+});
