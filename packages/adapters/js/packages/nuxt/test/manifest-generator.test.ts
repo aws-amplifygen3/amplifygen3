@@ -68,6 +68,8 @@ describe("ManifestGenerator", () => {
       ["/legacy/**", "/archive/**", 301],
       ["/legacy/**", "https://example.com/archive/**", 308],
       ["/single", "/archive/**", 302],
+      ["/legacy/**", "/**", 307],
+      ["/legacy/**", "https://example.com/**", 308],
     ])("sends %s -> %s (%s) directly to Nitro", (pattern, to, statusCode) => {
       for (const baseURL of ["/", "/app/"]) {
         const buildInfo = createBuildInfo();
@@ -138,6 +140,40 @@ describe("ManifestGenerator", () => {
         });
       },
     );
+  });
+
+  describe("literal wildcard-like redirect destinations", () => {
+    it.each(["/archive/**?q=1", "/archive/**/"])(
+      "keeps %s literal, matching Nitro's trailing /** check",
+      (to) => {
+        const buildInfo = createBuildInfo();
+        buildInfo.nitroConfig.routeRules = {
+          "/legacy/**": { redirect: { to, statusCode: 307 } },
+        };
+        const manifest = new ManifestGenerator(buildInfo).generate();
+        const firstMatch = manifest.routes.find((route) =>
+          new RegExp(route.source).test("/legacy/a"),
+        );
+        expect(firstMatch?.target).toEqual({
+          kind: "redirect",
+          targetUri: to,
+          statusCode: 307,
+        });
+      },
+    );
+
+    it("does not introduce compute routes into a static-only manifest", () => {
+      const buildInfo = createBuildInfo({ hasSSR: false });
+      buildInfo.nitroConfig.routeRules = {
+        "/legacy/**": { redirect: { to: "/archive/**" } },
+      };
+      const manifest = new ManifestGenerator(buildInfo).generate();
+      expect(manifest.compute).toEqual({});
+      expect(
+        manifest.routes.some((route) => route.target?.kind === "compute"),
+      ).toBe(false);
+      expect(() => validateHostingManifest(manifest)).not.toThrow();
+    });
   });
 
   describe("SSR manifest generation", () => {
