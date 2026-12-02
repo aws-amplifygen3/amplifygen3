@@ -7,7 +7,8 @@ export function waitForReady(
   path: string = "/",
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    const deadline = Date.now() + startupTimeoutMs;
+    // Wall-clock corrections must not extend or shorten the startup budget.
+    const deadline = performance.now() + startupTimeoutMs;
     let settled = false;
     let request: http.ClientRequest | undefined;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -31,7 +32,7 @@ export function waitForReady(
 
     // A socket timeout is inactivity-based, not a bound on the whole readiness check.
     function checkDeadline() {
-      const remaining = deadline - Date.now();
+      const remaining = deadline - performance.now();
       if (remaining <= 0) {
         expire();
         return;
@@ -45,7 +46,7 @@ export function waitForReady(
 
     function poll() {
       if (settled) return;
-      if (Date.now() >= deadline) {
+      if (performance.now() >= deadline) {
         expire();
         return;
       }
@@ -55,7 +56,7 @@ export function waitForReady(
           res.resume();
           if (settled || request !== req) return;
           // A response can be dispatched before an overdue timer gets its turn.
-          if (Date.now() >= deadline) expire();
+          if (performance.now() >= deadline) expire();
           else settle();
         });
         request = req;
@@ -63,7 +64,7 @@ export function waitForReady(
         req.on("error", () => {
           if (settled || request !== req) return;
           request = undefined;
-          const remaining = deadline - Date.now();
+          const remaining = deadline - performance.now();
           if (remaining <= 0) expire();
           else retryTimer = setTimeout(poll, Math.min(100, remaining));
         });

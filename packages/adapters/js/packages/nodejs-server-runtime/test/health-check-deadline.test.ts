@@ -8,7 +8,9 @@ describe("readiness deadline", () => {
   let respond: (response: http.IncomingMessage) => void;
 
   beforeEach(() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({
+      toFake: ["Date", "setTimeout", "clearTimeout", "performance"],
+    });
     requests = [];
     vi.spyOn(http, "get").mockImplementation(((
       _options: unknown,
@@ -49,9 +51,11 @@ describe("readiness deadline", () => {
   });
 
   it("refuses a response delivered after the deadline before the timer callback runs", async () => {
-    const start = Date.now();
+    const start = performance.now();
+    const wallStart = Date.now();
     const result = observe(waitForReady("localhost", 3000, 100));
-    vi.setSystemTime(start + 100);
+    vi.setSystemTime(wallStart + 100);
+    vi.spyOn(performance, "now").mockReturnValue(start + 100);
     respond(response());
     expect(await result).toBe("timeout");
     expect(vi.getTimerCount()).toBe(0);
@@ -121,6 +125,25 @@ describe("readiness deadline", () => {
     await expect(waitForReady("localhost", 3000, 100)).rejects.toThrow(
       "invalid host",
     );
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps the elapsed-time deadline when the wall clock moves backward", async () => {
+    const result = observe(waitForReady("localhost", 3000, 100));
+    const now = Date.now.bind(Date);
+    vi.spyOn(Date, "now").mockImplementation(() => now() - 400);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await result).toBe("timeout");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("accepts an on-time response when the wall clock moves forward", async () => {
+    const result = observe(waitForReady("localhost", 3000, 100));
+    const now = Date.now.bind(Date);
+    vi.spyOn(Date, "now").mockImplementation(() => now() + 400);
+    await vi.advanceTimersByTimeAsync(70);
+    respond(response());
+    expect(await result).toBe("ready");
     expect(vi.getTimerCount()).toBe(0);
   });
 });
