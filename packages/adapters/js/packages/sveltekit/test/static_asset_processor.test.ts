@@ -9,7 +9,7 @@ const tempDirs: string[] = [];
 afterEach(() => tempDirs.splice(0).forEach((dir) => fs.removeSync(dir)));
 
 describe("static output placement", () => {
-  it.each(["", "/app", "/nested/app"])(
+  it.each(["", "/app", "/nested/app", "/_app"])(
     "places client and prerendered files under base %j and removes redirect stubs",
     async (base) => {
       const output = fs.mkdtempSync(path.join(os.tmpdir(), "sk-base-"));

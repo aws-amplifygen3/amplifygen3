@@ -243,7 +243,7 @@ describe("prerendered assets (endpoints)", () => {
 });
 
 describe("paths.base", () => {
-  it.each(["/app", "/nested/app", "/app.v1"])(
+  it.each(["/app", "/nested/app", "/app.v1", "/_app"])(
     "routes static output under %s while leaving SSR URLs intact",
     (base) => {
       const builder = fakeBuilder(
@@ -277,6 +277,14 @@ describe("paths.base", () => {
         expect(routeFor(`${base}/${file}`).target).toMatchObject({
           kind: "static",
           cacheControl: "public, max-age=3600",
+        });
+      }
+      if (base.includes(".")) {
+        expect(
+          routeFor(`${base.replace(".", "X")}/_app/main.js`).target,
+        ).toEqual({
+          kind: "compute",
+          computeName: "default",
         });
       }
       for (const url of [
