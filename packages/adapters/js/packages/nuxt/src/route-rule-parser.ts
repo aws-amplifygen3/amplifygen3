@@ -29,12 +29,15 @@ export class RouteRuleParser {
     const cacheRoutes: RouteConfiguration[] = [];
     const corsRoutes: RouteConfiguration[] = [];
     const spaRoutes: RouteConfiguration[] = [];
-    const headerRoutes: RouteConfiguration[] = [];
+    const headerRules = new Map<string, NitroRouteRule>();
 
     for (const [pattern, rule] of Object.entries(routeRules)) {
       if (pattern.startsWith("/_nuxt")) {
         continue;
       }
+      const normalizedPattern = pattern.replace(/\/$/, "") || "/";
+      // An empty later alias also replaces an earlier header-only rule.
+      headerRules.delete(normalizedPattern);
       if (rule.redirect) {
         redirectRoutes.push(this.parseRedirect(pattern, rule));
       } else if (
@@ -47,7 +50,9 @@ export class RouteRuleParser {
       } else if (rule.ssr === false) {
         spaRoutes.push(this.parseSPARoute(pattern, rule));
       } else if (rule.headers && Object.keys(rule.headers).length > 0) {
-        headerRoutes.push(this.parseCustomHeaders(pattern, rule));
+        // Nitro's matcher normalizes a trailing slash, with the last rule for
+        // the same path taking precedence.
+        headerRules.set(normalizedPattern, rule);
       }
 
       // Warn about combined properties that are silently dropped due to precedence
@@ -59,8 +64,68 @@ export class RouteRuleParser {
       ...cacheRoutes,
       ...corsRoutes,
       ...spaRoutes,
-      ...headerRoutes,
+      ...this.parseHeaderRules(headerRules),
     ];
+  }
+
+  /**
+   * A fixed-prefix /** header rule applies to every descendant, not just the
+   * first route that Hosting matches. Flatten that hierarchy into each child's
+   * headers, then emit children before their parents.
+   */
+  private parseHeaderRules(
+    rules: ReadonlyMap<string, NitroRouteRule>,
+  ): RouteConfiguration[] {
+    const patterns = [...rules.keys()];
+    const isParent = (parent: string, child: string) => {
+      if (parent === child || !parent.endsWith("/**")) return false;
+      const prefix = parent.slice(0, -3);
+      if (prefix.includes("*") || prefix.includes(":")) return false;
+      return child === prefix || child.startsWith(`${prefix}/`);
+    };
+    const routes: RouteConfiguration[] = [];
+    const visited = new Set<string>();
+    const emit = (pattern: string) => {
+      if (visited.has(pattern)) return;
+      visited.add(pattern);
+      for (const child of patterns) {
+        if (isParent(pattern, child)) emit(child);
+      }
+      const parents = patterns
+        .filter((parent) => isParent(parent, pattern))
+        .sort((a, b) => b.length - a.length);
+      const headers = { ...rules.get(pattern)!.headers };
+      const names = new Set(
+        Object.keys(headers).map((key) => key.toLowerCase()),
+      );
+      // HTTP header names are case-insensitive: a child's spelling must not
+      // leave a differently cased parent key that can overwrite its value.
+      for (const parent of parents) {
+        for (const [key, value] of Object.entries(
+          rules.get(parent)!.headers!,
+        )) {
+          const name = key.toLowerCase();
+          if (!names.has(name)) {
+            headers[key] = value;
+            names.add(name);
+          }
+        }
+      }
+      const route = this.parseCustomHeaders(pattern, { headers });
+      // A literal child must also win for its trailing-slash spelling, as it
+      // does in Nitro; otherwise the parent's wildcard would catch it again.
+      if (
+        parents.length > 0 &&
+        pattern !== "/" &&
+        !pattern.includes("*") &&
+        !route.source.endsWith("/?$")
+      ) {
+        route.source = route.source.slice(0, -1) + "/?$";
+      }
+      routes.push(route);
+    };
+    for (const pattern of patterns) emit(pattern);
+    return routes;
   }
 
   /**
