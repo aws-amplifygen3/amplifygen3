@@ -337,7 +337,9 @@ describe("paths.base", () => {
         { [`${base}/account`]: `${base}/login` },
         [`${base}/sitemap.xml`],
       );
-      builder.config = { kit: { paths: { base }, appDir: "_app" } } as Builder["config"];
+      builder.config = {
+        kit: { appDir: "_app", paths: { base } },
+      } as Builder["config"];
       builder.prerendered.pages.set(`${base}/about`, { file: "about.html" });
       const { routes } = new ManifestGenerator("default").generate(builder, [
         "/robots.txt",
