@@ -271,6 +271,18 @@ export class ManifestGenerator {
           if (claimed.has(requestPath) || !matcher.test(requestPath)) continue;
           claimed.add(requestPath);
           const fileRoute = this.prerenderedFileRoute(requestPath, rule);
+          const barePath = requestPath.replace(/\/$/, "");
+          // Nitro serves public assets with either trailing-slash spelling.
+          // Keep both static when the rule would otherwise send them to compute.
+          if (
+            barePath &&
+            matcher.test(barePath) &&
+            matcher.test(`${barePath}/`)
+          ) {
+            fileRoute.source = `${globToRegex(barePath).slice(0, -1)}/?$`;
+            claimed.add(barePath);
+            claimed.add(`${barePath}/`);
+          }
           routes.push(fileRoute);
           // An exact rule for a prerendered path is fully replaced by its
           // file route; keeping it would add a route no request can reach.

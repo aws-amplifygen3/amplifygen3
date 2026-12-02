@@ -212,11 +212,13 @@ describe("ManifestGenerator", () => {
       const info = createBuildInfo({ prerenderedPaths: ["/items/42"] });
       info.nitroConfig.routeRules = { "/items/:id": { isr: 60 } };
       const manifest = new ManifestGenerator(info).generate();
-      const route = manifest.routes.find((r) =>
-        new RegExp(r.source).test("/items/42"),
-      );
-      expect(route?.target?.kind).toBe("static");
-      expect(route?.headers?.["cache-control"]).toContain("s-maxage=60");
+      for (const requestPath of ["/items/42", "/items/42/"]) {
+        const route = manifest.routes.find((r) =>
+          new RegExp(r.source).test(requestPath),
+        );
+        expect(route?.target?.kind).toBe("static");
+        expect(route?.headers?.["cache-control"]).toContain("s-maxage=60");
+      }
     });
   });
 
