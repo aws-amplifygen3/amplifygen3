@@ -30,7 +30,7 @@ function fakeBuilder(
     ]),
   );
   return {
-    config: { kit: { paths: { base: "" } } },
+    config: { kit: { paths: { base: "" }, appDir: "_app" } },
     prerendered: {
       // `paths` is pages ∪ assets ∪ redirects, exactly as SvelteKit reports it.
       paths: [...prerendered, ...assets, ...Object.keys(redirects)],
@@ -45,6 +45,46 @@ function fakeBuilder(
     },
   } as unknown as Builder;
 }
+
+describe("configured app directory", () => {
+  for (const major of [2, 3]) {
+    it.each([
+      "_app",
+      "custom-assets",
+      "internal/app",
+      "assets.v1",
+      "assets+v1",
+    ])(`serves assets under %s with Kit ${major} configuration`, (appDir) => {
+      const builder = fakeBuilder();
+      const kit = { appDir, paths: { base: "" } };
+      const config =
+        major === 2
+          ? { kit }
+          : {
+              ...kit,
+              get kit() {
+                throw new Error("must not read Kit 3's deprecated getter");
+              },
+            };
+      Object.assign(builder, { config });
+      const { routes } = new ManifestGenerator("default").generate(builder);
+      const target = (path: string) =>
+        routes.find((r) => new RegExp(r.source).test(path))?.target;
+      expect(target(`/${appDir}/immutable/entry/app.js`)).toEqual({
+        kind: "static",
+        cacheControl: "public, max-age=31536000, immutable",
+      });
+      expect(target(`/${appDir}/version.json`)?.kind).toBe("static");
+      expect(target(`/${appDir}-other/immutable/app.js`)?.kind).toBe("compute");
+      if (appDir === "assets.v1")
+        expect(target("/assetsXv1/immutable/app.js")?.kind).toBe("compute");
+      if (appDir === "assets+v1")
+        expect(target("/assetssv1/immutable/app.js")?.kind).toBe("compute");
+      if (appDir !== "_app")
+        expect(target("/_app/immutable/app.js")?.kind).toBe("compute");
+    });
+  }
+});
 
 describe("collectPublicAssetPaths", () => {
   it("keeps static/ files and drops the hashed app directory", () => {

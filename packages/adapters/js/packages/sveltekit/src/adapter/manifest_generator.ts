@@ -7,6 +7,7 @@ import {
 } from "@aws-amplifygen3/deployment-manifest";
 import { validateRouteRegex } from "./route_pattern_converter.js";
 import { escapeRegex } from "./escape_regex.js";
+import { kitConfig } from "./kit_config.js";
 
 /**
  * Cache policy for `static/` files: revalidate at the browser, cache an hour at
@@ -38,9 +39,10 @@ export class ManifestGenerator {
     publicAssetPaths: readonly string[] = [],
   ): HostingManifest {
     const routes: RouteConfiguration[] = [];
+    const appDir = escapeRegex(kitConfig(builder).appDir);
 
     const immutableRoute: RouteConfiguration = {
-      source: "^/_app/.*$",
+      source: `^/${appDir}/.*$`,
       target: {
         kind: "static",
         cacheControl: "public, max-age=31536000, immutable",

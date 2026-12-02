@@ -40,3 +40,10 @@ but unlisted URLs return 404.
 
 CI uploads the output inside `amplify-output.tar` to preserve the literal `*`
 in prerendered filenames. Extract the tar file to inspect the `.amplify/` bundle.
+
+## Custom application directory
+
+Build with `TEST_APP_DIR=custom-assets npm run build` (or
+`TEST_APP_DIR=internal/app npm run build`) to exercise a non-default `appDir`.
+Serve the output with the hosting emulator and check that the JavaScript and CSS
+URLs referenced by the home page return 200 from static assets.
