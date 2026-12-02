@@ -78,7 +78,26 @@ export class ManifestGenerator {
     if (hasSSR) {
       const parser = new RouteRuleParser(baseURL, COMPUTE_NAME);
       const ruleRoutes = parser.parseAll(nitroConfig.routeRules);
-      routes.push(...this.servePrerenderedPathsStatically(ruleRoutes, baseURL));
+      const prerenderedRoutes = this.servePrerenderedPathsStatically(
+        ruleRoutes,
+        baseURL,
+      );
+      for (const route of prerenderedRoutes) {
+        // Nitro expands wildcard destinations using the request path and query.
+        // Defer after static optimization so prerendered files cannot shadow
+        // these redirects, which must go directly to the compute.
+        if (
+          route.target?.kind === "redirect" &&
+          route.target.targetUri.endsWith("/**")
+        ) {
+          routes.push({
+            ...route,
+            target: { kind: "compute", computeName: COMPUTE_NAME },
+          });
+        } else {
+          routes.push(route);
+        }
+      }
     }
 
     // 4. Prerendered page routes (excluding error pages handled separately)

@@ -22,6 +22,11 @@ export default defineNuxtConfig({
     // Redirect: 307 to another route -> redirect route target.
     "/old-home": { redirect: "/" },
     "/promo": { redirect: { to: "/products/1", statusCode: 301 } },
+    // Wildcard destinations must be expanded by Nitro, including the query.
+    "/old-products/**": {
+      redirect: { to: "/products/**", statusCode: 301 },
+    },
+    "/old-docs/**": { redirect: "https://example.com/docs/**" },
     // Custom response headers -> header route.
     "/headers": { headers: { "x-fixture-header": "nuxt" } },
   },
