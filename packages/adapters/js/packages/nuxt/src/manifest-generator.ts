@@ -6,7 +6,7 @@ import type {
 } from "@aws-amplifygen3/deployment-manifest";
 import type { NuxtBuildInfo } from "./types.js";
 import { RouteRuleParser } from "./route-rule-parser.js";
-import { globToRegex } from "./glob-to-regex.js";
+import { globToRegex, routePatternToRegex } from "./glob-to-regex.js";
 import { prependBaseURL } from "./fs-utils.js";
 
 const COMPUTE_NAME = "default";
@@ -67,7 +67,7 @@ export class ManifestGenerator {
       for (const route of this.buildInfo.serverRoutes ?? []) {
         if (route === "/**" || route === "/") continue;
         routes.push({
-          source: globToRegex(prependBaseURL(route, baseURL)),
+          source: routePatternToRegex(route, baseURL),
           target: { kind: "compute", computeName: COMPUTE_NAME },
           fallback: { kind: "compute", computeName: COMPUTE_NAME },
         });

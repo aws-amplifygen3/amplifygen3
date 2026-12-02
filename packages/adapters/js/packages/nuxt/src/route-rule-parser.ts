@@ -1,7 +1,6 @@
 import type { RouteConfiguration } from "@aws-amplifygen3/deployment-manifest";
 import type { NitroRouteRule } from "./types.js";
-import { globToRegex } from "./glob-to-regex.js";
-import { prependBaseURL } from "./fs-utils.js";
+import { routePatternToRegex } from "./glob-to-regex.js";
 import { buildCacheControlValue } from "./cache-control.js";
 
 /**
@@ -223,8 +222,7 @@ export class RouteRuleParser {
   }
 
   private patternToSource(pattern: string): string {
-    const fullPattern = prependBaseURL(pattern, this.baseURL);
-    return globToRegex(fullPattern);
+    return routePatternToRegex(pattern, this.baseURL);
   }
 
   private warnDroppedProperties(pattern: string, rule: NitroRouteRule): void {

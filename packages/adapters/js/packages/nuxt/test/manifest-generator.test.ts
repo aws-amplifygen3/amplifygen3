@@ -176,6 +176,50 @@ describe("ManifestGenerator", () => {
     });
   });
 
+  describe("named server routes and literal prerendered paths", () => {
+    it.each(["/", "/app/"])(
+      "routes named server handlers directly to compute under %s",
+      (baseURL) => {
+        const info = createBuildInfo({ serverRoutes: ["/api/items/:id"] });
+        info.nitroConfig.baseURL = baseURL;
+        info.nitroConfig.routeRules = {
+          "/**": { headers: { "x-global": "yes" } },
+        };
+        const manifest = new ManifestGenerator(info).generate();
+        const match = manifest.routes.find((route) =>
+          new RegExp(route.source).test(`${baseURL}api/items/42`),
+        );
+        expect(match?.target).toEqual({
+          kind: "compute",
+          computeName: "default",
+        });
+      },
+    );
+
+    it("keeps colon segments in concrete prerendered URLs literal", () => {
+      const info = createBuildInfo({
+        prerenderedPages: [
+          { routePath: "/reports/:name", htmlPath: "reports/:name/index.html" },
+        ],
+      });
+      const manifest = new ManifestGenerator(info).generate();
+      const route = manifest.routes.find((r) => r.source.includes("reports"));
+      expect(new RegExp(route!.source).test("/reports/:name")).toBe(true);
+      expect(new RegExp(route!.source).test("/reports/other")).toBe(false);
+    });
+
+    it("serves a prerendered file matched by a named ISR rule statically", () => {
+      const info = createBuildInfo({ prerenderedPaths: ["/items/42"] });
+      info.nitroConfig.routeRules = { "/items/:id": { isr: 60 } };
+      const manifest = new ManifestGenerator(info).generate();
+      const route = manifest.routes.find((r) =>
+        new RegExp(r.source).test("/items/42"),
+      );
+      expect(route?.target?.kind).toBe("static");
+      expect(route?.headers?.["cache-control"]).toContain("s-maxage=60");
+    });
+  });
+
   describe("SSR manifest generation", () => {
     it("should generate a valid manifest with correct route ordering", () => {
       const buildInfo = createBuildInfo({
