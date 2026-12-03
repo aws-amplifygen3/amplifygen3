@@ -30,19 +30,29 @@
  * These headers need to be included in CORS configuration to prevent preflight failures.
  *
  * Headers:
+ * - accept: Query plan media types contain quotes and are not CORS-safelisted
  * - authorization: Bearer token for authentication
  * - x-client-info: Library version information
  * - apikey: backend publishable key
  * - content-type: Standard HTTP content type
  * - x-retry-count: Retry attempt number sent by the data API client on retried requests
+ * - accept-profile / content-profile: Database schema for reads / writes
+ * - prefer: Count, mutation return mode and other data request preferences
  */
 const SDK_HEADERS = [
+  'accept',
   'authorization',
   'x-client-info',
   'apikey',
   'content-type',
   'x-retry-count',
+  'accept-profile',
+  'content-profile',
+  'prefer',
 ].join(', ')
+
+/** Response metadata read by the data client; browsers hide these unless explicitly exposed. */
+const SDK_EXPOSED_HEADERS = ['content-range', 'retry-after', 'x-request-id'].join(', ')
 
 /**
  * All HTTP methods used by the SDK
@@ -57,7 +67,7 @@ export type CorsHeaders = Record<string, string>
 /**
  * Default CORS headers.
  *
- * Includes all headers sent by the client libraries and allows all standard HTTP methods.
+ * Allows SDK request headers and exposes response metadata for counts, retries and request IDs.
  * Use this for simple CORS configurations with wildcard origin.
  *
  * @example Basic usage
@@ -80,4 +90,5 @@ export const corsHeaders: CorsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': SDK_HEADERS,
   'Access-Control-Allow-Methods': SDK_METHODS,
+  'Access-Control-Expose-Headers': SDK_EXPOSED_HEADERS,
 }
