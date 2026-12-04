@@ -32,3 +32,8 @@ prerendered, and compute catch-all routes.
 The `.amplify/` bundle can be served with the deployment-manifest package's hosting
 emulator (`hosting-emulator.js --output-dir .amplify`) to verify each capability
 at the HTTP layer.
+
+The `/cases/[slug]` route prerenders fixed values containing parentheses, an
+asterisk and brackets. The shared `scripts/output-tests/sveltekit.mjs` checks
+that each URL returns its own page, including encoded brackets, and that similar
+but unlisted URLs return 404.

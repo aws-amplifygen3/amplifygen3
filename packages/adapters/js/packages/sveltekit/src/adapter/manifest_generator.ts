@@ -6,6 +6,7 @@ import {
   type RouteTarget,
 } from "@aws-amplifygen3/deployment-manifest";
 import { validateRouteRegex } from "./route_pattern_converter.js";
+import { escapeRegex } from "./escape_regex.js";
 
 /**
  * Cache policy for `static/` files: revalidate at the browser, cache an hour at
@@ -18,13 +19,11 @@ const PRERENDERED_CACHE_CONTROL = "public, max-age=3600";
 
 /** Matches a concrete path in its decoded or URL-encoded spelling. */
 export function exactPathPattern(urlPath: string): string {
-  const escape = (value: string) =>
-    value.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
   const encoded = urlPath.split("/").map(encodeURIComponent).join("/");
-  const escaped = escape(urlPath);
+  const escaped = escapeRegex(urlPath);
   return encoded === urlPath
     ? `^${escaped}$`
-    : `^(?:${escaped}|${escape(encoded)})$`;
+    : `^(?:${escaped}|${escapeRegex(encoded)})$`;
 }
 
 export class ManifestGenerator {
