@@ -456,8 +456,14 @@ describe('fetch module', () => {
         return impl
       }
 
-      beforeEach(() => vi.useFakeTimers())
-      afterEach(() => vi.useRealTimers())
+      beforeEach(() => {
+        vi.useFakeTimers()
+        vi.spyOn(Math, 'random').mockReturnValue(0.5)
+      })
+      afterEach(() => {
+        vi.useRealTimers()
+        vi.restoreAllMocks()
+      })
 
       test('bearer GET retries a 429, then succeeds', async () => {
         const impl = setupSeqFetch([429])
@@ -519,6 +525,97 @@ describe('fetch module', () => {
         expect(resp.status).toBe(200)
       })
 
+      test.each([
+        ['anon', 429],
+        ['anon', 503],
+        ['bearer', 429],
+        ['bearer', 503],
+      ] as const)('honors an HTTP-date Retry-After on %s %i', async (mode, status) => {
+        vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
+        const retryAt = new Date(Date.now() + 10_000).toUTCString()
+        const impl = setupSeqFetch([]).mockResolvedValueOnce(mockResponse(status, retryAt))
+        const pending = fetchWithAuth(
+          'hpk_v1.AAAB',
+          undefined,
+          mode === 'bearer' ? bearer() : undefined
+        )('https://b.example.com/rest/widgets')
+        await vi.advanceTimersByTimeAsync(9_999)
+        expect(impl).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect((await pending).status).toBe(200)
+        expect(impl).toHaveBeenCalledTimes(2)
+      })
+
+      test('retains delta-seconds Retry-After support', async () => {
+        const impl = setupSeqFetch([]).mockResolvedValueOnce(mockResponse(503, '2'))
+        const pending = fetchWithAuth('hpk_v1.AAAB')('https://b.example.com/rest/widgets')
+        await vi.advanceTimersByTimeAsync(1_999)
+        expect(impl).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect((await pending).status).toBe(200)
+        expect(impl).toHaveBeenCalledTimes(2)
+      })
+
+      test.each(['0', 'Mon, 30 Nov 2026 23:59:00 GMT'])(
+        'retains initial backoff for a zero/past Retry-After (%s)',
+        async (retryAfter) => {
+          vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
+          const impl = setupSeqFetch([]).mockResolvedValueOnce(mockResponse(503, retryAfter))
+          const pending = fetchWithAuth('hpk_v1.AAAB')('https://b.example.com/rest/widgets')
+          await vi.advanceTimersByTimeAsync(374)
+          expect(impl).toHaveBeenCalledTimes(1)
+          await vi.advanceTimersByTimeAsync(1)
+          expect(impl).toHaveBeenCalledTimes(2)
+          expect((await pending).status).toBe(200)
+        }
+      )
+
+      test.each([
+        null,
+        '',
+        'not-a-date',
+        '-1',
+        '+1',
+        '1.5',
+        '2026-12-31T00:00:00Z',
+        '9'.repeat(400),
+      ])('uses exponential backoff for an absent or invalid hint (%s)', async (retryAfter) => {
+        const impl = setupSeqFetch([]).mockResolvedValueOnce(mockResponse(503, retryAfter))
+        const pending = fetchWithAuth('hpk_v1.AAAB')('https://b.example.com/rest/widgets')
+        await vi.advanceTimersByTimeAsync(374)
+        expect(impl).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(impl).toHaveBeenCalledTimes(2)
+        expect((await pending).status).toBe(200)
+      })
+
+      test('retry: false returns an HTTP-date response without waiting or resending', async () => {
+        const impl = setupSeqFetch([]).mockResolvedValueOnce(
+          mockResponse(503, new Date(Date.now() + 10_000).toUTCString())
+        )
+        const response = await fetchWithAuth('hpk_v1.AAAB', undefined, undefined, { retry: false })(
+          'https://b.example.com/rest/widgets'
+        )
+        expect(response.status).toBe(503)
+        expect(impl).toHaveBeenCalledTimes(1)
+        expect(vi.getTimerCount()).toBe(0)
+      })
+
+      test('a POST waits for the HTTP-date on a retryable 503', async () => {
+        vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
+        const impl = setupSeqFetch([]).mockResolvedValueOnce(
+          mockResponse(503, new Date(Date.now() + 10_000).toUTCString())
+        )
+        const pending = fetchWithAuth('hpk_v1.AAAB')('https://b.example.com/rest/widgets', {
+          method: 'POST',
+          body: '{}',
+        })
+        await vi.advanceTimersByTimeAsync(9_999)
+        expect(impl).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect((await pending).status).toBe(200)
+      })
+
       /** Records whether `p` has settled, and with what. */
       const track = (p: Promise<unknown>) => {
         const state: { settled: boolean; outcome?: unknown } = { settled: false }
@@ -526,6 +623,321 @@ describe('fetch module', () => {
         p.then(settle, settle)
         return state
       }
+
+      test.each(
+        ([429, 503] as const).flatMap((status) =>
+          ['0', 'Mon, 30 Nov 2026 23:59:00 GMT'].map((hint) => [status, hint] as const)
+        )
+      )('keeps the successive backoff floor for %i with hint %s', async (status, hint) => {
+        vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
+        const original = mockResponse(status, hint)
+        const impl = setupSeqFetch([]).mockResolvedValue(original)
+        const pending = fetchWithAuth('hpk_v1.AAAB')('https://b.example.com/rest/widgets')
+        for (const [index, wait] of [375, 750, 1500].entries()) {
+          await vi.advanceTimersByTimeAsync(wait - 1)
+          expect(impl).toHaveBeenCalledTimes(index + 1)
+          await vi.advanceTimersByTimeAsync(1)
+          expect(impl).toHaveBeenCalledTimes(index + 2)
+        }
+        expect(await pending).toBe(original)
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect(impl).toHaveBeenCalledTimes(4)
+        expect(vi.getTimerCount()).toBe(0)
+      })
+
+      test('a positive hint never lowers the backoff floor on later attempts', async () => {
+        const original = mockResponse(503, '1')
+        const impl = setupSeqFetch([]).mockResolvedValue(original)
+        const pending = fetchWithAuth('hpk_v1.AAAB')('https://b.example.com/rest/widgets')
+        await vi.advanceTimersByTimeAsync(999)
+        expect(impl).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(impl).toHaveBeenCalledTimes(2)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(impl).toHaveBeenCalledTimes(3)
+        await vi.advanceTimersByTimeAsync(1499)
+        expect(impl).toHaveBeenCalledTimes(3)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(await pending).toBe(original)
+        expect(impl).toHaveBeenCalledTimes(4)
+      })
+
+      test('the zero-hint wait remains abortable', async () => {
+        const impl = setupSeqFetch([]).mockResolvedValue(mockResponse(503, '0'))
+        const controller = new AbortController()
+        const state = track(
+          fetchWithAuth('hpk_v1.AAAB')('https://b.example.com/rest/widgets', {
+            signal: controller.signal,
+          })
+        )
+        await vi.advanceTimersByTimeAsync(100)
+        expect(impl).toHaveBeenCalledTimes(1)
+        expect(state.settled).toBe(false)
+        controller.abort()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(state).toEqual({ settled: true, outcome: controller.signal.reason })
+        expect(vi.getTimerCount()).toBe(0)
+      })
+
+      test.each(
+        (['anon', 'bearer'] as const).flatMap((mode) =>
+          (['POST', 'PATCH', 'DELETE'] as const).flatMap((method) =>
+            ([502, 503, 504] as const).flatMap((status) =>
+              [null, '', 'not-a-date', '0', '1', '9'.repeat(400)].map(
+                (hint) => [mode, method, status, hint] as const
+              )
+            )
+          )
+        )
+      )(
+        'shares write eligibility for %s %s after %i with hint %s',
+        async (mode, method, status, hint) => {
+          const original = mockResponse(status, hint)
+          const impl = setupSeqFetch([]).mockResolvedValueOnce(original)
+          const pending = fetchWithAuth(
+            'hpk_v1.AAAB',
+            undefined,
+            mode === 'bearer' ? bearer() : undefined
+          )('https://b.example.com/rest/widgets', { method, body: '{}' })
+          const shouldRetry = status === 503 && hint !== null
+          await vi.advanceTimersByTimeAsync(2000)
+          expect((await pending).status).toBe(shouldRetry ? 200 : status)
+          expect(impl).toHaveBeenCalledTimes(shouldRetry ? 2 : 1)
+          expect(vi.getTimerCount()).toBe(0)
+        }
+      )
+
+      test('a HEAD with an invalid hint retains normal backoff', async () => {
+        const impl = setupSeqFetch([]).mockResolvedValueOnce(mockResponse(503, 'not-a-date'))
+        const pending = fetchWithAuth('hpk_v1.AAAB')('https://b.example.com/rest/widgets', {
+          method: 'HEAD',
+        })
+        await vi.advanceTimersByTimeAsync(374)
+        expect(impl).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect((await pending).status).toBe(200)
+        expect(impl).toHaveBeenCalledTimes(2)
+      })
+
+      test.each(['anon', 'bearer'] as const)(
+        'a %s POST can retry 429 despite an invalid hint',
+        async (mode) => {
+          const impl = setupSeqFetch([]).mockResolvedValueOnce(mockResponse(429, 'not-a-date'))
+          const pending = fetchWithAuth(
+            'hpk_v1.AAAB',
+            undefined,
+            mode === 'bearer' ? bearer() : undefined
+          )('https://b.example.com/rest/widgets', { method: 'POST', body: '{}' })
+          await vi.advanceTimersByTimeAsync(374)
+          expect(impl).toHaveBeenCalledTimes(1)
+          await vi.advanceTimersByTimeAsync(1)
+          expect((await pending).status).toBe(200)
+          expect(impl).toHaveBeenCalledTimes(2)
+        }
+      )
+
+      test.each([null, 'not-a-date'])(
+        'a later write response checks marker presence (%s)',
+        async (hint) => {
+          const original = mockResponse(503, hint)
+          const impl = setupSeqFetch([])
+            .mockResolvedValueOnce(mockResponse(503, '0'))
+            .mockResolvedValueOnce(original)
+          const pending = fetchWithAuth('hpk_v1.AAAB')('https://b.example.com/rest/widgets', {
+            method: 'POST',
+            body: '{}',
+          })
+          await vi.advanceTimersByTimeAsync(2000)
+          expect((await pending).status).toBe(hint === null ? 503 : 200)
+          expect(impl).toHaveBeenCalledTimes(hint === null ? 2 : 3)
+          expect(vi.getTimerCount()).toBe(0)
+        }
+      )
+
+      test.each([0, 0.5, 1 - Number.EPSILON])(
+        'jitters successive waits with random=%s',
+        async (random) => {
+          vi.mocked(Math.random).mockReturnValue(random)
+          const impl = setupSeqFetch([503, 503, 503])
+          const pending = fetchWithAuth('hpk_v1.AAAB')('https://b.example.com/rest/widgets')
+          for (const [index, base] of [500, 1000, 2000].entries()) {
+            const wait = Math.floor(base * (0.5 + random / 2))
+            await vi.advanceTimersByTimeAsync(wait - 1)
+            expect(impl).toHaveBeenCalledTimes(index + 1)
+            await vi.advanceTimersByTimeAsync(1)
+            expect(impl).toHaveBeenCalledTimes(index + 2)
+          }
+          expect((await pending).status).toBe(200)
+        }
+      )
+
+      test('also jitters network-error backoff', async () => {
+        vi.mocked(Math.random).mockReturnValue(0)
+        const impl = setupSeqFetch([]).mockRejectedValueOnce(new TypeError('fetch failed'))
+        const pending = fetchWithAuth('hpk_v1.AAAB')('https://b.example.com/rest/widgets')
+        await vi.advanceTimersByTimeAsync(249)
+        expect(impl).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect((await pending).status).toBe(200)
+        expect(impl).toHaveBeenCalledTimes(2)
+      })
+
+      test('a valid hint remains a minimum even at the smallest jitter', async () => {
+        vi.mocked(Math.random).mockReturnValue(0)
+        const impl = setupSeqFetch([]).mockResolvedValueOnce(mockResponse(503, '1'))
+        const pending = fetchWithAuth('hpk_v1.AAAB')('https://b.example.com/rest/widgets')
+        await vi.advanceTimersByTimeAsync(999)
+        expect(impl).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect((await pending).status).toBe(200)
+      })
+
+      test.each(['resolve', 'reject', 'pending'] as const)(
+        'releases a superseded body before sleeping even if cancel is %s',
+        async (outcome) => {
+          const original = new Response('busy', { status: 503 })
+          const final = new Response('final')
+          const cancel = vi.spyOn(original.body!, 'cancel')
+          if (outcome === 'reject') cancel.mockRejectedValue(new Error('cancel failed'))
+          if (outcome === 'pending') cancel.mockReturnValue(new Promise(() => {}))
+          const keep = vi.spyOn(final.body!, 'cancel')
+          const impl = setupSeqFetch([]).mockResolvedValueOnce(original).mockResolvedValue(final)
+          const pending = fetchWithAuth('hpk_v1.AAAB')('https://b.example.com/rest/widgets')
+          await vi.advanceTimersByTimeAsync(0)
+          expect(cancel).toHaveBeenCalledTimes(1)
+          expect(impl).toHaveBeenCalledTimes(1)
+          await vi.advanceTimersByTimeAsync(500)
+          expect(await pending).toBe(final)
+          expect(keep).not.toHaveBeenCalled()
+          expect(await final.text()).toBe('final')
+        }
+      )
+
+      test.each(['nonretryable', 'ceiling', 'disabled', 'exhausted'] as const)(
+        'keeps the returned body readable (%s)',
+        async (reason) => {
+          const final = new Response('original', {
+            status: reason === 'nonretryable' ? 400 : 503,
+            headers: reason === 'ceiling' ? { 'retry-after': '21' } : {},
+          })
+          const cancel = vi.spyOn(final.body!, 'cancel')
+          const impl = setupSeqFetch([]).mockImplementation(() =>
+            Promise.resolve(
+              reason === 'exhausted' && impl.mock.calls.length < 4
+                ? new Response('busy', { status: 503 })
+                : final
+            )
+          )
+          const pending = fetchWithAuth('hpk_v1.AAAB', undefined, undefined, {
+            retry: reason !== 'disabled',
+          })('https://b.example.com/rest/widgets')
+          await vi.advanceTimersByTimeAsync(4000)
+          expect(await pending).toBe(final)
+          expect(cancel).not.toHaveBeenCalled()
+          expect(await final.text()).toBe('original')
+          expect(impl).toHaveBeenCalledTimes(reason === 'exhausted' ? 4 : 1)
+        }
+      )
+
+      const retryAfterCases = (['anon', 'bearer'] as const).flatMap((mode) =>
+        ([429, 503] as const).flatMap((status) =>
+          (['seconds', 'date'] as const).map((format) => [mode, status, format] as const)
+        )
+      )
+
+      test.each(retryAfterCases)(
+        'returns the original %s %i response without waiting for a %s hint over 20s',
+        async (mode, status, format) => {
+          vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
+          const hint = format === 'seconds' ? '21' : new Date(Date.now() + 21_000).toUTCString()
+          const original = mockResponse(status, hint)
+          const impl = setupSeqFetch([]).mockResolvedValueOnce(original)
+          const response = await fetchWithAuth(
+            'hpk_v1.AAAB',
+            undefined,
+            mode === 'bearer' ? bearer() : undefined
+          )('https://b.example.com/rest/widgets')
+          expect(response).toBe(original)
+          expect(impl).toHaveBeenCalledTimes(1)
+          expect(vi.getTimerCount()).toBe(0)
+        }
+      )
+
+      test.each(retryAfterCases)(
+        'honors an exactly 20s %s %i %s hint',
+        async (mode, status, format) => {
+          vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
+          const hint = format === 'seconds' ? '20' : new Date(Date.now() + 20_000).toUTCString()
+          const impl = setupSeqFetch([]).mockResolvedValueOnce(mockResponse(status, hint))
+          const pending = fetchWithAuth(
+            'hpk_v1.AAAB',
+            undefined,
+            mode === 'bearer' ? bearer() : undefined
+          )('https://b.example.com/rest/widgets')
+          await vi.advanceTimersByTimeAsync(19_999)
+          expect(impl).toHaveBeenCalledTimes(1)
+          await vi.advanceTimersByTimeAsync(1)
+          expect((await pending).status).toBe(200)
+          expect(impl).toHaveBeenCalledTimes(2)
+        }
+      )
+
+      test.each(['2592000', '1' + '0'.repeat(308), 'Tue, 31 Dec 2030 00:00:00 GMT'])(
+        'returns an oversized hint (%s) without scheduling a timer',
+        async (hint) => {
+          vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
+          const original = mockResponse(503, hint)
+          const impl = setupSeqFetch([]).mockResolvedValueOnce(original)
+          const response = await fetchWithAuth('hpk_v1.AAAB')('https://b.example.com/rest/widgets')
+          expect(response).toBe(original)
+          expect(impl).toHaveBeenCalledTimes(1)
+          expect(vi.getTimerCount()).toBe(0)
+        }
+      )
+
+      test.each(['20', '21'])(
+        'applies the ceiling to a retryable POST with hint %s',
+        async (hint) => {
+          const original = mockResponse(503, hint)
+          const success = mockResponse(200)
+          const impl = setupSeqFetch([]).mockResolvedValueOnce(original).mockResolvedValue(success)
+          const pending = fetchWithAuth('hpk_v1.AAAB')('https://b.example.com/rest/widgets', {
+            method: 'POST',
+            body: '{}',
+          })
+          await vi.advanceTimersByTimeAsync(20_000)
+          expect(await pending).toBe(hint === '21' ? original : success)
+          expect(impl).toHaveBeenCalledTimes(hint === '21' ? 1 : 2)
+        }
+      )
+
+      test('returns a later response whose hint exceeds the ceiling', async () => {
+        const original = mockResponse(429, '21')
+        const impl = setupSeqFetch([])
+          .mockResolvedValueOnce(mockResponse(503, '0'))
+          .mockResolvedValueOnce(original)
+        const pending = fetchWithAuth('hpk_v1.AAAB')('https://b.example.com/rest/widgets')
+        await vi.advanceTimersByTimeAsync(500)
+        expect(await pending).toBe(original)
+        expect(impl).toHaveBeenCalledTimes(2)
+        expect(vi.getTimerCount()).toBe(0)
+      })
+
+      test('a permitted Retry-After wait remains abortable', async () => {
+        const impl = setupSeqFetch([]).mockResolvedValueOnce(mockResponse(503, '20'))
+        const controller = new AbortController()
+        const state = track(
+          fetchWithAuth('hpk_v1.AAAB')('https://b.example.com/rest/widgets', {
+            signal: controller.signal,
+          })
+        )
+        await vi.advanceTimersByTimeAsync(100)
+        controller.abort()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(state).toEqual({ settled: true, outcome: controller.signal.reason })
+        expect(impl).toHaveBeenCalledTimes(1)
+        expect(vi.getTimerCount()).toBe(0)
+      })
 
       test('a GET the caller aborted rejects at once, without a backoff sleep', async () => {
         const controller = new AbortController()
