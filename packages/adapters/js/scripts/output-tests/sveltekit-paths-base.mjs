@@ -50,6 +50,7 @@ await serve(amplifyDir, async (origin) => {
     await testAsync(`serves client bytes at ${urlPath}`, async () => {
       const response = await fetch(`${origin}${urlPath}`, {
         signal: AbortSignal.timeout(10_000),
+        redirect: "manual",
       });
       assertEqual(response.status, 200, urlPath);
       assert(
@@ -73,6 +74,7 @@ await serve(amplifyDir, async (origin) => {
     await testAsync(`serves static bytes at ${urlPath}`, async () => {
       const response = await fetch(`${origin}${urlPath}`, {
         signal: AbortSignal.timeout(10_000),
+        redirect: "manual",
       });
       assertEqual(response.status, 200, urlPath);
       assert(
