@@ -23,5 +23,6 @@ jobs:
       fixture-dir: packages/nuxt/test/fixtures/integration-test-fixture
       output-test: nuxt.mjs
       fixture-build-command: "build"
-      fixture-install-flags: ""
+      # npm 10 can crash in Arborist peer resolution for this Nuxt 3 fixture.
+      fixture-install-flags: "--legacy-peer-deps"
       artifact-name: nuxt-amplify-output

@@ -19,6 +19,9 @@ import {
   test,
   assert,
   finish,
+  assertEqual,
+  serve,
+  testAsync,
 } from "./lib.mjs";
 
 const amplifyDir = resolveAmplifyDir();
@@ -52,7 +55,9 @@ test("emits the routeRules redirects (307 /old-home, 301 /promo)", () => {
 });
 
 test("applies ISR cache-control to /products (isr: 60)", () => {
-  const products = findRoute(manifest, (r) => /products/.test(r.source));
+  const products = findRoute(manifest, (r) =>
+    new RegExp(r.source).test("/products/1"),
+  );
   assert(products, "no /products route");
   assert(
     products.headers?.["cache-control"]?.includes("s-maxage=60"),
@@ -86,6 +91,25 @@ test("prerenders /about as a static asset", () => {
     "index.html",
   );
   assert(fs.existsSync(aboutHtml), `/about not prerendered: ${aboutHtml}`);
+});
+
+await serve(amplifyDir, async (base) => {
+  for (const [urlPath, status, location] of [
+    ["/old-products/a/b?x=1", 301, "/products/a/b?x=1"],
+    ["/old-docs/a", 307, "https://example.com/docs/a"],
+  ]) {
+    await testAsync(
+      `expands the wildcard redirect for ${urlPath}`,
+      async () => {
+        const response = await fetch(`${base}${urlPath}`, {
+          redirect: "manual",
+        });
+        assertEqual(response.status, status, urlPath);
+        assertEqual(response.headers.get("location"), location, urlPath);
+        await response.body?.cancel();
+      },
+    );
+  }
 });
 
 finish("nuxt");
