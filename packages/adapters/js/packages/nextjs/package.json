@@ -59,7 +59,7 @@
     "test:e2e": "TEST_E2E=true vitest run"
   },
   "dependencies": {
-    "@ast-grep/napi": "^0.40.5",
+    "@ast-grep/napi": "^0.51.3",
     "esbuild": "0.25.4"
   },
   "peerDependencies": {
