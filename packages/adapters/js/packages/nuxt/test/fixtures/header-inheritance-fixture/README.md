@@ -13,3 +13,11 @@ deliberately use opposite insertion orders. A non-prerendered path such as
 Before the fix, the catalog child headers are lost; reversing insertion order
 keeps the child but loses the parent. The fix flattens fixed-prefix `/**`
 header-only ancestors into their descendants and orders children first.
+
+The `header-inheritance` job in `nuxt-integration.yml` now builds this fixture
+at the root base with the packed adapter. The dedicated output test checks
+both slash spellings of both pages: first matching static route, merged
+headers, direct HTTP 200, and bytes identical to the prerendered HTML.
+The fixture install uses `--legacy-peer-deps` to avoid npm's `edgesOut` failure
+while resolving the Nuxt 3 peer dependency tree. The standard Nuxt fixture job
+uses the same flag; other adapters are unchanged.

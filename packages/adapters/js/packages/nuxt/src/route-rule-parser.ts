@@ -29,7 +29,7 @@ export class RouteRuleParser {
     const cacheRoutes: RouteConfiguration[] = [];
     const corsRoutes: RouteConfiguration[] = [];
     const spaRoutes: RouteConfiguration[] = [];
-    const headerRules = new Map<string, NitroRouteRule>();
+    const headerRules = new Map<string, Record<string, string>>();
 
     for (const [pattern, rule] of Object.entries(routeRules)) {
       if (pattern.startsWith("/_nuxt")) {
@@ -52,7 +52,7 @@ export class RouteRuleParser {
       } else if (rule.headers && Object.keys(rule.headers).length > 0) {
         // Nitro's matcher normalizes a trailing slash, with the last rule for
         // the same path taking precedence.
-        headerRules.set(normalizedPattern, rule);
+        headerRules.set(normalizedPattern, rule.headers);
       }
 
       // Warn about combined properties that are silently dropped due to precedence
@@ -72,11 +72,14 @@ export class RouteRuleParser {
    * A fixed-prefix /** header rule applies to every descendant, not just the
    * first route that Hosting matches. Flatten that hierarchy into each child's
    * headers, then emit children before their parents.
+   * These rules also select static-first delivery for prerendered pages, with
+   * compute fallback. Keep that delivery route rather than replacing it with
+   * accumulating headers-kind routes.
    */
   private parseHeaderRules(
-    rules: ReadonlyMap<string, NitroRouteRule>,
+    rules: ReadonlyMap<string, Record<string, string>>,
   ): RouteConfiguration[] {
-    const patterns = [...rules.keys()];
+    const entries = [...rules];
     const isParent = (parent: string, child: string) => {
       if (parent === child || !parent.endsWith("/**")) return false;
       const prefix = parent.slice(0, -3);
@@ -85,25 +88,23 @@ export class RouteRuleParser {
     };
     const routes: RouteConfiguration[] = [];
     const visited = new Set<string>();
-    const emit = (pattern: string) => {
+    const emit = (pattern: string, ownHeaders: Record<string, string>) => {
       if (visited.has(pattern)) return;
       visited.add(pattern);
-      for (const child of patterns) {
-        if (isParent(pattern, child)) emit(child);
+      for (const [child, childHeaders] of entries) {
+        if (isParent(pattern, child)) emit(child, childHeaders);
       }
-      const parents = patterns
-        .filter((parent) => isParent(parent, pattern))
-        .sort((a, b) => b.length - a.length);
-      const headers = { ...rules.get(pattern)!.headers };
+      const parents = entries
+        .filter(([parent]) => isParent(parent, pattern))
+        .sort(([a], [b]) => b.length - a.length);
+      const headers = { ...ownHeaders };
       const names = new Set(
         Object.keys(headers).map((key) => key.toLowerCase()),
       );
       // HTTP header names are case-insensitive: a child's spelling must not
       // leave a differently cased parent key that can overwrite its value.
-      for (const parent of parents) {
-        for (const [key, value] of Object.entries(
-          rules.get(parent)!.headers!,
-        )) {
+      for (const [, parentHeaders] of parents) {
+        for (const [key, value] of Object.entries(parentHeaders)) {
           const name = key.toLowerCase();
           if (!names.has(name)) {
             headers[key] = value;
@@ -123,7 +124,7 @@ export class RouteRuleParser {
       }
       routes.push(route);
     };
-    for (const pattern of patterns) emit(pattern);
+    for (const [pattern, headers] of entries) emit(pattern, headers);
     return routes;
   }
 
