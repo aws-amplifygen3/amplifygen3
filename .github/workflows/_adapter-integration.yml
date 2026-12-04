@@ -36,6 +36,11 @@ on:
         required: false
         type: string
         default: ""
+      fixture-env:
+        description: JSON object of environment variables for fixture build and output checks
+        required: false
+        type: string
+        default: "{}"
       artifact-name:
         required: true
         type: string
@@ -128,6 +133,7 @@ jobs:
         run: npm install --no-audit --no-fund --no-workspaces ${{ inputs.fixture-install-flags }}
 
       - name: Build fixture
+        env: ${{ fromJSON(inputs.fixture-env) }}
         working-directory: packages/adapters/js/${{ inputs.fixture-dir }}
         run: |
           for script in ${{ inputs.fixture-build-command }}; do
@@ -135,6 +141,7 @@ jobs:
           done
 
       - name: Verify .amplify output
+        env: ${{ fromJSON(inputs.fixture-env) }}
         working-directory: packages/adapters/js/${{ inputs.fixture-dir }}
         run: |
           test -f .amplify/deployment-manifest.json \
