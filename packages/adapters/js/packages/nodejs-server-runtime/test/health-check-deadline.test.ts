@@ -4,7 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { waitForReady } from "../src/health-check.js";
 
 describe("readiness deadline", () => {
-  let requests: Array<EventEmitter & { destroy: ReturnType<typeof vi.fn> }>;
+  let requests: Array<
+    EventEmitter & {
+      destroy: ReturnType<typeof vi.fn>;
+      setTimeout: ReturnType<typeof vi.fn>;
+    }
+  >;
   let respond: (response: http.IncomingMessage) => void;
 
   beforeEach(() => {
@@ -18,6 +23,7 @@ describe("readiness deadline", () => {
     ) => {
       respond = callback;
       const request = Object.assign(new EventEmitter(), {
+        setTimeout: vi.fn(),
         destroy: vi.fn(() => {
           request.emit("error", new Error("closed"));
         }),
@@ -65,8 +71,12 @@ describe("readiness deadline", () => {
     const result = observe(waitForReady("localhost", 3000, 100));
     respond(response());
     expect(await result).toBe("ready");
+    expect(requests[0].setTimeout).toHaveBeenCalledWith(0);
+    expect(requests[0].destroy).not.toHaveBeenCalled();
+    requests[0].emit("timeout");
     requests[0].emit("error", new Error("late error"));
     await vi.advanceTimersByTimeAsync(500);
+    expect(requests[0].destroy).not.toHaveBeenCalled();
     expect(requests).toHaveLength(1);
     expect(vi.getTimerCount()).toBe(0);
   });

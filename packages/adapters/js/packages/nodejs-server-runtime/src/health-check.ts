@@ -19,9 +19,14 @@ export function waitForReady(
       settled = true;
       clearTimeout(deadlineTimer);
       clearTimeout(retryTimer);
-      request?.destroy();
-      if (error) reject(error);
-      else resolve();
+      if (error) {
+        request?.destroy();
+        reject(error);
+      } else {
+        // Readiness is known on headers; allow the response body to drain.
+        request?.setTimeout(0);
+        resolve();
+      }
     }
 
     function expire() {
@@ -69,7 +74,9 @@ export function waitForReady(
           else retryTimer = setTimeout(poll, Math.min(100, remaining));
         });
 
-        req.on("timeout", () => req.destroy());
+        req.on("timeout", () => {
+          if (!settled) req.destroy();
+        });
       } catch (error) {
         settle(error instanceof Error ? error : new Error(String(error)));
       }
