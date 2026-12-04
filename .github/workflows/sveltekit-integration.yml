@@ -17,6 +17,10 @@ permissions:
 jobs:
   # SvelteKit 2: the adapter is set in svelte.config.js.
   kit2:
+    strategy:
+      fail-fast: false
+      matrix:
+        app-dir: ["_app", "custom-assets"]
     uses: ./.github/workflows/_adapter-integration.yml
     with:
       adapter: sveltekit
@@ -24,12 +28,17 @@ jobs:
       fixture-dir: packages/sveltekit/test/fixtures/integration-test-fixture
       output-test: sveltekit.mjs
       tar-output: true
+      fixture-env: '{"TEST_APP_DIR":"${{ matrix.app-dir }}"}'
       fixture-build-command: "build"
       fixture-install-flags: ""
-      artifact-name: sveltekit-kit2-amplify-output
+      artifact-name: sveltekit-kit2-${{ matrix.app-dir }}-amplify-output
   # SvelteKit 3: no svelte.config.js; the adapter is passed to the sveltekit()
   # Vite plugin.
   kit3:
+    strategy:
+      fail-fast: false
+      matrix:
+        app-dir: ["_app", "custom-assets"]
     uses: ./.github/workflows/_adapter-integration.yml
     with:
       adapter: sveltekit
@@ -37,6 +46,7 @@ jobs:
       fixture-dir: packages/sveltekit/test/fixtures/kit3-fixture
       output-test: sveltekit.mjs
       tar-output: true
+      fixture-env: '{"TEST_APP_DIR":"${{ matrix.app-dir }}"}'
       fixture-build-command: "build"
       fixture-install-flags: ""
-      artifact-name: sveltekit-kit3-amplify-output
+      artifact-name: sveltekit-kit3-${{ matrix.app-dir }}-amplify-output
