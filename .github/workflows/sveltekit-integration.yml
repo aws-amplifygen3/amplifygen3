@@ -23,6 +23,7 @@ jobs:
       package-name: "@aws-amplifygen3/adapter-sveltekit"
       fixture-dir: packages/sveltekit/test/fixtures/integration-test-fixture
       output-test: sveltekit.mjs
+      tar-output: true
       fixture-build-command: "build"
       fixture-install-flags: ""
       artifact-name: sveltekit-kit2-amplify-output
@@ -35,6 +36,7 @@ jobs:
       package-name: "@aws-amplifygen3/adapter-sveltekit"
       fixture-dir: packages/sveltekit/test/fixtures/kit3-fixture
       output-test: sveltekit.mjs
+      tar-output: true
       fixture-build-command: "build"
       fixture-install-flags: ""
       artifact-name: sveltekit-kit3-amplify-output

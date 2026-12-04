@@ -37,3 +37,6 @@ The `/cases/[slug]` route prerenders fixed values containing parentheses, an
 asterisk and brackets. The shared `scripts/output-tests/sveltekit.mjs` checks
 that each URL returns its own page, including encoded brackets, and that similar
 but unlisted URLs return 404.
+
+CI uploads the output inside `amplify-output.tar` to preserve the literal `*`
+in prerendered filenames. Extract the tar file to inspect the `.amplify/` bundle.
