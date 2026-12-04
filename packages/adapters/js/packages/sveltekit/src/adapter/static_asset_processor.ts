@@ -20,7 +20,18 @@ export class StaticAssetProcessor {
     const base = kit.paths.base;
     // Hosting resolves static URLs from the static root. SvelteKit's writers
     // omit paths.base, so place their output under it explicitly.
-    const destination = path.join(this.staticDir, base.slice(1));
+    const staticRoot = path.resolve(this.staticDir);
+    const destination = path.resolve(staticRoot, base.slice(1));
+    const relative = path.relative(staticRoot, destination);
+    if (
+      relative === ".." ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative)
+    ) {
+      throw new Error(
+        `SvelteKit paths.base resolves outside the static directory: ${base}`,
+      );
+    }
     const clientFiles = builder.writeClient(destination);
     const prerenderedFiles = new Set(builder.writePrerendered(destination));
     // writePrerendered also copies the <meta refresh> stub SvelteKit writes for

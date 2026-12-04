@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "fs-extra";
 import path from "node:path";
 import os from "node:os";
@@ -9,7 +9,37 @@ const tempDirs: string[] = [];
 afterEach(() => tempDirs.splice(0).forEach((dir) => fs.removeSync(dir)));
 
 describe("static output placement", () => {
-  it.each(["", "/app", "/nested/app", "/_app"])(
+  it.each([
+    "/../outside",
+    "/app/../../outside",
+    "/../static-sibling",
+    "//outside",
+  ])(
+    "rejects an escaping base %j before calling either writer",
+    async (base) => {
+      const output = fs.mkdtempSync(path.join(os.tmpdir(), "sk-base-"));
+      tempDirs.push(output);
+      const writeClient = vi.fn(() => []);
+      const writePrerendered = vi.fn(() => []);
+      const builder = {
+        config: { kit: { paths: { base }, appDir: "_app" } },
+        writeClient,
+        writePrerendered,
+        prerendered: { redirects: new Map() },
+      } as unknown as Builder;
+      const processor = new StaticAssetProcessor(
+        output,
+        path.join(output, "static"),
+      );
+      await expect(processor.writeAssets(builder)).rejects.toThrow(
+        "outside the static directory",
+      );
+      expect(writeClient).not.toHaveBeenCalled();
+      expect(writePrerendered).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["", "/app", "/nested/app", "/_app", "/app.v1"])(
     "places client and prerendered files under base %j and removes redirect stubs",
     async (base) => {
       const output = fs.mkdtempSync(path.join(os.tmpdir(), "sk-base-"));
