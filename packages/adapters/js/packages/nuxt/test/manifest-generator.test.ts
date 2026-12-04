@@ -1,4 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import * as regex from "@aws-amplifygen3/deployment-manifest/regex";
+import { RouteRuleParser } from "../src/route-rule-parser.js";
 import { ManifestGenerator } from "../src/manifest-generator.js";
 import { validateHostingManifest } from "@aws-amplifygen3/deployment-manifest";
 import type {
@@ -31,6 +33,35 @@ function createBuildInfo(
 }
 
 describe("ManifestGenerator", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("validates every emitted source with the platform regex engine", () => {
+    const validate = vi.spyOn(regex, "assertValidRegex");
+    const info = createBuildInfo({
+      hasIPXImageOptimization: true,
+      serverRoutes: ["/api/items/:id"],
+      prerenderedPaths: ["/items/42"],
+      prerenderedPages: [
+        { routePath: "/about", htmlPath: "about/index.html" },
+        { routePath: "/404", htmlPath: "404.html" },
+      ],
+    });
+    info.nitroConfig.routeRules = { "/items/:id": { isr: 60 } };
+    const manifest = new ManifestGenerator(info).generate();
+    expect(validate.mock.calls.map(([source]) => source)).toEqual(
+      manifest.routes.map((route) => route.source),
+    );
+  });
+
+  it("rejects an invalid emitted rule during manifest generation", () => {
+    vi.spyOn(RouteRuleParser.prototype, "parseAll").mockReturnValue([
+      { source: "[", target: { kind: "static" } },
+    ]);
+    expect(() => new ManifestGenerator(createBuildInfo()).generate()).toThrow(
+      "Regex pattern rejected by Amplify's fancy-regex engine",
+    );
+  });
+
   describe("server handler routes", () => {
     it("sends server/api handlers to the compute ahead of a /** headers rule", () => {
       const manifest = new ManifestGenerator(

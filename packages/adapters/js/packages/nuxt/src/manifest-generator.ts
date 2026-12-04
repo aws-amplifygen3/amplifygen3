@@ -4,6 +4,7 @@ import type {
   ManagedCompute,
   ImageSettings,
 } from "@aws-amplifygen3/deployment-manifest";
+import { assertValidRegex } from "@aws-amplifygen3/deployment-manifest/regex";
 import type { NuxtBuildInfo } from "./types.js";
 import { RouteRuleParser } from "./route-rule-parser.js";
 import { globToRegex, routePatternToRegex } from "./glob-to-regex.js";
@@ -29,6 +30,7 @@ export class ManifestGenerator {
 
   generate(): HostingManifest {
     const routes = this.generateRoutes();
+    for (const route of routes) assertValidRegex(route.source);
     const compute = this.generateCompute();
     const imageSettings = this.generateImageSettings();
 
@@ -270,16 +272,19 @@ export class ManifestGenerator {
         for (const requestPath of prerendered) {
           if (claimed.has(requestPath) || !matcher.test(requestPath)) continue;
           claimed.add(requestPath);
-          const fileRoute = this.prerenderedFileRoute(requestPath, rule);
           const barePath = requestPath.replace(/\/$/, "");
           // Nitro serves public assets with either trailing-slash spelling.
           // Keep both static when the rule would otherwise send them to compute.
-          if (
-            barePath &&
+          const allowTrailingSlash =
+            barePath !== "" &&
             matcher.test(barePath) &&
-            matcher.test(`${barePath}/`)
-          ) {
-            fileRoute.source = `${globToRegex(barePath).slice(0, -1)}/?$`;
+            matcher.test(`${barePath}/`);
+          const fileRoute = this.prerenderedFileRoute(
+            requestPath,
+            rule,
+            allowTrailingSlash,
+          );
+          if (allowTrailingSlash) {
             claimed.add(barePath);
             claimed.add(`${barePath}/`);
           }
@@ -302,13 +307,16 @@ export class ManifestGenerator {
   private prerenderedFileRoute(
     requestPath: string,
     rule: RouteConfiguration,
+    allowTrailingSlash: boolean,
   ): RouteConfiguration {
     const headers = rule.headers ? { ...rule.headers } : undefined;
     const setsCacheControl = Object.keys(headers ?? {}).some(
       (key) => key.toLowerCase() === "cache-control",
     );
     return {
-      source: globToRegex(requestPath),
+      source: allowTrailingSlash
+        ? `${globToRegex(requestPath.replace(/\/$/, "")).slice(0, -1)}/?$`
+        : globToRegex(requestPath),
       target: setsCacheControl
         ? { kind: "static" }
         : { kind: "static", cacheControl: PRERENDER_CACHE_CONTROL },
