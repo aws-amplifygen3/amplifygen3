@@ -15,7 +15,7 @@ export const THROTTLED_ERROR_CODE = 'THROTTLED'
 export const REQUEST_BLOCKED_ERROR_CODE = 'REQUEST_BLOCKED'
 
 /**
- * Wrap the data client's fetch so an error response without a JSON body still yields a readable
+ * Wrap the data client's fetch so an error response without a JSON error object still yields a readable
  * `error`, and every error names the request: the response's `x-request-id` becomes
  * `error.requestId` (the backend's access logs are searchable by it).
  *
@@ -23,7 +23,9 @@ export const REQUEST_BLOCKED_ERROR_CODE = 'REQUEST_BLOCKED'
  * Some platform refusals (a 503 shed) carry an empty body, so the caller saw `message: ''`. Such a
  * response gets a JSON body naming the status and `x-request-id`; any original text moves to
  * `details`. Status and headers are kept. A JSON error body (PostgREST's own) keeps every field and
- * gains only `requestId`; a JSON array is left alone. That includes the backend's own throttle 429,
+ * gains only `requestId`; a JSON array is left alone. JSON null and scalar error bodies are
+ * described like non-JSON errors: null would otherwise look successful to the query builder,
+ * and other scalars cannot supply error fields. That includes the backend's own throttle 429,
  * which carries a JSON body with code {@link THROTTLED_ERROR_CODE} and the same message built here,
  * so the 429 case below covers only an empty 429: from another limiter in front of the backend, or a
  * backend that predates that body.
@@ -39,13 +41,20 @@ export const REQUEST_BLOCKED_ERROR_CODE = 'REQUEST_BLOCKED'
 export function withReadableErrors(fetch: Fetch): Fetch {
   return async (input, init) => {
     const response = await fetch(input, init)
-    if (response.ok || typeof Response === 'undefined' || typeof response.text !== 'function') {
+    // A 304 has no body: rebuilding it with JSON throws and disguises the HTTP response as a
+    // network failure. Leave conditional responses intact, like successful responses.
+    if (
+      response.ok ||
+      response.status === 304 ||
+      typeof Response === 'undefined' ||
+      typeof response.text !== 'function'
+    ) {
       return response
     }
     const text = await response.text()
     const requestId = response.headers?.get('x-request-id') || undefined
     const parsed = parseJson(text)
-    if (parsed === NOT_JSON) {
+    if (parsed === NOT_JSON || parsed === null || typeof parsed !== 'object') {
       return rebuild(response, JSON.stringify({ ...describe(response, text), requestId }))
     }
     if (requestId && isPlainObject(parsed) && parsed.requestId === undefined) {
