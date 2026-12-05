@@ -50,7 +50,7 @@
     "bundled-inputs:check": "vitest run --root . scripts/repo-checks/bundled-inputs.test.ts"
   },
   "optionalDependencies": {
-    "@rollup/rollup-linux-x64-gnu": "^4.0.0",
+    "@rollup/rollup-linux-x64-gnu": "^4.69.3",
     "@rollup/rollup-linux-arm64-gnu": "^4.0.0",
     "@ast-grep/napi-linux-x64-gnu": "0.40.5",
     "@ast-grep/napi-linux-arm64-gnu": "0.51.3"
