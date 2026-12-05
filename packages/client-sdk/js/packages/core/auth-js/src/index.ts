@@ -18,6 +18,9 @@ export type { AuthClientApi, ClientOptions, ClientResult } from './client/types'
 export * from './lib/errors'
 // The header the `locale` option sets, for server code that calls the auth API directly.
 export { LOCALE_HEADER } from './lib/locale'
+// Parses retry hints for auth error metadata and plain-fetch data retries.
+// SigV4 requests use Smithy's own hint parser and retry strategy.
+export { parseRetryAfter } from './lib/better-auth-client'
 // The shared signed data-plane transport + its pluggable auth schemes, re-exported by
 // @aws-amplifygen3/backend-client-js's lib/sigv4 so both packages send service_role requests through one
 // implementation (no circular dep). The transport signs + retries via the @smithy stack; the

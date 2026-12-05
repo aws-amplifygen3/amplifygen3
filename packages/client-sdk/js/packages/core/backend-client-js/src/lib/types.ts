@@ -82,8 +82,9 @@ export type BackendClientOptions<SchemaName> = {
      * Enable or disable automatic retries of transient data-API failures. Defaults to `true`.
      *
      * A 429 is retried for any method. A 502/503/504 or a network error is retried only for a
-     * GET/HEAD, since a write may already have been applied, unless the 5xx carries
-     * `Retry-After` (the backend sets it only when the request did not run). An aborted request
+     * GET/HEAD, since a write may already have been applied, unless it is a 503 carrying
+     * `Retry-After` (the gateway's marker that the request did not run). A header on 502/504
+     * does not authorize a write retry. An aborted request
      * is never retried.
      */
     retry?: boolean

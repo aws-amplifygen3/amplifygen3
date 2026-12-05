@@ -257,6 +257,30 @@ describe('a 429 carries its retry hint to the error', () => {
     expect(parseRetryAfter(null, now)).toBeUndefined()
   })
 
+  test.each(['-1', '+1', '1.5', '2026-12-31T00:00:00Z', '9'.repeat(400)])(
+    'does not interpret a malformed retry hint (%s) as an HTTP date',
+    (value) => expect(parseRetryAfter(value)).toBeUndefined()
+  )
+
+  test.each([
+    'Sun, 06 Nov 1994 08:49:37 GMT',
+    'Sunday, 06-Nov-94 08:49:37 GMT',
+    'Sun Nov  6 08:49:37 1994',
+  ])('retains HTTP-date format support (%s)', (value) => {
+    expect(parseRetryAfter(value, Date.UTC(1994, 10, 6, 8, 49, 7))).toBe(30)
+  })
+
+  test('interprets asctime as GMT in a non-UTC time zone', () => {
+    const previous = process.env.TZ
+    process.env.TZ = 'Asia/Tokyo'
+    try {
+      expect(parseRetryAfter('Sun Nov  6 08:49:37 1994', Date.UTC(1994, 10, 6, 8, 49, 7))).toBe(30)
+    } finally {
+      if (previous === undefined) delete process.env.TZ
+      else process.env.TZ = previous
+    }
+  })
+
   test('X-Retry-After wins over Retry-After, and the rest of the body is kept', async () => {
     const wrapped = withRetryAfter(async () => tooMany({ 'X-Retry-After': '5', 'Retry-After': '99' }, { message: 'm', code: 'C' }))
     const res = await wrapped('https://x/auth/sign-in/email')
