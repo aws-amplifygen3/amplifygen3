@@ -36,6 +36,60 @@ describe("waitForReady", () => {
     }
   });
 
+  it.each([
+    { status: 200, bodyDelayMs: 100 },
+    { status: 500, bodyDelayMs: 100 },
+    { status: 200, bodyDelayMs: 2200 },
+  ])(
+    "drains a $status response with a $bodyDelayMs ms body delay after readiness succeeds",
+    async ({ status, bodyDelayMs }) => {
+      let bodyTimer: ReturnType<typeof setTimeout> | undefined;
+      let recordClose!: (result: {
+        writableFinished: boolean;
+        requestAborted: boolean;
+      }) => void;
+      const closed = new Promise<{
+        writableFinished: boolean;
+        requestAborted: boolean;
+      }>((resolve) => {
+        recordClose = resolve;
+      });
+      const server = http.createServer((req, res) => {
+        let requestAborted = false;
+        req.on("aborted", () => {
+          requestAborted = true;
+        });
+        res.on("close", () => {
+          clearTimeout(bodyTimer);
+          recordClose({
+            writableFinished: res.writableFinished,
+            requestAborted,
+          });
+        });
+        res.writeHead(status);
+        res.write("starting");
+        bodyTimer = setTimeout(() => res.end("ready"), bodyDelayMs);
+      });
+      await new Promise<void>((resolve) =>
+        server.listen(0, TEST_HOST, resolve),
+      );
+      const port = (server.address() as { port: number }).port;
+
+      try {
+        // Readiness must resolve on headers, even when the body outlives its budget.
+        await waitForReady(TEST_HOST, port, 1000);
+        expect(await closed).toEqual({
+          writableFinished: true,
+          requestAborted: false,
+        });
+      } finally {
+        clearTimeout(bodyTimer);
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    },
+  );
+
   it("resolves when server responds with 500 (any HTTP status counts)", async () => {
     const port = await findFreePort();
     const server = http.createServer((_req, res) => {

@@ -74,6 +74,32 @@ const OPENNEXT_IMPORT =
 // own error; it can never make a config that builds fail here.
 const COMMENTS = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
 
+// `import type ... from "m"` and `export type ... from "m"`.
+const TYPE_ONLY_STATEMENT =
+  /\b(?:import|export)\s+type\b[^;"']*?\bfrom\s*["'][^"']*["']/g;
+// `import { ... } from "m"` with braces and nothing else before `from`.
+const NAMED_IMPORT = /\bimport\s*\{([^}]*)\}\s*from\s*["'][^"']*["']/g;
+
+/**
+ * Removes the imports that compiling the config erases, so they need no
+ * installed package: `import type`, `export type`, and named imports whose
+ * every specifier is marked `type`. A statement that also imports a value
+ * stays, and is checked.
+ */
+function withoutTypeOnlyImports(source: string): string {
+  return source
+    .replace(TYPE_ONLY_STATEMENT, "")
+    .replace(NAMED_IMPORT, (statement, specifiers: string) => {
+      const names = specifiers
+        .split(",")
+        .map((name) => name.trim())
+        .filter(Boolean);
+      return names.length > 0 && names.every((name) => /^type\s/.test(name))
+        ? ""
+        : statement;
+    });
+}
+
 export interface OpenNextConfigImportCheckOptions {
   /**
    * The OpenNext version to tell the app to install. Called only when the
@@ -102,7 +128,12 @@ export function assertOpenNextConfigImportsResolve(
 ): void {
   const configPath = join(appPath, "open-next.config.ts");
   if (!existsSync(configPath)) return;
-  const source = readFileSync(configPath, "utf-8").replace(COMMENTS, "");
+  // Type-only imports are skipped: compiling the config erases them, and
+  // Next.js's type check, when it runs, reports them itself. Failing here
+  // would break an app that turns that check off and built before.
+  const source = withoutTypeOnlyImports(
+    readFileSync(configPath, "utf-8").replace(COMMENTS, ""),
+  );
   if (!OPENNEXT_IMPORT.test(source)) return;
   if (appResolvesOpenNext(appPath, options.resolve ?? resolveFrom)) return;
   const version = describeVendoredVersion(

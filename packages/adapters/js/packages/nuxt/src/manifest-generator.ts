@@ -4,9 +4,10 @@ import type {
   ManagedCompute,
   ImageSettings,
 } from "@aws-amplifygen3/deployment-manifest";
+import { assertValidRegex } from "@aws-amplifygen3/deployment-manifest/regex";
 import type { NuxtBuildInfo } from "./types.js";
 import { RouteRuleParser } from "./route-rule-parser.js";
-import { globToRegex } from "./glob-to-regex.js";
+import { globToRegex, routePatternToRegex } from "./glob-to-regex.js";
 import { prependBaseURL } from "./fs-utils.js";
 
 const COMPUTE_NAME = "default";
@@ -29,6 +30,7 @@ export class ManifestGenerator {
 
   generate(): HostingManifest {
     const routes = this.generateRoutes();
+    for (const route of routes) assertValidRegex(route.source);
     const compute = this.generateCompute();
     const imageSettings = this.generateImageSettings();
 
@@ -67,7 +69,7 @@ export class ManifestGenerator {
       for (const route of this.buildInfo.serverRoutes ?? []) {
         if (route === "/**" || route === "/") continue;
         routes.push({
-          source: globToRegex(prependBaseURL(route, baseURL)),
+          source: routePatternToRegex(route, baseURL),
           target: { kind: "compute", computeName: COMPUTE_NAME },
           fallback: { kind: "compute", computeName: COMPUTE_NAME },
         });
@@ -270,7 +272,22 @@ export class ManifestGenerator {
         for (const requestPath of prerendered) {
           if (claimed.has(requestPath) || !matcher.test(requestPath)) continue;
           claimed.add(requestPath);
-          const fileRoute = this.prerenderedFileRoute(requestPath, rule);
+          const barePath = requestPath.replace(/\/$/, "");
+          // Nitro serves public assets with either trailing-slash spelling.
+          // Keep both static when the rule would otherwise send them to compute.
+          const allowTrailingSlash =
+            barePath !== "" &&
+            matcher.test(barePath) &&
+            matcher.test(`${barePath}/`);
+          const fileRoute = this.prerenderedFileRoute(
+            requestPath,
+            rule,
+            allowTrailingSlash,
+          );
+          if (allowTrailingSlash) {
+            claimed.add(barePath);
+            claimed.add(`${barePath}/`);
+          }
           routes.push(fileRoute);
           // An exact rule for a prerendered path is fully replaced by its
           // file route; keeping it would add a route no request can reach.
@@ -290,13 +307,16 @@ export class ManifestGenerator {
   private prerenderedFileRoute(
     requestPath: string,
     rule: RouteConfiguration,
+    allowTrailingSlash: boolean,
   ): RouteConfiguration {
     const headers = rule.headers ? { ...rule.headers } : undefined;
     const setsCacheControl = Object.keys(headers ?? {}).some(
       (key) => key.toLowerCase() === "cache-control",
     );
     return {
-      source: globToRegex(requestPath),
+      source: allowTrailingSlash
+        ? `${globToRegex(requestPath.replace(/\/$/, "")).slice(0, -1)}/?$`
+        : globToRegex(requestPath),
       target: setsCacheControl
         ? { kind: "static" }
         : { kind: "static", cacheControl: PRERENDER_CACHE_CONTROL },

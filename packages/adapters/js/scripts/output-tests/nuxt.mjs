@@ -19,9 +19,9 @@ import {
   test,
   assert,
   finish,
-  assertEqual,
   serve,
   testAsync,
+  assertEqual,
 } from "./lib.mjs";
 
 const amplifyDir = resolveAmplifyDir();
@@ -93,6 +93,10 @@ test("prerenders /about as a static asset", () => {
   assert(fs.existsSync(aboutHtml), `/about not prerendered: ${aboutHtml}`);
 });
 
+const parameterHtml = fs.readFileSync(
+  path.join(amplifyDir, manifest.staticAssets, "parameters/42/index.html"),
+  "utf8",
+);
 await serve(amplifyDir, async (base) => {
   for (const [urlPath, status, location] of [
     ["/old-products/a/b?x=1", 301, "/products/a/b?x=1"],
@@ -103,6 +107,7 @@ await serve(amplifyDir, async (base) => {
       async () => {
         const response = await fetch(`${base}${urlPath}`, {
           redirect: "manual",
+          signal: AbortSignal.timeout(10_000),
         });
         assertEqual(response.status, status, urlPath);
         assertEqual(response.headers.get("location"), location, urlPath);
@@ -110,6 +115,59 @@ await serve(amplifyDir, async (base) => {
       },
     );
   }
+
+  for (const urlPath of ["/parameters/42", "/parameters/42/"]) {
+    await testAsync(
+      `serves ${urlPath} statically with its named rule header`,
+      async () => {
+        const route = manifest.routes.find((r) =>
+          new RegExp(r.source).test(urlPath),
+        );
+        assertEqual(route?.target.kind, "static", `${urlPath} first route`);
+        assertEqual(
+          route?.headers?.["x-parameter-rule"],
+          "applied",
+          `${urlPath} route header`,
+        );
+        const response = await fetch(`${base}${urlPath}`, {
+          signal: AbortSignal.timeout(10_000),
+        });
+        assertEqual(response.status, 200, urlPath);
+        assertEqual(
+          response.headers.get("x-parameter-rule"),
+          "applied",
+          urlPath,
+        );
+        assertEqual(
+          await response.text(),
+          parameterHtml,
+          `${urlPath} static bytes`,
+        );
+      },
+    );
+  }
+  await testAsync(
+    "does not apply the named rule to /parameters/42/extra",
+    async () => {
+      const urlPath = "/parameters/42/extra";
+      const route = manifest.routes.find((r) =>
+        new RegExp(r.source).test(urlPath),
+      );
+      assert(
+        !route?.headers?.["x-parameter-rule"],
+        "extra segment matched the named rule",
+      );
+      const response = await fetch(`${base}${urlPath}`, {
+        signal: AbortSignal.timeout(10_000),
+      });
+      assertEqual(response.status, 404, urlPath);
+      assertEqual(response.headers.get("x-parameter-rule"), null, urlPath);
+      assert(
+        (await response.text()) !== parameterHtml,
+        "extra segment served the prerendered page",
+      );
+    },
+  );
 });
 
 finish("nuxt");

@@ -1,4 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import * as regex from "@aws-amplifygen3/deployment-manifest/regex";
+import { RouteRuleParser } from "../src/route-rule-parser.js";
 import { ManifestGenerator } from "../src/manifest-generator.js";
 import { validateHostingManifest } from "@aws-amplifygen3/deployment-manifest";
 import type {
@@ -31,6 +33,35 @@ function createBuildInfo(
 }
 
 describe("ManifestGenerator", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("validates every emitted source with the platform regex engine", () => {
+    const validate = vi.spyOn(regex, "assertValidRegex");
+    const info = createBuildInfo({
+      hasIPXImageOptimization: true,
+      serverRoutes: ["/api/items/:id"],
+      prerenderedPaths: ["/items/42"],
+      prerenderedPages: [
+        { routePath: "/about", htmlPath: "about/index.html" },
+        { routePath: "/404", htmlPath: "404.html" },
+      ],
+    });
+    info.nitroConfig.routeRules = { "/items/:id": { isr: 60 } };
+    const manifest = new ManifestGenerator(info).generate();
+    expect(validate.mock.calls.map(([source]) => source)).toEqual(
+      manifest.routes.map((route) => route.source),
+    );
+  });
+
+  it("rejects an invalid emitted rule during manifest generation", () => {
+    vi.spyOn(RouteRuleParser.prototype, "parseAll").mockReturnValue([
+      { source: "[", target: { kind: "static" } },
+    ]);
+    expect(() => new ManifestGenerator(createBuildInfo()).generate()).toThrow(
+      "Regex pattern rejected by Amplify's fancy-regex engine",
+    );
+  });
+
   describe("server handler routes", () => {
     it("sends server/api handlers to the compute ahead of a /** headers rule", () => {
       const manifest = new ManifestGenerator(
@@ -173,6 +204,52 @@ describe("ManifestGenerator", () => {
         manifest.routes.some((route) => route.target?.kind === "compute"),
       ).toBe(false);
       expect(() => validateHostingManifest(manifest)).not.toThrow();
+    });
+  });
+
+  describe("named server routes and literal prerendered paths", () => {
+    it.each(["/", "/app/"])(
+      "routes named server handlers directly to compute under %s",
+      (baseURL) => {
+        const info = createBuildInfo({ serverRoutes: ["/api/items/:id"] });
+        info.nitroConfig.baseURL = baseURL;
+        info.nitroConfig.routeRules = {
+          "/**": { headers: { "x-global": "yes" } },
+        };
+        const manifest = new ManifestGenerator(info).generate();
+        const match = manifest.routes.find((route) =>
+          new RegExp(route.source).test(`${baseURL}api/items/42`),
+        );
+        expect(match?.target).toEqual({
+          kind: "compute",
+          computeName: "default",
+        });
+      },
+    );
+
+    it("keeps colon segments in concrete prerendered URLs literal", () => {
+      const info = createBuildInfo({
+        prerenderedPages: [
+          { routePath: "/reports/:name", htmlPath: "reports/:name/index.html" },
+        ],
+      });
+      const manifest = new ManifestGenerator(info).generate();
+      const route = manifest.routes.find((r) => r.source.includes("reports"));
+      expect(new RegExp(route!.source).test("/reports/:name")).toBe(true);
+      expect(new RegExp(route!.source).test("/reports/other")).toBe(false);
+    });
+
+    it("serves a prerendered file matched by a named ISR rule statically", () => {
+      const info = createBuildInfo({ prerenderedPaths: ["/items/42"] });
+      info.nitroConfig.routeRules = { "/items/:id": { isr: 60 } };
+      const manifest = new ManifestGenerator(info).generate();
+      for (const requestPath of ["/items/42", "/items/42/"]) {
+        const route = manifest.routes.find((r) =>
+          new RegExp(r.source).test(requestPath),
+        );
+        expect(route?.target?.kind).toBe("static");
+        expect(route?.headers?.["cache-control"]).toContain("s-maxage=60");
+      }
     });
   });
 

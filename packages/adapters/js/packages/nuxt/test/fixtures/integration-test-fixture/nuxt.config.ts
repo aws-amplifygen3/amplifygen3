@@ -11,7 +11,7 @@ export default defineNuxtConfig({
     // from nitro.prerender.routes (it deliberately does not honor
     // routeRules.*.prerender).
     prerender: {
-      routes: ["/about"],
+      routes: ["/about", "/parameters/42"],
     },
   },
   routeRules: {
@@ -29,6 +29,8 @@ export default defineNuxtConfig({
     "/old-docs/**": { redirect: "https://example.com/docs/**" },
     // Custom response headers -> header route.
     "/headers": { headers: { "x-fixture-header": "nuxt" } },
+    // Named route-rule segments also apply to statically served pages.
+    "/parameters/:id": { headers: { "x-parameter-rule": "applied" } },
   },
   app: {
     baseURL: "/",

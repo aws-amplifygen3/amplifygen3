@@ -57,11 +57,15 @@ describe("assertOpenNextConfigImportsResolve", () => {
 
   it.each([
     [
-      'import type { OpenNextConfig } from "@opennextjs/aws/types/open-next.js";',
-    ],
-    [
       "import cache from '@opennextjs/aws/overrides/incrementalCache/dummy.js';",
     ],
+    [
+      'import { type OpenNextConfig, cacheOverride } from "@opennextjs/aws/types/open-next.js";',
+    ],
+    [
+      'import cache, { type Override } from "@opennextjs/aws/overrides/incrementalCache/dummy.js";',
+    ],
+    ['export { handler } from "@opennextjs/aws/overrides/wrappers/node.js";'],
     ['const c = () => import("@opennextjs/aws/overrides/queue/sqs.js");'],
     ['const c = require("@opennextjs/aws");'],
   ])("names the fix when the app cannot resolve the import: %s", (line) => {
@@ -88,6 +92,41 @@ describe("assertOpenNextConfigImportsResolve", () => {
     ).not.toThrow();
   });
 
+  // Type-only imports are erased when the config is compiled, so they need no
+  // installed package to build. Next.js's own type check reports them when it
+  // runs; an app that turns it off (typescript.ignoreBuildErrors, or a tsconfig
+  // that leaves the file out) built with them before, and must still build.
+  it.each([
+    [
+      'import type { OpenNextConfig } from "@opennextjs/aws/types/open-next.js";',
+    ],
+    ['import type OpenNext from "@opennextjs/aws";'],
+    [
+      'import { type OpenNextConfig } from "@opennextjs/aws/types/open-next.js";',
+    ],
+    ['import { type A, type B } from "@opennextjs/aws/types/open-next.js";'],
+    [
+      'export type { OpenNextConfig } from "@opennextjs/aws/types/open-next.js";',
+    ],
+    [
+      'import type {\n  OpenNextConfig,\n  Override,\n} from "@opennextjs/aws/types/open-next.js";',
+    ],
+  ])("ignores a type-only import: %s", (line) => {
+    writeConfig(`${line}\nexport default {};\n`);
+    expect(() =>
+      assertOpenNextConfigImportsResolve(app, { vendoredVersion: version }),
+    ).not.toThrow();
+  });
+
+  it("still sees a value import beside a type-only one", () => {
+    writeConfig(
+      'import type { OpenNextConfig } from "@opennextjs/aws/types/open-next.js";\nimport cache from "@opennextjs/aws/overrides/incrementalCache/dummy.js";\nexport default {};\n',
+    );
+    expect(() =>
+      assertOpenNextConfigImportsResolve(app, { vendoredVersion: version }),
+    ).toThrow(/which your app does not install/);
+  });
+
   it("still sees a real import after a line holding a URL", () => {
     writeConfig(
       'const docs = "https://opennext.js.org/aws";\nimport x from "@opennextjs/aws";\nexport default {};\n',
@@ -99,7 +138,7 @@ describe("assertOpenNextConfigImportsResolve", () => {
 
   it("accepts the import when the app installs @opennextjs/aws", () => {
     writeConfig(
-      'import type { OpenNextConfig } from "@opennextjs/aws/types/open-next.js";\n',
+      'import cache from "@opennextjs/aws/overrides/incrementalCache/dummy.js";\n',
     );
     installOpenNext(app);
     expect(() =>
