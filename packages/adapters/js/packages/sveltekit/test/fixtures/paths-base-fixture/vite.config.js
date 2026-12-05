@@ -6,7 +6,8 @@ export default defineConfig({
   plugins: [
     sveltekit({
       adapter: adapter(),
-      paths: { base: process.env.TEST_BASE || "/app" },
+      appDir: process.env.TEST_APP_DIR || "_app",
+      paths: { base: process.env.TEST_BASE ?? "/app" },
       prerender: { entries: ["*", "/sitemap.xml"] },
     }),
   ],

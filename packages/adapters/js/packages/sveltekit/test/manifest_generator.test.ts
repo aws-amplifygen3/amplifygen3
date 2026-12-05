@@ -388,7 +388,42 @@ describe("paths.base", () => {
           computeName: "default",
         });
       }
-
     },
   );
+});
+
+describe("base, appDir and literal paths together", () => {
+  for (const major of [2, 3]) {
+    it.each(["_app", "custom-assets", "assets.v1"])(
+      `Kit ${major} combines the configured base with %s`,
+      (appDir) => {
+        const base = "/app.v1";
+        const builder = fakeBuilder([`${base}/cases/[slug]`]);
+        const config = { paths: { base }, appDir };
+        builder.config = (
+          major === 2 ? { kit: config } : config
+        ) as Builder["config"];
+        builder.prerendered.pages.set(`${base}/cases/[slug]`, {
+          file: "cases/[slug].html",
+        });
+        const { routes } = new ManifestGenerator("default").generate(builder);
+        const routeFor = (url: string) =>
+          routes.find((r) => new RegExp(r.source).test(url))!;
+        expect(
+          routeFor(`${base}/${appDir}/immutable/a.js`).target,
+        ).toMatchObject({
+          kind: "static",
+          cacheControl: "public, max-age=31536000, immutable",
+        });
+        expect(routeFor(`/appXv1/${appDir}/immutable/a.js`).target.kind).toBe(
+          "compute",
+        );
+        expect(routeFor(`${base}/cases/%5Bslug%5D`).target).toMatchObject({
+          kind: "rewrite",
+          targetUri: `${base}/cases/[slug].html`,
+        });
+        expect(routeFor(`${base}/cases/s`).target.kind).toBe("compute");
+      },
+    );
+  }
 });

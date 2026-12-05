@@ -41,10 +41,11 @@ export class ManifestGenerator {
     const routes: RouteConfiguration[] = [];
     const kit = kitConfig(builder);
     const base = kit.paths.base;
-    const assetPrefix = escapeRegex(`${base}/${kit.appDir}`);
+    const escapedBase = escapeRegex(base);
+    const appDir = escapeRegex(kit.appDir);
 
     const immutableRoute: RouteConfiguration = {
-      source: `^${assetPrefix}/.*$`,
+      source: `^${escapedBase}/${appDir}/.*$`,
       target: {
         kind: "static",
         cacheControl: "public, max-age=31536000, immutable",

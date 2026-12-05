@@ -15,7 +15,8 @@ import {
 
 const amplifyDir = resolveAmplifyDir();
 const manifest = loadManifest(amplifyDir);
-const base = process.env.TEST_BASE || "/app";
+const base = process.env.TEST_BASE ?? "/app";
+const appDir = process.env.TEST_APP_DIR || "_app";
 const staticDir = path.join(amplifyDir, manifest.staticAssets);
 runSharedManifestChecks(manifest, amplifyDir);
 
@@ -28,7 +29,7 @@ function collect(directory) {
   }
 }
 test("emits client JavaScript and CSS under the base", () => {
-  collect(path.join(staticDir, base.slice(1), "_app"));
+  collect(path.join(staticDir, base.slice(1), appDir));
   assert(
     files.some((file) => file.endsWith(".js")),
     "no client JavaScript",
@@ -38,12 +39,43 @@ test("emits client JavaScript and CSS under the base", () => {
     "no client CSS",
   );
   assert(
-    !fs.existsSync(path.join(staticDir, "robots.txt")),
+    !base || !fs.existsSync(path.join(staticDir, "robots.txt")),
     "unprefixed robots.txt was copied",
   );
 });
 
 await serve(amplifyDir, async (origin) => {
+  for (const slug of ["normal", "release(1)", "file*", "[slug]"]) {
+    for (const spelling of new Set([slug, encodeURIComponent(slug)])) {
+      const urlPath = `${base}/cases/${spelling}`;
+      await testAsync(
+        `serves literal prerendered path ${urlPath}`,
+        async () => {
+          const response = await fetch(`${origin}${urlPath}`, {
+            redirect: "manual",
+            signal: AbortSignal.timeout(10_000),
+          });
+          assertEqual(response.status, 200, urlPath);
+          const html = await response.text();
+          assertEqual(
+            /data-prerender-case="([^"]+)"/.exec(html)?.[1],
+            slug,
+            urlPath,
+          );
+        },
+      );
+    }
+  }
+  for (const suffix of ["release1", "fileeeee", "unrelated"]) {
+    await testAsync(`rejects near-miss ${suffix}`, async () => {
+      const response = await fetch(`${origin}${base}/cases/${suffix}`, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000),
+      });
+      assertEqual(response.status, 404, suffix);
+      await response.body?.cancel();
+    });
+  }
   for (const file of files) {
     const urlPath =
       "/" + path.relative(staticDir, file).split(path.sep).join("/");
@@ -85,13 +117,14 @@ await serve(amplifyDir, async (origin) => {
       );
     });
   }
-  await testAsync("does not serve robots.txt without the base", async () => {
-    const response = await fetch(`${origin}/robots.txt`, {
-      redirect: "manual",
-      signal: AbortSignal.timeout(10_000),
+  if (base)
+    await testAsync("does not serve robots.txt without the base", async () => {
+      const response = await fetch(`${origin}/robots.txt`, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000),
+      });
+      assertEqual(response.status, 404, "/robots.txt");
+      await response.body?.cancel();
     });
-    assertEqual(response.status, 404, "/robots.txt");
-    await response.body?.cancel();
-  });
 });
 finish("sveltekit paths.base");
