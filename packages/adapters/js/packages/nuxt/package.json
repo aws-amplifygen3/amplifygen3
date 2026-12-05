@@ -1,6 +1,6 @@
 {
   "name": "@aws-amplifygen3/adapter-nuxt",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Amplify hosting adapter for Nuxt (Nitro preset and module)",
   "keywords": [
     "aws",
