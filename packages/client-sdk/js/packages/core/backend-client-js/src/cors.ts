@@ -30,18 +30,40 @@
  * These headers need to be included in CORS configuration to prevent preflight failures.
  *
  * Headers:
+ * - accept: Query plan media types contain quotes and are not CORS-safelisted
  * - authorization: Bearer token for authentication
  * - x-client-info: Library version information
  * - apikey: backend publishable key
  * - content-type: Standard HTTP content type
  * - x-retry-count: Retry attempt number sent by the data API client on retried requests
+ * - accept-profile / content-profile: Database schema for reads / writes
+ * - prefer: Count, mutation return mode and other data request preferences
+ * - x-amplifygen3-locale: Language the auth client asks for
+ * - x-amplifygen3-session: Token-mode session on auth requests
+ * - x-amplifygen3-code-challenge: PKCE challenge on an OAuth start
  */
 const SDK_HEADERS = [
+  'accept',
   'authorization',
   'x-client-info',
   'apikey',
   'content-type',
   'x-retry-count',
+  'accept-profile',
+  'content-profile',
+  'prefer',
+  'x-amplifygen3-locale',
+  'x-amplifygen3-session',
+  'x-amplifygen3-code-challenge',
+].join(', ')
+
+/** Response metadata the data and auth clients read; browsers hide it unless exposed. */
+const SDK_EXPOSED_HEADERS = [
+  'content-range',
+  'retry-after',
+  'x-request-id',
+  'x-amplifygen3-set-session',
+  'x-retry-after',
 ].join(', ')
 
 /**
@@ -57,8 +79,11 @@ export type CorsHeaders = Record<string, string>
 /**
  * Default CORS headers.
  *
- * Includes all headers sent by the client libraries and allows all standard HTTP methods.
+ * Allows SDK request headers and exposes response metadata for counts, retries and request IDs.
  * Use this for simple CORS configurations with wildcard origin.
+ *
+ * Auth requests are covered in token mode, which sends no credentials. Cookie mode needs an
+ * exact origin and `Access-Control-Allow-Credentials`, which a wildcard origin cannot give.
  *
  * @example Basic usage
  * ```typescript
@@ -80,4 +105,5 @@ export const corsHeaders: CorsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': SDK_HEADERS,
   'Access-Control-Allow-Methods': SDK_METHODS,
+  'Access-Control-Expose-Headers': SDK_EXPOSED_HEADERS,
 }

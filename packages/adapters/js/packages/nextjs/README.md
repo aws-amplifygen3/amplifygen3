@@ -17,6 +17,15 @@ npx @aws-amplifygen3/adapter-nextjs build
 
 The command detects the Next.js version and takes the matching path. On 16.2+ it runs `next build` with the native adapter wired in through `NEXT_ADAPTER_PATH`.
 
+The adapter vendors OpenNext (`@opennextjs/aws`) inside its own bundle and does not install it into your app. If your `open-next.config.ts` imports from `@opennextjs/aws` (types or overrides), add it to your app's `devDependencies`, as you would any package your code imports. Install the version the adapter vendors, so your config and the build use the same OpenNext:
+
+```bash
+# The OpenNext version this adapter runs
+grep '"version"' node_modules/@aws-amplifygen3/adapter-nextjs/dist/bundle/node_modules/@opennextjs/aws/package.json
+
+npm install --save-dev @opennextjs/aws@<that version>
+```
+
 ### As a Next.js adapter (Next.js 16.2+)
 
 ```js

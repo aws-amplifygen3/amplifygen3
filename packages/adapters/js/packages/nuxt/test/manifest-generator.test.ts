@@ -1,4 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import * as regex from "@aws-amplifygen3/deployment-manifest/regex";
+import { RouteRuleParser } from "../src/route-rule-parser.js";
 import { ManifestGenerator } from "../src/manifest-generator.js";
 import { validateHostingManifest } from "@aws-amplifygen3/deployment-manifest";
 import type {
@@ -31,6 +33,35 @@ function createBuildInfo(
 }
 
 describe("ManifestGenerator", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("validates every emitted source with the platform regex engine", () => {
+    const validate = vi.spyOn(regex, "assertValidRegex");
+    const info = createBuildInfo({
+      hasIPXImageOptimization: true,
+      serverRoutes: ["/api/items/:id"],
+      prerenderedPaths: ["/items/42"],
+      prerenderedPages: [
+        { routePath: "/about", htmlPath: "about/index.html" },
+        { routePath: "/404", htmlPath: "404.html" },
+      ],
+    });
+    info.nitroConfig.routeRules = { "/items/:id": { isr: 60 } };
+    const manifest = new ManifestGenerator(info).generate();
+    expect(validate.mock.calls.map(([source]) => source)).toEqual(
+      manifest.routes.map((route) => route.source),
+    );
+  });
+
+  it("rejects an invalid emitted rule during manifest generation", () => {
+    vi.spyOn(RouteRuleParser.prototype, "parseAll").mockReturnValue([
+      { source: "[", target: { kind: "static" } },
+    ]);
+    expect(() => new ManifestGenerator(createBuildInfo()).generate()).toThrow(
+      "Regex pattern rejected by Amplify's fancy-regex engine",
+    );
+  });
+
   describe("server handler routes", () => {
     it("sends server/api handlers to the compute ahead of a /** headers rule", () => {
       const manifest = new ManifestGenerator(
@@ -59,6 +90,166 @@ describe("ManifestGenerator", () => {
       expect(manifest.routes.some((r) => r.headers?.["x-custom"] === "1")).toBe(
         true,
       );
+    });
+  });
+
+  describe("wildcard redirect destinations", () => {
+    it.each([
+      ["/legacy/**", "/archive/**", undefined],
+      ["/legacy/**", "/archive/**", 301],
+      ["/legacy/**", "https://example.com/archive/**", 308],
+      ["/single", "/archive/**", 302],
+      ["/legacy/**", "/**", 307],
+      ["/legacy/**", "https://example.com/**", 308],
+    ])("sends %s -> %s (%s) directly to Nitro", (pattern, to, statusCode) => {
+      for (const baseURL of ["/", "/app/"]) {
+        const buildInfo = createBuildInfo();
+        buildInfo.nitroConfig.baseURL = baseURL;
+        buildInfo.nitroConfig.routeRules = {
+          [pattern]: { redirect: { to, statusCode } },
+        };
+        const manifest = new ManifestGenerator(buildInfo).generate();
+        const path = `${baseURL}${pattern === "/single" ? "single" : "legacy/a"}`;
+        const firstMatch = manifest.routes.find((route) =>
+          new RegExp(route.source).test(path),
+        );
+        expect(firstMatch?.target).toEqual({
+          kind: "compute",
+          computeName: "default",
+        });
+        expect(() => validateHostingManifest(manifest)).not.toThrow();
+      }
+    });
+
+    it.each(["/", "/app/"])(
+      "does not let prerendered files shadow redirects under %s",
+      (baseURL) => {
+        const buildInfo = createBuildInfo({
+          prerenderedPaths: ["/legacy/prerendered", "/single"],
+          prerenderedPages: [
+            {
+              routePath: "/legacy/prerendered",
+              htmlPath: "legacy/prerendered/index.html",
+            },
+            { routePath: "/single", htmlPath: "single/index.html" },
+          ],
+        });
+        buildInfo.nitroConfig.baseURL = baseURL;
+        buildInfo.nitroConfig.routeRules = {
+          "/legacy/**": { redirect: { to: "/archive/**" } },
+          "/single": { redirect: { to: "/archive/**" } },
+          "/**": { isr: 60 },
+        };
+        const manifest = new ManifestGenerator(buildInfo).generate();
+        for (const suffix of ["legacy/prerendered", "single"]) {
+          const firstMatch = manifest.routes.find((route) =>
+            new RegExp(route.source).test(`${baseURL}${suffix}`),
+          );
+          expect(firstMatch?.target).toEqual({
+            kind: "compute",
+            computeName: "default",
+          });
+        }
+      },
+    );
+
+    it.each(["/fixed", "/fixed/**"])(
+      "keeps fixed destinations at the edge for %s",
+      (pattern) => {
+        const buildInfo = createBuildInfo();
+        buildInfo.nitroConfig.routeRules = {
+          [pattern]: { redirect: { to: "/destination", statusCode: 302 } },
+        };
+        const manifest = new ManifestGenerator(buildInfo).generate();
+        const firstMatch = manifest.routes.find((route) =>
+          new RegExp(route.source).test("/fixed"),
+        );
+        expect(firstMatch?.target).toEqual({
+          kind: "redirect",
+          targetUri: "/destination",
+          statusCode: 302,
+        });
+      },
+    );
+  });
+
+  describe("literal wildcard-like redirect destinations", () => {
+    it.each(["/archive/**?q=1", "/archive/**/"])(
+      "keeps %s literal, matching Nitro's trailing /** check",
+      (to) => {
+        const buildInfo = createBuildInfo();
+        buildInfo.nitroConfig.routeRules = {
+          "/legacy/**": { redirect: { to, statusCode: 307 } },
+        };
+        const manifest = new ManifestGenerator(buildInfo).generate();
+        const firstMatch = manifest.routes.find((route) =>
+          new RegExp(route.source).test("/legacy/a"),
+        );
+        expect(firstMatch?.target).toEqual({
+          kind: "redirect",
+          targetUri: to,
+          statusCode: 307,
+        });
+      },
+    );
+
+    it("does not introduce compute routes into a static-only manifest", () => {
+      const buildInfo = createBuildInfo({ hasSSR: false });
+      buildInfo.nitroConfig.routeRules = {
+        "/legacy/**": { redirect: { to: "/archive/**" } },
+      };
+      const manifest = new ManifestGenerator(buildInfo).generate();
+      expect(manifest.compute).toEqual({});
+      expect(
+        manifest.routes.some((route) => route.target?.kind === "compute"),
+      ).toBe(false);
+      expect(() => validateHostingManifest(manifest)).not.toThrow();
+    });
+  });
+
+  describe("named server routes and literal prerendered paths", () => {
+    it.each(["/", "/app/"])(
+      "routes named server handlers directly to compute under %s",
+      (baseURL) => {
+        const info = createBuildInfo({ serverRoutes: ["/api/items/:id"] });
+        info.nitroConfig.baseURL = baseURL;
+        info.nitroConfig.routeRules = {
+          "/**": { headers: { "x-global": "yes" } },
+        };
+        const manifest = new ManifestGenerator(info).generate();
+        const match = manifest.routes.find((route) =>
+          new RegExp(route.source).test(`${baseURL}api/items/42`),
+        );
+        expect(match?.target).toEqual({
+          kind: "compute",
+          computeName: "default",
+        });
+      },
+    );
+
+    it("keeps colon segments in concrete prerendered URLs literal", () => {
+      const info = createBuildInfo({
+        prerenderedPages: [
+          { routePath: "/reports/:name", htmlPath: "reports/:name/index.html" },
+        ],
+      });
+      const manifest = new ManifestGenerator(info).generate();
+      const route = manifest.routes.find((r) => r.source.includes("reports"));
+      expect(new RegExp(route!.source).test("/reports/:name")).toBe(true);
+      expect(new RegExp(route!.source).test("/reports/other")).toBe(false);
+    });
+
+    it("serves a prerendered file matched by a named ISR rule statically", () => {
+      const info = createBuildInfo({ prerenderedPaths: ["/items/42"] });
+      info.nitroConfig.routeRules = { "/items/:id": { isr: 60 } };
+      const manifest = new ManifestGenerator(info).generate();
+      for (const requestPath of ["/items/42", "/items/42/"]) {
+        const route = manifest.routes.find((r) =>
+          new RegExp(r.source).test(requestPath),
+        );
+        expect(route?.target?.kind).toBe("static");
+        expect(route?.headers?.["cache-control"]).toContain("s-maxage=60");
+      }
     });
   });
 

@@ -55,6 +55,7 @@ vi.mock("@opennextjs/aws/build/buildNextApp.js", () => ({
 // Preflight is covered by build-preflight.test.ts; these tests use app paths
 // that do not exist on disk.
 vi.mock("../../src/opennext/preflight.js", () => ({
+  assertOpenNextConfigImportsResolve: vi.fn(),
   assertNextjsApp: vi.fn(),
   initOutputDir: vi.fn(),
 }));
