@@ -221,6 +221,17 @@ export function normalizeRevivedDates<T>(value: T): T {
   return value
 }
 
+// The three HTTP-date wire formats (RFC 9110 section 5.6.7).
+const SHORT_DAY = '(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)'
+const LONG_DAY = '(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)'
+const MONTH = '(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)'
+const TIME = '\\d{2}:\\d{2}:\\d{2}'
+const HTTP_DATE = new RegExp(
+  `^(?:${SHORT_DAY}, \\d{2} ${MONTH} \\d{4}|${LONG_DAY}, \\d{2}-${MONTH}-\\d{2}) ${TIME} GMT$`,
+  'i'
+)
+const ASCTIME_DATE = new RegExp(`^${SHORT_DAY} ${MONTH} (?: \\d|\\d{2}) ${TIME} \\d{4}$`, 'i')
+
 /**
  * Seconds from a retry hint: delta-seconds, or an HTTP date (RFC 9110 `Retry-After`). Undefined
  * when absent or unreadable.
@@ -228,8 +239,14 @@ export function normalizeRevivedDates<T>(value: T): T {
 export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
   if (value === null || value.trim() === '') return undefined
   const trimmed = value.trim()
-  if (/^\d+$/.test(trimmed)) return Number(trimmed)
-  const at = Date.parse(trimmed)
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed)
+    return Number.isFinite(seconds) ? seconds : undefined
+  }
+  const asctime = ASCTIME_DATE.test(trimmed)
+  if (!asctime && !HTTP_DATE.test(trimmed)) return undefined
+  // asctime omits a zone on the wire, but HTTP dates always denote GMT.
+  const at = Date.parse(asctime ? `${trimmed} GMT` : trimmed)
   return Number.isFinite(at) ? Math.max(0, Math.ceil((at - now) / 1000)) : undefined
 }
 

@@ -8,6 +8,7 @@ import { test } from 'vitest'
 import { vi } from 'vitest'
 
 import { sigV4Scheme } from '../src/lib/request-auth'
+import { isTransientRetryable } from '../src/lib/signed-transport'
 import { sendSigned } from '../src/lib/signed-transport'
 import { queryFromRawSearch } from '../src/lib/sigv4'
 import type { AwsCredentialsProvider } from '../src/lib/types'
@@ -144,6 +145,31 @@ describe('sendSigned retry (via the SDK StandardRetryStrategy)', () => {
     expect(cancels[1]).not.toHaveBeenCalled() // returned 200 left readable
     expect(await result.response.text()).toBe('[{"ok":true}]')
   }, 20000)
+
+  test('handles rejected body cleanup when a signed retry aborts', async () => {
+    const controller = new AbortController()
+    const reason = new DOMException('cancelled', 'AbortError')
+    let stream: ReadableStreamDefaultController | undefined
+    const busy = new Response(new ReadableStream({ start(value) { stream = value } }), {
+      status: 503, headers: { 'retry-after': '0' },
+    })
+    let sends = 0
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const fn = (async () => {
+      if (sends++ === 0) return busy
+      controller.abort(reason)
+      stream?.error(reason)
+      throw reason
+    }) as typeof fetch
+    try {
+      await expect(signedSend(fn, { signal: controller.signal })).rejects.toBe(reason)
+      expect(sends).toBe(2)
+      // A cleanup rejection must not escape after the caller handles the request rejection.
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
 
   test('releases the last superseded body when the loop exits via a thrown network error', async () => {
     // Attempt 1 returns a 503 (superseded); the next attempt throws before deserialize runs, so
@@ -360,5 +386,52 @@ describe('sendSigned auth-scheme seam', () => {
     })
     expect(calls[0].headers['authorization']).toBe('Custom the-token')
     expect(calls[0].headers['x-amz-date']).toBeUndefined()
+  })
+})
+
+// The same eligibility predicate gates signed and anonymous/bearer data requests.
+describe('shared transient response eligibility', () => {
+  test.each(
+    ['GET', 'HEAD', 'POST', 'PATCH', 'DELETE'].flatMap((method) =>
+      [400, 429, 500, 502, 503, 504].flatMap((status) =>
+        [null, '', 'invalid', '1'].map((hint) => [method, status, hint] as const)
+      )
+    )
+  )('%s / %i / hint=%s', (method, status, hint) => {
+    const headers = new Headers(hint === null ? {} : { 'retry-after': hint })
+    const read = method === 'GET' || method === 'HEAD'
+    const expected =
+      status === 429 ||
+      ([502, 503, 504].includes(status) && (read || (status === 503 && hint !== null)))
+    expect(isTransientRetryable(status, method, headers)).toBe(expected)
+  })
+})
+
+describe('signed write retry marker', () => {
+  afterEach(() => vi.restoreAllMocks())
+  test.each(
+    ['POST', 'PATCH', 'DELETE'].flatMap((method) =>
+      [502, 503, 504].flatMap((status) =>
+        [null, '', 'invalid', '0'].map((hint) => [method, status, hint] as const)
+      )
+    )
+  )('%s / %i / hint=%s uses the shared rule', async (method, status, hint) => {
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const { fn, calls } = mockFetch([
+      { status, body: 'original', headers: hint === null ? {} : { 'retry-after': hint } },
+      { status: 200, body: 'final' },
+    ])
+    const result = await sendSigned({
+      input: 'https://b.example.com/rest/widgets',
+      init: { method, body: '{}' },
+      headers: new Headers({ apikey: 'hpk_v1.example' }),
+      authScheme: sigV4Scheme({ credentialsProvider: STATIC_CREDS, region: 'us-east-1' }),
+      fetch: fn,
+      maxAttempts: 3,
+    })
+    const retry = status === 503 && hint !== null
+    expect(result.response.status).toBe(retry ? 200 : status)
+    expect(calls).toHaveLength(retry ? 2 : 1)
+    expect(await result.response.text()).toBe(retry ? 'final' : 'original')
   })
 })

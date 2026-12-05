@@ -3,6 +3,7 @@ import { isRequest } from '@aws-amplifygen3/auth-js'
 import { isRetryableSendError } from '@aws-amplifygen3/auth-js'
 import { isTransientRetryable } from '@aws-amplifygen3/auth-js'
 import { methodOf } from '@aws-amplifygen3/auth-js'
+import { parseRetryAfter } from '@aws-amplifygen3/auth-js'
 
 import { parseApiKey } from './apiKey'
 import type { BearerClaims } from './bearer'
@@ -163,8 +164,12 @@ export const resolveFetch = (customFetch?: Fetch): Fetch => {
 /** Max transport attempts (including the first) on the plain-fetch (bearer / anon) paths. */
 const TRANSPORT_RETRY_ATTEMPTS = 4
 
-/** Backoff before the retry that follows `attempt` (1-based): 500ms, doubling each attempt. */
-const transportRetryDelayMs = (attempt: number): number => 500 * 2 ** (attempt - 1)
+/** Longer server hints are returned to the caller instead of blocking the request. */
+const MAX_RETRY_AFTER_SECONDS = 20
+
+/** Uniform jitter in [b/2, b), with b = 500ms doubling each attempt (1-based). */
+const transportRetryDelayMs = (attempt: number): number =>
+  500 * 2 ** (attempt - 1) * (0.5 + Math.random() / 2)
 
 /** Wait `ms`, rejecting with the abort reason as soon as `signal` aborts. */
 function sleep(ms: number, signal: AbortSignal | null | undefined): Promise<void> {
@@ -183,12 +188,13 @@ function sleep(ms: number, signal: AbortSignal | null | undefined): Promise<void
 }
 
 /**
- * Send a request through `fetch`, retrying a TRANSIENT data-plane outcome with exponential
- * backoff. This gives the bearer and anon paths the same warm-up/load resilience the SigV4 path
- * already gets from the `@smithy` retry strategy ({@link sendSigned}); without it a single 429 or
- * cold-gateway 5xx (common right after a deploy) fails the whole request. Which outcomes retry,
- * for which methods, is the rule both transports share: {@link isTransientRetryable} and
- * {@link isRetryableSendError}. A `Retry-After` on the response sets the delay.
+ * Send a bearer or anon request through `fetch`, retrying a transient data-plane outcome.
+ * Retry eligibility is shared with the SigV4 path via {@link isTransientRetryable} and
+ * {@link isRetryableSendError}. Only the waiting policy differs: plain fetch honors readable
+ * delta-seconds or HTTP-date hints up to 20 seconds, with jittered backoff as the minimum.
+ * Longer hints return the response without retrying; absent/invalid hints use backoff.
+ * SigV4 ({@link sendSigned}) delegates hint parsing and delays to Smithy's strategy, which
+ * can retry after a bounded delay even when the hint exceeds 20 seconds.
  *
  * Retry re-invokes `fetch(input, init)`, so it only applies to a re-sendable string/URL input (the
  * SDK's PostgREST calls); a `Request` input, whose body is a one-shot stream, is sent exactly once.
@@ -215,11 +221,13 @@ async function fetchWithTransientRetry(
     }
     const retryable = reSendable && isTransientRetryable(response.status, method, response.headers)
     if (!retryable || attempt >= maxAttempts) return response
-    const retryAfterSecs = Number(response.headers.get('retry-after'))
-    const delayMs =
-      Number.isFinite(retryAfterSecs) && retryAfterSecs > 0
-        ? retryAfterSecs * 1000
-        : transportRetryDelayMs(attempt)
+    const hintSecs = parseRetryAfter(response.headers.get('retry-after'))
+    if (hintSecs !== undefined && hintSecs > MAX_RETRY_AFTER_SECONDS) return response
+    const delayMs = Math.max((hintSecs ?? 0) * 1000, transportRetryDelayMs(attempt))
+    // Nothing reads a superseded response; release its body without delaying the next attempt.
+    void response.body?.cancel().catch(() => {
+      // Cleanup failure must not prevent the next attempt.
+    })
     await sleep(delayMs, signal)
   }
 }
@@ -436,9 +444,7 @@ export const fetchWithAuth = (
 
     if (credentials != null) {
       // Exhaustive guard: credentials was supplied but is none of the known types.
-      throw new Error(
-        'Unrecognized credentials; expected SigV4Credentials or BearerCredentials.'
-      )
+      throw new Error('Unrecognized credentials; expected SigV4Credentials or BearerCredentials.')
     }
 
     // No credentials: the request carries only the standard `apikey` and is `anon`. The gateway
