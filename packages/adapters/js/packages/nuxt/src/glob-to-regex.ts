@@ -11,11 +11,34 @@
  * double-conversion issues (e.g., `**` must be handled before `*`).
  */
 export function globToRegex(glob: string): string {
+  return compilePattern(glob, false);
+}
+
+/** Nitro patterns have named segments; concrete prerendered paths do not. */
+export function routePatternToRegex(pattern: string, baseURL = "/"): string {
+  const hasParameters = pattern.split("/").some((part) => /^:\w+$/.test(part));
+  const normalized = hasParameters ? pattern.replace(/\/$/, "") : pattern;
+  const source = compilePattern(normalized, true).slice(1, -1);
+  const base = baseURL === "/" ? "" : baseURL.replace(/\/$/, "");
+  return `${globToRegex(base).slice(0, -1)}${source}${hasParameters ? "/?" : ""}$`;
+}
+
+function compilePattern(glob: string, parameters: boolean): string {
   let regex = "";
   let i = 0;
 
   while (i < glob.length) {
     const char = glob[i];
+
+    if (parameters && char === ":" && (i === 0 || glob[i - 1] === "/")) {
+      const end = glob.indexOf("/", i);
+      const segmentEnd = end === -1 ? glob.length : end;
+      if (/^:\w+$/.test(glob.slice(i, segmentEnd))) {
+        i = segmentEnd;
+        regex += "[^/]+";
+        continue;
+      }
+    }
 
     if (char === "*") {
       if (i + 1 < glob.length && glob[i + 1] === "*") {

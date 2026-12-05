@@ -1,5 +1,23 @@
 # @aws-amplifygen3/adapter-nuxt
 
+## 1.0.3
+
+### Patch Changes
+
+- Match named Nitro route segments in route rules and server-handler routes while keeping concrete prerendered URLs literal.
+
+  Keep normalized trailing-slash requests for matched prerendered files on static routes instead of sending them to compute.
+
+  Validate every emitted Nuxt route source with the hosting platform's regex engine during manifest generation.
+
+- Preserve header inheritance and child overrides for nested fixed-prefix header-only route rules.
+
+## 1.0.2
+
+### Patch Changes
+
+- Let Nitro handle redirects whose destination ends in `/**` so it expands the request path and preserves query strings instead of returning a literal wildcard URL.
+
 ## 1.0.1
 
 ### Patch Changes

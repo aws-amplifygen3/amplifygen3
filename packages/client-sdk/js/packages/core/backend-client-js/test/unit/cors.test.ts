@@ -159,3 +159,47 @@ describe('data request CORS coverage', () => {
     }
   )
 })
+
+// Capture real auth requests in token mode, the mode a browser app on another origin uses.
+describe('auth request CORS coverage', () => {
+  it('allows the headers a token-mode sign-in sends', async () => {
+    const requests: Headers[] = []
+    const client = createClient('http://localhost:3000', 'hpk_v1.local', {
+      auth: { authMode: 'token', sessionStore: 'memory', locale: 'es' },
+      global: {
+        fetch: async (input, init) => {
+          if (String(input).includes('/auth/')) requests.push(new Headers(init?.headers))
+          return new Response(
+            JSON.stringify({ message: 'no', code: 'INVALID_EMAIL_OR_PASSWORD' }),
+            {
+              status: 401,
+              headers: { 'content-type': 'application/json' },
+            }
+          )
+        },
+      },
+    })
+    await client.auth.signIn.email({ email: 'a@example.com', password: 'pw' })
+    expect(requests.length).toBeGreaterThan(0)
+    const allowed = corsHeaders['Access-Control-Allow-Headers'].toLowerCase().split(/,\s*/)
+    for (const headers of requests) {
+      for (const [name] of headers) {
+        if (['origin', 'accept', 'accept-language', 'content-language'].includes(name)) continue
+        expect(allowed, `CORS must allow ${name}`).toContain(name)
+      }
+    }
+    expect(requests.some((h) => h.has('x-amplifygen3-session'))).toBe(true)
+    expect(requests.some((h) => h.has('x-amplifygen3-locale'))).toBe(true)
+  })
+
+  // Sent only on an OAuth start, which needs a browser to navigate.
+  it('allows the PKCE challenge header', () => {
+    const allowed = corsHeaders['Access-Control-Allow-Headers'].toLowerCase().split(/,\s*/)
+    expect(allowed).toContain('x-amplifygen3-code-challenge')
+  })
+
+  it.each(['x-amplifygen3-set-session', 'x-retry-after'])('exposes %s to auth-js', (name) => {
+    const exposed = (corsHeaders['Access-Control-Expose-Headers'] ?? '').toLowerCase().split(/,\s*/)
+    expect(exposed).toContain(name)
+  })
+})
