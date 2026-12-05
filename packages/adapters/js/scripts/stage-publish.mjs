@@ -182,8 +182,8 @@ const lines = [
   ]),
   "```",
   "",
-  "Then verify each: `npm view <name>@<version> _npmUser dist.attestations`",
-  "(expect `_npmUser.name` = GitHub Actions, attestations present) and",
+  "Then verify each: `npm view <name>@<version> _npmUser`",
+  "(expect `_npmUser.name` = GitHub Actions) and",
   "`npm view <name> dist-tags` (expect `latest` where intended).",
   "",
 ];

@@ -1,5 +1,17 @@
 # @aws-amplifygen3/adapter-sveltekit
 
+## 1.0.0
+
+### Major Changes
+
+- First stable release, 1.0.0.
+
+## 0.1.10
+
+### Patch Changes
+
+- Updated the bundled `@aws-amplifygen3/deployment-manifest` to 0.1.6, which fixes middleware `has` and `missing` conditions: header and query values are anchored, header names are lowercased, and cookie conditions match the lowercase `cookie` header.
+
 ## 0.1.9
 
 ### Patch Changes

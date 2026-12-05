@@ -20,7 +20,6 @@ client feature-detects and jsdom does not provide.
 | `BackendAuthClient.test.ts`        | sign-in/out, cookie→JWT exchange, cache, cross-tab  |
 | `adapters/better-auth.test.ts`    | the adapter seam and `BetterAuthAdapter`            |
 | `client/createAuthClient.test.ts` | the better-auth-idiom surface                       |
-| `compat/supabase.test.ts`         | the supabase-compat skeleton                        |
 | `core/*.test.ts`                  | `ReactiveAuth` and the session store                |
 | `react/useSession.test.tsx`       | the React `useSession` hook                         |
 | `server/server.test.ts`           | the SigV4-signed `/server` admin helpers            |

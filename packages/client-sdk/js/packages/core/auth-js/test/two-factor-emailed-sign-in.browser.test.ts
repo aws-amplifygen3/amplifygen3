@@ -16,7 +16,6 @@ import { vi } from 'vitest'
 
 import BackendAuthClient from '../src/BackendAuthClient'
 import { createAuthClient } from '../src/client/createAuthClient'
-import { createSupabaseCompatAuth } from '../src/compat/supabase'
 import { navigate } from '../src/lib/navigate'
 import { AUTH_URL } from './helpers/mock-auth-server'
 import { type FetchCall } from './helpers/mock-auth-server'
@@ -204,20 +203,13 @@ describe('the landing of an emailed link that stopped at the second factor', () 
     expect(makeAuthClient(mockAuthServer({})).getRedirectResult?.()).toEqual({ data: STEP, error: null })
   })
 
-  test('every client created on the page reports it, the Supabase compat client too, though the first took the markers', () => {
+  test('every client created on the page reports it, though the first took the markers', () => {
     window.history.replaceState(null, '', '/done?error=TWO_FACTOR_REQUIRED&two_factor_methods=totp')
     const first = makeClient(mockAuthServer({}))
     expect(window.location.search).toBe('')
     const second = makeClient(mockAuthServer({}))
-    // On the page's own host, so cookie mode, as the clients above.
-    const compat = createSupabaseCompatAuth({
-      baseURL: `${window.location.origin}/auth`,
-      fetch: mockAuthServer({}) as unknown as typeof fetch,
-      fetchOnInit: false,
-    })
     expect(first.getRedirectResult()).toEqual({ data: STEP, error: null })
     expect(second.getRedirectResult()).toEqual({ data: STEP, error: null })
-    expect(compat.getRedirectResult()).toEqual({ data: STEP, error: null })
   })
 
   test('once a client on the page signs in to the backend, no client of it reports it any more', async () => {

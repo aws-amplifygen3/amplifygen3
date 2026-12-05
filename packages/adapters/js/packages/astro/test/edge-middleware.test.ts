@@ -347,7 +347,7 @@ describe("the router protocol the middleware compute speaks", () => {
     })(new Request("https://x.test/page"));
 
     const op = [...response.headers.keys()].find((key) =>
-      key.includes(`header-append-${LOCALS_HEADER}`),
+      key.includes(`header-set-${LOCALS_HEADER}`),
     );
     expect(op).toBeDefined();
     const value = response.headers.get(op as string) as string;
@@ -791,10 +791,7 @@ describe("a rewritten Request carries its own state", () => {
       "PUT",
     );
     expect(
-      translated.headers.has("x-amplify-middleware-req-0-header-remove-method"),
-    ).toBe(true);
-    expect(
-      translated.headers.get("x-amplify-middleware-req-1-header-append-method"),
+      translated.headers.get("x-amplify-middleware-req-0-header-set-method"),
     ).toBe("not-a-verb");
   });
 

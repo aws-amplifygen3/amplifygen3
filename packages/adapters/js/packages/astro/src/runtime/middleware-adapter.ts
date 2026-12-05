@@ -150,8 +150,7 @@ export function translateRewrite(
   return { status: 200, headers };
 }
 
-/** `set` is encoded as remove then append; the protocol has only those two. */
-type HeaderOp = { op: "append" | "remove" | "set"; value: string };
+type HeaderOp = { op: "append" | "set" | "delete"; value: string };
 
 /** Writes one header operation as directives and returns the next sequence number. */
 function encodeHeaderOperation(
@@ -161,9 +160,9 @@ function encodeHeaderOperation(
   key: string,
   { op, value }: HeaderOp,
 ): number {
-  if (op === "set") {
-    headers.set(`${prefix}-${seq}-header-remove-${key}`, "");
-    headers.set(`${prefix}-${seq + 1}-header-append-${key}`, value);
+  if (op === "delete") {
+    headers.set(`${prefix}-${seq}-header-set-${key}`, "");
+    headers.set(`${prefix}-${seq + 1}-header-remove-${key}`, "");
     return seq + 2;
   }
   headers.set(`${prefix}-${seq}-header-${op}-${key}`, value);
@@ -214,6 +213,24 @@ export function encodeHeaderOperations(
 }
 
 /**
+ * Request headers middleware cannot edit: the connection and framing headers
+ * and the forwarded-origin headers. A replacement `Request` that carries none
+ * of them is not asking for them to be removed, so none is ever forwarded as an
+ * operation.
+ */
+const NON_EDITABLE_REQUEST_HEADERS = new Set([
+  "host",
+  "content-length",
+  "content-encoding",
+  "transfer-encoding",
+  "connection",
+  "x-forwarded-host",
+  "x-forwarded-proto",
+  "x-forwarded-for",
+  "x-forwarded-port",
+]);
+
+/**
  * Extract request header operations from the middleware response.
  * Uses x-middleware-override-headers to determine which headers were modified,
  * and x-middleware-request-{name} for the new values.
@@ -234,11 +251,14 @@ export function extractRequestHeaderOps(
     .filter((h) => h.length > 0);
 
   for (const name of overriddenNames) {
+    if (NON_EDITABLE_REQUEST_HEADERS.has(name)) {
+      continue;
+    }
     const value = response.headers.get(`x-middleware-request-${name}`);
     if (value !== null) {
       reqHeaders.set(name, { op: "set", value });
-    } else {
-      reqHeaders.set(name, { op: "remove", value: "" });
+    } else if (!name.startsWith("x-amplify-")) {
+      reqHeaders.set(name, { op: "delete", value: "" });
     }
   }
 

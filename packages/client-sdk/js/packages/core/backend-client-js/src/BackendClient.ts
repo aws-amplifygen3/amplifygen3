@@ -8,7 +8,6 @@ import { PostgrestClient } from '@aws-amplifygen3/postgrest-js'
 import { type PostgrestFilterBuilder } from '@aws-amplifygen3/postgrest-js'
 import { type PostgrestQueryBuilder } from '@aws-amplifygen3/postgrest-js'
 
-import { keyAudienceOrigin } from './lib/apiKey'
 import { AUTH_PATH } from './lib/constants'
 import { DEFAULT_AUTH_OPTIONS } from './lib/constants'
 import { DEFAULT_DB_OPTIONS } from './lib/constants'
@@ -29,6 +28,7 @@ import type { BackendAuthClientOptions } from './lib/types'
 import type { BackendClientOptions } from './lib/types'
 import type { Fetch } from './lib/types'
 import type { GenericSchema } from './lib/types'
+import type { UpstreamSchemaName } from './lib/types'
 
 /**
  * Backend client.
@@ -41,28 +41,28 @@ export default class BackendClient<
   // support both cases.
   // TODO: Allow setting db_schema from ClientOptions.
   SchemaNameOrClientOptions extends
-    | (string & keyof Omit<Database, '__InternalSupabase'>)
-    | { PostgrestVersion: string } = 'public' extends keyof Omit<Database, '__InternalSupabase'>
+    | (string & keyof Omit<Database, '__InternalAmplify'>)
+    | { PostgrestVersion: string } = 'public' extends keyof Omit<Database, '__InternalAmplify'>
     ? 'public'
-    : string & keyof Omit<Database, '__InternalSupabase'>,
-  SchemaName extends string & keyof Omit<Database, '__InternalSupabase'> =
-    SchemaNameOrClientOptions extends string & keyof Omit<Database, '__InternalSupabase'>
+    : string & keyof Omit<Database, '__InternalAmplify'>,
+  SchemaName extends string & keyof Omit<Database, '__InternalAmplify'> =
+    SchemaNameOrClientOptions extends string & keyof Omit<Database, '__InternalAmplify'>
       ? SchemaNameOrClientOptions
-      : 'public' extends keyof Omit<Database, '__InternalSupabase'>
+      : 'public' extends keyof Omit<Database, '__InternalAmplify'>
         ? 'public'
-        : string & keyof Omit<Omit<Database, '__InternalSupabase'>, '__InternalSupabase'>,
-  Schema extends Omit<Database, '__InternalSupabase'>[SchemaName] extends GenericSchema
-    ? Omit<Database, '__InternalSupabase'>[SchemaName]
-    : never = Omit<Database, '__InternalSupabase'>[SchemaName] extends GenericSchema
-    ? Omit<Database, '__InternalSupabase'>[SchemaName]
+        : string & keyof Omit<Omit<Database, '__InternalAmplify'>, '__InternalAmplify'>,
+  Schema extends Omit<Database, '__InternalAmplify'>[SchemaName] extends GenericSchema
+    ? Omit<Database, '__InternalAmplify'>[SchemaName]
+    : never = Omit<Database, '__InternalAmplify'>[SchemaName] extends GenericSchema
+    ? Omit<Database, '__InternalAmplify'>[SchemaName]
     : never,
   ClientOptions extends { PostgrestVersion: string } = SchemaNameOrClientOptions extends string &
-    keyof Omit<Database, '__InternalSupabase'>
-    ? // If the version isn't explicitly set, look for it in the __InternalSupabase object to infer the right version
-      Database extends { __InternalSupabase: { PostgrestVersion: string } }
-      ? Database['__InternalSupabase']
-      : // otherwise default to 12
-        { PostgrestVersion: '12' }
+    keyof Omit<Database, '__InternalAmplify'>
+    ? // If the version isn't explicitly set, look for it in the __InternalAmplify object to infer the right version
+      Database extends { __InternalAmplify: { PostgrestVersion: string } }
+      ? Database['__InternalAmplify']
+      : // otherwise default to 14, the highest version upstream postgrest-js types recognize
+        { PostgrestVersion: '14' }
     : SchemaNameOrClientOptions extends { PostgrestVersion: string }
       ? SchemaNameOrClientOptions
       : never,
@@ -79,7 +79,12 @@ export default class BackendClient<
   auth: AuthClientApi
 
   protected authUrl: URL
-  protected rest: PostgrestClient<Database, ClientOptions, SchemaName>
+  protected rest: PostgrestClient<
+    Database,
+    ClientOptions,
+    UpstreamSchemaName<Database, SchemaName>,
+    Schema
+  >
   protected storageKey: string
   protected fetch?: Fetch
   protected headers: Record<string, string>
@@ -91,7 +96,7 @@ export default class BackendClient<
    * @category Initializing
    *
    * @param backendUrl The backend URL, e.g. `https://<backend-host>`.
-   * @param publishableKey The key sent as the `apikey` header on every request. Normally the branch's publishable key (Amplify injects it as `AMPLIFY_BACKEND_PUBLISHABLE_KEY`; `aws amplifygen3 backend publishable-key` creates one for a deployed branch, and `aws amplifygen3 local run` prints the local one): safe to embed in frontend code: it grants the `anon` role and is subject to row-level security. `authenticated` is a user's bearer JWT (the BetterAuth session, or `webTokenProvider`) alongside the publishable key. `service_role` (RLS bypass) is an AWS SigV4 signature (`awsCredentialsProvider`), which needs no key: pass `undefined` with an `awsCredentialsProvider` (or call `createClient(backendUrl, { awsCredentialsProvider })`). Without one the key is required and its absence throws; a removed secret key passed here throws.
+   * @param publishableKey The key sent as the `apikey` header on every request. Normally the branch's publishable key (Amplify injects it as `AMPLIFY_BACKEND_PUBLISHABLE_KEY`, and `aws amplifygen3 local run` prints the local one): safe to embed in frontend code: it grants the `anon` role and is subject to row-level security. `authenticated` is a user's bearer JWT (the BetterAuth session, or `webTokenProvider`) alongside the publishable key. `service_role` (RLS bypass) is an AWS SigV4 signature (`awsCredentialsProvider`), which needs no key: pass `undefined` with an `awsCredentialsProvider` (or call `createClient(backendUrl, { awsCredentialsProvider })`). Without one the key is required and its absence throws; a removed secret key passed here throws.
    * @param options Optional configuration for the client:
    * - `db.schema` — You can switch in between schemas. The schema needs to be on the list of exposed schemas in your backend.
    * - `auth.crossTabSync` — Keep this app's tabs in step: a sign-in, sign-out or profile update in one tab makes the others re-read the shared cookie session (no token crosses tabs). Defaults to `true`, browser only. The minted JWT is always held in memory only.
@@ -243,7 +248,6 @@ export default class BackendClient<
         ? signedBaseUrlRefusal(baseUrl, {
             rootPath: '',
             label: 'backendUrl',
-            keyAudience: publishableKey ? keyAudienceOrigin(publishableKey) : undefined,
           })
         : null
 
@@ -260,7 +264,7 @@ export default class BackendClient<
     this.fetch = authFetch
     this.rest = new PostgrestClient(new URL(REST_PATH, baseUrl).href, {
       headers: this.headers,
-      schema: settings.db.schema,
+      schema: settings.db.schema as UpstreamSchemaName<Database, SchemaName> | undefined,
       fetch: withReadableErrors(this.fetch),
       timeout: settings.db.timeout,
       urlLengthLimit: settings.db.urlLengthLimit,
@@ -293,15 +297,17 @@ export default class BackendClient<
    *
    * @param schema - The schema to query
    */
-  schema<DynamicSchema extends string & keyof Omit<Database, '__InternalSupabase'>>(
+  schema<DynamicSchema extends string & keyof Omit<Database, '__InternalAmplify'>>(
     schema: DynamicSchema
   ): PostgrestClient<
     Database,
     ClientOptions,
-    DynamicSchema,
+    UpstreamSchemaName<Database, DynamicSchema>,
     Database[DynamicSchema] extends GenericSchema ? Database[DynamicSchema] : any
   > {
-    return this.rest.schema<DynamicSchema>(schema)
+    return this.rest.schema<UpstreamSchemaName<Database, DynamicSchema>>(
+      schema as UpstreamSchemaName<Database, DynamicSchema>
+    )
   }
 
   // NOTE: signatures must be kept in sync with PostgrestClient.rpc

@@ -61,10 +61,10 @@ const { data, error } = await backend.from('widgets').select('*')
 
 ### What the base URL expands to
 
-| Client surface     | Resolved path                          |
-| ------------------ | -------------------------------------- |
-| `backend.from(...)` | `<baseUrl>/rest/<table>`               |
-| `backend.auth`      | `<baseUrl>/auth`                       |
+| Client surface      | Resolved path            |
+| ------------------- | ------------------------ |
+| `backend.from(...)` | `<baseUrl>/rest/<table>` |
+| `backend.auth`      | `<baseUrl>/auth`         |
 
 The data API is **unversioned** — `/rest`, never `/rest/v1`. The gateway strips
 the literal `/rest/` and forwards the remainder to PostgREST verbatim, so a `v1`
@@ -124,9 +124,8 @@ own responsibility and the SDK does not interfere.
 On a server (Node, SSR, Lambda), `createClientFromEnv(options?)` reads the base URL
 from `AMPLIFY_BACKEND_URL` and the publishable key from
 `AMPLIFY_BACKEND_PUBLISHABLE_KEY`, then behaves exactly like `createClient`. These are
-the names Amplify injects into the runtime environment of an app with a backend. Outside
-Amplify, `aws amplifygen3 backend publishable-key` creates a key for a deployed branch, and
-`aws amplifygen3 local run` prints the local one. It throws, naming the variable, if either is
+the names Amplify injects into the runtime environment of an app with a backend. Locally,
+`aws amplifygen3 local run` prints the local key. It throws, naming the variable, if either is
 unset or blank.
 
 This is for end-user requests: anonymous, or a signed-in user's once they sign in.
@@ -278,7 +277,7 @@ app code runs locally and deployed with only the URL and key changing.
 **Local mode is detected by the backend URL, not the key.** It is `true` when
 `backendUrl` is a loopback host (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`,
 `0.0.0.0`). Detection is synchronous and isomorphic (no DNS), so a custom alias that
-merely *resolves* to loopback is not auto-detected — pass `local: true` for such a
+merely _resolves_ to loopback is not auto-detected — pass `local: true` for such a
 host (or `local: false` to force remote mode).
 
 > **Migration note (breaking):** the `authScheme` option has been **removed** — the scheme is
@@ -435,7 +434,7 @@ When bundling your app you may see:
 re-exports symbols like `PostgrestError` so you can import them from one place,
 and the build merges all imports from a package into a single import statement.
 Your bundler then sees a name that appears only in an `export`, not in the code
-body, and flags it. The export *is* the usage; downstream bundlers do not track
+body, and flags it. The export _is_ the usage; downstream bundlers do not track
 this. It is a known Rollup/Vite limitation with re-exported external imports.
 Tree-shaking and bundle size are unaffected.
 
@@ -448,7 +447,10 @@ export default {
   build: {
     rollupOptions: {
       onwarn(warning, warn) {
-        if (warning.code === 'UNUSED_EXTERNAL_IMPORT' && warning.exporter?.includes('@aws-amplifygen3/'))
+        if (
+          warning.code === 'UNUSED_EXTERNAL_IMPORT' &&
+          warning.exporter?.includes('@aws-amplifygen3/')
+        )
           return
         warn(warning)
       },

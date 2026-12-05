@@ -23,6 +23,51 @@ export interface TraceResult {
 }
 
 /**
+ * The trace could not read a source file it reached, so its imports were never
+ * seen and the file set is incomplete by construction. Unlike an unresolved
+ * dynamic `require`, there is no configuration in which this is fine, so the
+ * caller fails the build instead of warning.
+ */
+export class TraceParseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TraceParseError";
+  }
+}
+
+const PARSE_FAILURE = /^Failed to parse (.+?) as (?:script|module)/;
+const TYPESCRIPT_FILE = /\.[cm]?tsx?$/i;
+/**
+ * Files whose imports the trace needs. nft "parses" every file it pulls into
+ * the closure, including a `LICENSE` text file read with `fs.readFileSync`, a
+ * native `.node` addon or a `.json` file, and reports a parse failure for each.
+ * Those carry no imports, so nothing is lost; only an unparsed source file
+ * means dependencies were never discovered.
+ */
+const SOURCE_FILE = /\.([cm]?jsx?|[cm]?tsx?)$/i;
+
+/**
+ * Builds the error for the files nft could not parse. nft reports a file once
+ * per module system it tried (script, then module), so paths are deduplicated.
+ */
+function parseFailureError(
+  projectRoot: string,
+  parseFailures: readonly string[],
+): TraceParseError {
+  const files = [...new Set(parseFailures)].map((f) =>
+    toPosixRelative(projectRoot, f),
+  );
+  const typescript = files.filter((f) => TYPESCRIPT_FILE.test(f));
+  const cause =
+    typescript.length === files.length
+      ? "The dependency trace reads JavaScript only; a TypeScript file stops it at the first type annotation, so the modules it imports are missing from the artifact. Compile the server first and point the entrypoint at the compiled output."
+      : "The dependency trace could not parse the file, so the modules it imports are missing from the artifact. Fix the syntax error, or disable tracing to package the whole project.";
+  return new TraceParseError(
+    `Dependency trace could not read ${files.length === 1 ? "a file" : `${files.length} files`} the server loads: ${files.join(", ")}. ${cause}`,
+  );
+}
+
+/**
  * What the trace selected, in the two shapes the walks need.
  *
  * `files` answers "package this entry?" for a leaf. `directories` answers "can
@@ -244,10 +289,19 @@ export async function traceProjectDependencies(
   }
 
   const warnings: string[] = [];
+  const parseFailures: string[] = [];
   for (const warning of traced.warnings) {
     const message =
       warning instanceof Error ? warning.message : String(warning);
-    warnings.push(message);
+    const parsed = PARSE_FAILURE.exec(message);
+    if (parsed && SOURCE_FILE.test(parsed[1])) {
+      parseFailures.push(parsed[1]);
+    } else {
+      warnings.push(message);
+    }
+  }
+  if (parseFailures.length > 0) {
+    throw parseFailureError(projectRoot, parseFailures);
   }
 
   return { files, warnings };

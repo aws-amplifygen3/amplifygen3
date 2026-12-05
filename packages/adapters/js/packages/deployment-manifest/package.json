@@ -1,6 +1,6 @@
 {
   "name": "@aws-amplifygen3/deployment-manifest",
-  "version": "0.1.5",
+  "version": "1.0.0",
   "description": "Types, JSON Schema, validator, and local emulator for the Amplify hosting deployment manifest",
   "keywords": [
     "aws",
@@ -55,9 +55,6 @@
     "NOTICE",
     "!**/*.test.*"
   ],
-  "publishConfig": {
-    "access": "restricted"
-  },
   "scripts": {
     "clean": "rm -rf dist && rm -rf node_modules",
     "build": "tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && echo '{\"type\":\"commonjs\"}' > dist/cjs/package.json && node scripts/copy-wasm.mjs",

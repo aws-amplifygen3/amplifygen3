@@ -23,7 +23,6 @@ export default defineConfig({
     react: 'src/react/index.ts',
     server: 'src/server/index.ts',
     core: 'src/core/index.ts',
-    compat: 'src/compat/index.ts',
     adapters: 'src/adapters/index.ts',
   },
   format: ['cjs', 'esm'],
@@ -35,5 +34,11 @@ export default defineConfig({
   noExternal: [/^better-auth(\/|$)/],
   fixedExtension: true,
   hash: false,
-  target: 'es2017',
+  // ES2022 keeps class private fields native. Down-levelled, the bundled better-call's
+  // `#hiddenStack` becomes a WeakMap and `super(...)` moves into an arrow function, which
+  // Next.js 15.5 `next build --turbopack` rewrites into a plain function: the browser chunk
+  // then fails to parse ("'super' keyword unexpected here") and the page never hydrates.
+  // Metro (React Native) runs its own Babel transform over node_modules, so Hermes is unaffected.
+  // test/bundle-consistency.test.ts fails the build if the pattern comes back.
+  target: 'es2022',
 })

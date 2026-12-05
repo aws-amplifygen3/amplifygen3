@@ -155,7 +155,14 @@ export type SessionStorageChoice =
   | 'cookie'
   | StorageLike
 
-/** The subset of the Web Storage API the client uses, so an app can supply its own store. */
+/**
+ * The subset of the Web Storage API the client uses, so an app can supply its own store.
+ * `getItem` must be synchronous, as `localStorage`'s is: one that returns a Promise (an `async`
+ * function, or a wrapper over AsyncStorage or IndexedDB) cannot be read in time, so the client
+ * warns and keeps the session in memory for the page instead. `setItem` and `removeItem` may
+ * return a Promise (a write-behind cache); the client does not await it, and warns once if it
+ * rejects.
+ */
 export interface StorageLike {
   getItem(key: string): string | null
   setItem(key: string, value: string): void
@@ -183,7 +190,7 @@ export class MemoryStorage implements StorageLike {
  * failing sign-in.
  */
 export function resolveStorage(choice: SessionStorageChoice = 'localStorage'): StorageLike {
-  if (typeof choice === 'object') return choice
+  if (typeof choice === 'object') return synchronousStore(choice)
   if (choice === 'memory') return new MemoryStorage()
   if (choice === 'cookie') return browserCookieStorage() ?? unavailable(choice)
   try {
@@ -205,6 +212,103 @@ function unavailable(choice: string): StorageLike {
       'It will not survive a reload.'
   )
   return new MemoryStorage()
+}
+
+/** Whether a value is Promise-like: what an `async` store method returns. */
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    (typeof value === 'object' || typeof value === 'function') &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === 'function'
+  )
+}
+
+/**
+ * An app's own store, guarded against an asynchronous `getItem`. Without the guard an `async`
+ * `getItem` hands the jar a Promise, which never parses as a session, so the user reads as signed
+ * out with no error. The first `getItem` found returning a Promise switches the store, for the
+ * rest of the page, to memory, with one console warning saying why. A Promise from `setItem` or
+ * `removeItem` is not awaited and keeps the store; its rejection is caught and warned about once.
+ */
+export class SynchronousStore implements StorageLike {
+  private fallback: MemoryStorage | null = null
+
+  constructor(private readonly store: StorageLike) {}
+
+  private warnedWriteFailure = false
+
+  /** Whether `getItem` returned a Promise, so the session is now kept in memory. */
+  get inMemory(): boolean {
+    return this.fallback !== null
+  }
+
+  getItem(key: string): string | null {
+    if (this.fallback) return this.fallback.getItem(key)
+    const value: unknown = this.store.getItem(key)
+    if (isThenable(value)) return this.fallBack('getItem', value).getItem(key)
+    return value as string | null
+  }
+
+  setItem(key: string, value: string): void {
+    if (this.fallback) return this.fallback.setItem(key, value)
+    this.settle('setItem', this.store.setItem(key, value))
+  }
+
+  removeItem(key: string): void {
+    if (this.fallback) return this.fallback.removeItem(key)
+    this.settle('removeItem', this.store.removeItem(key))
+  }
+
+  /** A write-behind write: not awaited, and a rejection warned about once, never unhandled. */
+  private settle(method: 'setItem' | 'removeItem', result: unknown): void {
+    if (!isThenable(result)) return
+    Promise.resolve(result).catch((error: unknown) => {
+      if (this.warnedWriteFailure) return
+      this.warnedWriteFailure = true
+      console.warn(
+        `[auth-js] sessionStore.${method} rejected; the session may not survive a reload.`,
+        error
+      )
+    })
+  }
+
+  private fallBack(method: 'getItem', pending: PromiseLike<unknown>): MemoryStorage {
+    // The store's own failure is no longer the client's to report; keep it out of the
+    // unhandled-rejection log.
+    Promise.resolve(pending).catch(() => {})
+    console.warn(
+      `[auth-js] sessionStore.${method} returned a Promise; a custom sessionStore's getItem ` +
+        'must be synchronous (like localStorage). Keeping the session in memory for this ' +
+        'page. It will not survive a reload.'
+    )
+    this.fallback = new MemoryStorage()
+    return this.fallback
+  }
+}
+
+/**
+ * Whether a resolved store keeps the session across a page load: not memory, whether chosen, a
+ * fallback for an unavailable store, or a custom store that switched to memory mid-page.
+ * Ask it at use time, since that switch can come after the store is resolved.
+ */
+export function survivesLoad(store: StorageLike): boolean {
+  if (store instanceof MemoryStorage) return false
+  return !(store instanceof SynchronousStore && store.inMemory)
+}
+
+/**
+ * An app's store, guarded by {@link SynchronousStore}. `getItem` is tried once up front so a store
+ * that is asynchronous throughout is caught here, and memory returned for it, before the client
+ * relies on the session surviving a reload.
+ */
+function synchronousStore(store: StorageLike): StorageLike {
+  const guarded = new SynchronousStore(store)
+  try {
+    guarded.getItem('__auth_js_storage_probe__')
+  } catch {
+    // A store that throws on read is the app's to report, on the client's first real read.
+  }
+  return guarded.inMemory ? new MemoryStorage() : guarded
 }
 
 /** A stored cookie: its value and, when the backend gave one, when it expires (epoch ms). */

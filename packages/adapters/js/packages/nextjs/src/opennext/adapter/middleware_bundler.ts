@@ -6,7 +6,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { hasNodeRuntimeMiddleware } from "./build_analyzer.js";
+import {
+  hasNodeRuntimeMiddleware,
+  readRequiredServerConfig,
+} from "./build_analyzer.js";
+import {
+  pickMiddlewareNextConfig,
+  renderAdapterImport,
+  renderCreateHandlerCall,
+} from "../../runtime/i18n-middleware.js";
 import { resolveRuntimeFile } from "./compute_generator.js";
 import { MIDDLEWARE_COMPUTE_NAME } from "./types.js";
 
@@ -96,10 +104,13 @@ export async function bundleMiddleware(
     __dirname,
     "middleware-adapter.ts",
   );
+  const middlewareNextConfig = pickMiddlewareNextConfig(
+    readRequiredServerConfig(options.appBuildOutputPath),
+  );
   const handlerEntrypointCode = [
     `import middleware from "./middleware.mjs";`,
-    `import { createHandler } from "${adapterSourcePath.replace(/\\/g, "/")}";`,
-    `export default createHandler(middleware);`,
+    renderAdapterImport(adapterSourcePath, middlewareNextConfig),
+    `export default ${renderCreateHandlerCall(undefined, middlewareNextConfig)};`,
   ].join("\n");
   const handlerEntrypointPath = path.join(middlewareDest, "_handler_entry.mjs");
   fs.writeFileSync(handlerEntrypointPath, handlerEntrypointCode);

@@ -19,6 +19,7 @@ export {
   toFancyRegex,
   toTrailingSlashRegex,
   transformConditions,
+  transformConditionEntries,
   mapCondition,
   buildCondition,
   transformRewriteRule,

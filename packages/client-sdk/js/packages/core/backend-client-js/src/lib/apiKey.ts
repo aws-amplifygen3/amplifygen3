@@ -69,19 +69,3 @@ export function parseApiKey(value: string): ApiKeyInfo | null {
     aud: typeof aud === 'string' && aud.length > 0 ? aud : undefined,
   }
 }
-
-/**
- * The origin of the backend endpoint a new-format key names as its `aud`, or `undefined` when
- * `value` is not such a key or its `aud` is not an `https:` URL. Unverified, like
- * {@link parseApiKey}: it only names the URL in an error message.
- */
-export function keyAudienceOrigin(value: string): string | undefined {
-  const aud = parseApiKey(value)?.aud
-  if (!aud) return undefined
-  try {
-    const url = new URL(aud)
-    return url.protocol === 'https:' ? url.origin : undefined
-  } catch {
-    return undefined
-  }
-}

@@ -103,20 +103,17 @@ export function backendPath(url: URL): string {
  * @param opts.rootPath - the path the base must have: `''` for a data client's `backendUrl`,
  *   `'/auth'` for `createServerAdmin`'s `baseUrl`.
  * @param opts.label - the option name to cite in the reason.
- * @param opts.keyAudience - the origin the caller's publishable key was minted for (its `aud`,
- *   unverified), when it has one, named as the likely fix.
  */
 export function signedBaseUrlRefusal(
   url: URL,
-  opts: { rootPath: '' | '/auth'; label: string; keyAudience?: string }
+  opts: { rootPath: '' | '/auth'; label: string }
 ): string | null {
   if (url.pathname.replace(/\/$/, '') === opts.rootPath) return null
   const own = `the backend's own endpoint URL${opts.rootPath ? ` plus ${opts.rootPath}` : ''}`
-  const hint = opts.keyAudience ? ` (the publishable key was minted for ${opts.keyAudience})` : ''
   // origin + pathname, not href: never repeat userinfo or a query from the caller's URL.
   return (
     `Invalid ${opts.label} for a SigV4-signed request: ${url.origin}${url.pathname} has the ` +
-    `path ${url.pathname}; use ${own}${hint}. A SigV4 signature covers the host and path it is ` +
+    `path ${url.pathname}; use ${own}. A SigV4 signature covers the host and path it is ` +
     `sent to: through a proxy that rewrites them every signed call is refused with a 401, and ` +
     `sent directly, the backend serves no such path. The request was not sent.`
   )

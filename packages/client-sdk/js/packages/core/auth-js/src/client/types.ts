@@ -362,7 +362,11 @@ export interface AuthClientApi {
   twoFactor: TwoFactorApi
   /** Not enabled on the backend — throws `AuthPluginNotEnabledError`. */
   organization: Record<string, (params?: unknown) => Promise<never>>
-  /** Not enabled on the backend — throws `AuthPluginNotEnabledError`. */
+  /**
+   * Server-only — every member throws `AuthPluginNotEnabledError`. It has each method
+   * `createServerAdmin` in `@aws-amplifygen3/auth-js/server` offers (where admin calls belong),
+   * plus better-auth's `setRole`, `removeUser` and `impersonateUser`.
+   */
   admin: Record<string, (params?: unknown) => Promise<never>>
   /**
    * Passkey (WebAuthn) management. Served when the backend enables

@@ -7,5 +7,6 @@ import adapter from "@aws-amplifygen3/adapter-sveltekit";
 export default {
   kit: {
     adapter: adapter(),
+    appDir: process.env.TEST_APP_DIR || "_app",
   },
 };

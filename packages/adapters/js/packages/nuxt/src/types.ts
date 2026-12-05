@@ -19,6 +19,13 @@ export interface NuxtBuildInfo {
   /** Prerendered HTML pages found in .output/public/ */
   prerenderedPages: PrerenderedPage[];
   /**
+   * Request paths (without the app base) of every file the prerenderer wrote
+   * to the public output: configured and crawled pages and their payload
+   * files. A request for one of these has a static file to serve; the server
+   * bundle does not serve them, so routes must not send it to the compute.
+   */
+  prerenderedPaths?: string[];
+  /**
    * Route paths of server handlers (`server/api/**`, `server/routes/**`),
    * which must always reach the compute. Nitro's `/**` catch-all style paths
    * are kept as written.

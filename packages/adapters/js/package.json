@@ -57,7 +57,7 @@
   },
   "devDependencies": {
     "@aws-amplifygen3/bundle-tools": "*",
-    "@changesets/cli": "^2.27.0",
+    "@changesets/cli": "^3.0.3",
     "@types/node": "^20.17.50",
     "@vitest/coverage-v8": "^4.1.12",
     "eslint": "^8.57.0",
@@ -66,5 +66,10 @@
     "typescript": "~5.4.5",
     "vitest": "^4.1.12"
   },
-  "packageManager": "npm@10.9.4"
+  "packageManager": "npm@10.9.4",
+  "overrides": {
+    "@node-minify/core": {
+      "glob": "^14.0.6"
+    }
+  }
 }

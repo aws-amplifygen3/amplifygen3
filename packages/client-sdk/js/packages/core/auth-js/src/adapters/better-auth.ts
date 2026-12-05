@@ -1,5 +1,7 @@
 import type { AuthClientApi } from '../client/types'
 import type { FetchOptions } from '../client/types'
+import { BETTER_AUTH_ADMIN_ALIASES } from '../lib/admin-methods'
+import { SERVER_ADMIN_METHODS } from '../lib/admin-methods'
 import { type BetterAuthResult } from '../lib/better-auth-client'
 import { normalizeRevivedDates } from '../lib/better-auth-client'
 import { unwrap } from '../lib/better-auth-client'
@@ -174,14 +176,8 @@ const api: AuthClientApi = {
     'setActive',
     'inviteMember',
   ]),
-  admin: gatedGroup('admin', 'admin', [
-    'createUser',
-    'listUsers',
-    'setRole',
-    'banUser',
-    'removeUser',
-    'impersonateUser',
-  ]),
+  // Server-only: every createServerAdmin method, plus better-auth's own names for them.
+  admin: gatedGroup('admin', 'admin', [...SERVER_ADMIN_METHODS, ...BETTER_AUTH_ADMIN_ALIASES]),
   // Passkey (WebAuthn, passwordless) delegates to the shared underlying client,
   // exposing better-auth's client idiom names over this SDK's methods. signIn is on
   // signIn.passkey above; addPasskey establishes a session-scoped credential, so

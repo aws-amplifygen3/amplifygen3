@@ -4,6 +4,24 @@ import { validateHeaderName, validateHeaderValue } from "node:http";
 import { pathToRegexp } from "path-to-regexp";
 import { assertValidRegex } from "@aws-amplifygen3/deployment-manifest/regex";
 import { hasUserCacheTags } from "./cache-tags.js";
+import { replaceAnyCharClass } from "./route-regex.js";
+import {
+  localizeMiddlewareMatcherRegex,
+  localizeOptionsFor,
+  pickMiddlewareNextConfig,
+  unlocalizedMatcherMessage,
+} from "./runtime/i18n-middleware.js";
+import {
+  COOKIE_HEADER_KEY,
+  anchorHeaderName,
+  anchorHostValue,
+  anchorKey,
+  anchorValue,
+  assignOnce,
+  hasCookiePattern,
+  missingCookiePattern,
+  presenceOr,
+} from "./condition-patterns.js";
 import type {
   HostingManifest,
   ImageSettings,
@@ -86,7 +104,7 @@ export function generateHostingManifest(ctx: BuildContext): HostingManifest {
   const basePath: string = ctx.config.basePath ?? "";
   const trailingSlash: boolean = ctx.config.trailingSlash === true;
   const imageSettings = extractImageSettings(ctx.config);
-  const middleware = generateMiddlewareSection(ctx.outputs);
+  const middleware = generateMiddlewareSection(ctx.outputs, ctx.config);
 
   const routes: RouteConfiguration[] = [];
 
@@ -601,6 +619,7 @@ function extractImageSettings(
 
 function generateMiddlewareSection(
   outputs: AdapterOutputs,
+  config?: unknown,
 ): MiddlewareSection | undefined {
   const mw = outputs.middleware;
   if (!mw) return undefined;
@@ -608,16 +627,34 @@ function generateMiddlewareSection(
   const matchers = mw.config.matchers;
   if (!matchers || matchers.length === 0) return undefined;
 
+  const nextConfig = pickMiddlewareNextConfig(config);
+  const locales = nextConfig?.i18n?.locales ?? [];
+  const localizeOptions = {
+    ...localizeOptionsFor(nextConfig),
+    onUnrecognized: (regexSource: string) => {
+      console.warn(
+        `${MANIFEST_LOG_PREFIX} ${unlocalizedMatcherMessage(regexSource)}`,
+      );
+    },
+  };
   const statements: MatcherStatement[] = [];
   for (const matcher of matchers) {
     const statement: MatcherStatement = {
-      source: toFancyRegex(matcher.sourceRegex),
+      source: toFancyRegex(
+        localizeMiddlewareMatcherRegex(
+          matcher.sourceRegex,
+          locales,
+          localizeOptions,
+        ),
+      ),
     };
     if (matcher.has && matcher.has.length > 0) {
-      statement.has = [transformConditions(matcher.has)];
+      statement.has = transformConditionEntries(matcher.has);
     }
     if (matcher.missing && matcher.missing.length > 0) {
-      statement.missing = [transformConditions(matcher.missing)];
+      statement.missing = transformConditionEntries(matcher.missing, {
+        negated: true,
+      });
     }
     statements.push(statement);
   }
@@ -633,39 +670,59 @@ function generateMiddlewareSection(
   };
 }
 
-export function transformConditions(conditions: RouteHas[]): MatcherCondition {
+export function transformConditionEntries(
+  conditions: RouteHas[],
+  options: { negated: boolean } = { negated: false },
+): MatcherCondition[] {
+  return conditions.map((condition) =>
+    transformConditions([condition], options),
+  );
+}
+
+export function transformConditions(
+  conditions: RouteHas[],
+  options: { negated: boolean } = { negated: false },
+): MatcherCondition {
   const headers: Record<string, string> = {};
   const query: Record<string, string> = {};
-  const cookiePatterns: string[] = [];
 
   for (const condition of conditions) {
     switch (condition.type) {
       case "header":
-        headers[condition.key] = condition.value ?? ".+";
+        assignOnce(
+          headers,
+          anchorHeaderName(condition.key),
+          anchorValue(presenceOr(condition.value, ".+")),
+        );
         break;
       case "query":
-        query[condition.key] = condition.value ?? ".+";
-        break;
-      case "cookie": {
-        const escapedName = condition.key.replace(
-          /[.*+?^${}()|[\]\\]/g,
-          "\\$&",
+        assignOnce(
+          query,
+          anchorKey(condition.key),
+          anchorValue(presenceOr(condition.value, ".+")),
         );
-        const value = condition.value ?? "[^;]+";
-        cookiePatterns.push(`(?:^|;\\s*)${escapedName}=(?:${value})(?:;|$)`);
         break;
-      }
+      case "cookie":
+        assignOnce(
+          headers,
+          COOKIE_HEADER_KEY,
+          options.negated
+            ? missingCookiePattern(condition.key, condition.value)
+            : hasCookiePattern(condition.key, condition.value),
+        );
+        break;
       case "host":
-        headers["host"] = condition.value ?? ".+";
+        assignOnce(
+          headers,
+          anchorHeaderName("host"),
+          anchorHostValue(presenceOr(condition.value, ".+"), options.negated),
+        );
         break;
     }
   }
 
-  if (cookiePatterns.length > 0) {
-    headers["Cookie"] =
-      cookiePatterns.length === 1
-        ? cookiePatterns[0]
-        : cookiePatterns.map((p) => `(?=.*${p})`).join("") + ".*";
+  for (const pattern of Object.values(headers).concat(Object.values(query))) {
+    toFancyRegex(pattern);
   }
 
   const result: MatcherCondition = {};
@@ -684,7 +741,9 @@ export function toRegex(routePath: string): string {
     .replace(/\[\[\.\.\.(\w+)\]\]/g, "{*$1}")
     .replace(/\[\.\.\.(\w+)\]/g, "*$1")
     .replace(/\[(\w+)\]/g, ":$1");
-  return pathToRegexp(converted).regexp.source;
+  return toFancyRegex(
+    replaceAnyCharClass(pathToRegexp(converted).regexp.source),
+  );
 }
 
 function toTrailingSlashRegex(
@@ -702,7 +761,7 @@ function prependBasePath(basePath: string, regexSource: string): string {
   return `^${basePath}${regexSource.slice(1)}`;
 }
 
-function buildComputeRoute(
+export function buildComputeRoute(
   routePath: string,
   basePath: string,
   trailingSlash: boolean,
@@ -719,7 +778,7 @@ function buildComputeRoute(
   };
 }
 
-function createSlashRedirect(
+export function createSlashRedirect(
   routePath: string,
   basePath: string,
   trailingSlash: boolean,

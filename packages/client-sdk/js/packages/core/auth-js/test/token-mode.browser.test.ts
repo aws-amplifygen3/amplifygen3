@@ -68,6 +68,19 @@ const tick = () => new Promise((r) => setTimeout(r, 0))
 /** `text` as base64url, the form a hosted sign-in's return path travels in (`amplifygen3_return`). */
 const b64 = (text: string) => Buffer.from(text).toString('base64url')
 
+/**
+ * A custom store whose getItem is synchronous when the client is created and async from then on,
+ * so it switches to memory mid-page, after the client decided how to resolve the store.
+ */
+function turnsAsync() {
+  let reads = 0
+  return {
+    getItem: () => (reads++ === 0 ? null : Promise.resolve(null)),
+    setItem: () => {},
+    removeItem: () => {},
+  }
+}
+
 beforeEach(() => {
   localStorage.clear()
   sessionStorage.clear()
@@ -732,6 +745,19 @@ describe('the path a hosted sign-in goes on to', () => {
     expect(window.location.pathname + window.location.search + window.location.hash).toBe('/app/dashboard?tab=2#top')
   })
 
+  test('a custom store that switches to memory during the exchange shows the path instead of loading it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const { data, went } = await landWith('/app/dashboard?tab=2#top', { sessionStore: turnsAsync() })
+      expect(data.session?.access_token).toBe(token)
+      expect(went).toEqual([])
+      expect(window.location.pathname + window.location.search + window.location.hash).toBe('/app/dashboard?tab=2#top')
+      expect(String(warn.mock.calls[0][0])).toMatch(/sessionStore\.getItem returned a Promise/)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   test('a memory jar shows the path as the client is created, so a router mounted after it and the SIGNED_IN listeners see it', async () => {
     const here = () => window.location.pathname + window.location.search + window.location.hash
     window.history.replaceState(null, '', `/?amplifygen3_return=${encodeURIComponent(b64('/app/dashboard?tab=2#top'))}&amplifygen3_code=c0de`)
@@ -807,6 +833,28 @@ describe('the resume on the redirect back', () => {
     expect(localStorage.getItem(FLOW_KEY)).toBeNull()
     await tick()
     expect(events).toEqual(['INITIAL_SESSION', 'SIGNED_IN'])
+  })
+
+  test('a resume whose custom store switched to memory shows the callback page instead of loading it, keeping the session', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      keepFlow('sign-in')
+      window.history.replaceState(null, '', '/done?amplifygen3_resume=h1')
+      const s = server({
+        '/token-mode/resume': () =>
+          withSetSession({ redirectTo: 'http://localhost/welcome?step=2' }, 'amplifygen3.session_token=t9', '__Host-amplifygen3.state=; Max-Age=0'),
+        ...sessionRoutes,
+      })
+      const client = makeClient(s.fetch, { sessionStore: turnsAsync() })
+      const { data } = await client.getSession()
+      await tick()
+      expect(data.session?.access_token).toBe(token)
+      expect(vi.mocked(navigate)).not.toHaveBeenCalled()
+      expect(window.location.pathname + window.location.search).toBe('/welcome?step=2')
+      expect(String(warn.mock.calls[0][0])).toMatch(/sessionStore\.getItem returned a Promise/)
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   test('a resumed link keeps the session the page had and announces no new sign-in', async () => {

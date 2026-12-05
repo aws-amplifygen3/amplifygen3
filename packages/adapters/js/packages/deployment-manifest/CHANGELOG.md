@@ -1,5 +1,23 @@
 # @aws-amplifygen3/deployment-manifest
 
+## 1.0.0
+
+### Major Changes
+
+- First stable release, 1.0.0.
+
+## 0.1.6
+
+### Patch Changes
+
+- Fix middleware `has` and `missing` conditions. Header and query values were matched as an unanchored search, so `v12x` matched `v(\d+)`. Cookie conditions never matched because the generated header key was `Cookie` and the router compares the lowercase `cookie`. Keys and values are now anchored like Next's `^value$`, header names are lowercased, and cookie values also match their quoted and percent-encoded forms. A header, query or host value the router's regex engine rejects now fails the build. The local emulator matches condition keys and values as regex searches, like the router.
+
+  A `has` condition on a cookie whose value is a regex now runs middleware for any value of that cookie, and never reads other cookies. The router sees the raw `Cookie` header while Next matches the decoded value, so a regex such as `admin|owner` would skip middleware for `role=%61dmin`. A `missing` condition on a cookie with a regex value never skips middleware. A `missing` condition on a literal cookie value skips middleware when the first cookie with that name on a `cookie` header line holds the value (a duplicate split across two `cookie` lines can still skip it), in its quoted or percent-encoded form. Host conditions match case-insensitively, so a host value written with uppercase letters also matches its lowercase spelling, which Next does not. A cookie condition without a value matches a non-empty value, and its `missing` form uses the first cookie with that name.
+
+  The exported `transformConditions` now returns anchored keys and throws when two conditions in one call land on the same key. Use `transformConditionEntries` for several conditions. A header repeated across lines is matched one line at a time by the router while Next matches the joined value, so a `missing` header condition can skip middleware where Next would run it.
+
+- Fix request headers that middleware overwrites or deletes. An overwritten header reached the origin with both the client's value and the middleware's, and a deleted header was never removed. Overwrites now replace the value, and deletes remove it. Response headers that middleware sets now replace the origin's value instead of being added next to it. Headers the router owns are never edited. The local hosting emulator understands the `set` directive.
+
 ## 0.1.5
 
 ### Patch Changes

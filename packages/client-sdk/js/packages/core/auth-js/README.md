@@ -83,8 +83,7 @@ On the better-auth-idiom client (`createClient(...).auth`) every call takes one 
 `requestPasswordReset({ email, redirectTo? })` (not `resetPasswordForEmail`),
 `resendVerificationEmail({ email, callbackURL? })` (same name, object argument),
 `resetPassword` and `changeEmail` as above, `signIn.emailOtp({ email, otp })`,
-`signIn.magicLink({ email, callbackURL? })`, and `emailOtp.sendVerificationOtp({ email })`;
-the supabase-compat skeleton exposes `signInWithOtp` / `verifyOtp`.
+`signIn.magicLink({ email, callbackURL? })`, and `emailOtp.sendVerificationOtp({ email })`.
 
 Account deletion is served when the backend enables `user.deleteUser`
 (`POST /auth/delete-user`, confirmed by an emailed link), but this package has no
@@ -150,9 +149,8 @@ For a user who turned two-step verification on, the passwordless sign-ins keep b
   step's cookie is in the browser, out of the client's reach, so it returns an `error` with
   `code: 'TWO_FACTOR_REQUIRED'` that says to sign in with the password or an emailed code, whose
   second step the client finishes from its jar. The first client created on the page removes the
-  markers from the address bar, and every client created on that address reports what they said,
-  the Supabase-compat one (`createSupabaseCompatAuth`) included, until a client on the page signs
-  in to that backend:
+  markers from the address bar, and every client created on that address reports what they said
+  until a client on the page signs in to that backend:
 
   ```ts
   const { data: step, error } = auth.getRedirectResult()
@@ -469,7 +467,10 @@ app's host, so a deployed app runs in token mode in every environment.
   to pin a mode.
 - `sessionStore` — where token mode keeps the session: `'localStorage'` (the default, shared
   by the app's tabs and kept across reloads), `'sessionStorage'` (one tab), `'memory'` (this
-  page only), or your own `{ getItem, setItem, removeItem }`. When the chosen storage is
+  page only), or your own `{ getItem, setItem, removeItem }`. Its `getItem` must be
+  synchronous, like `localStorage`'s: if it returns a Promise the client logs a warning and
+  keeps the session in memory for the page, so it does not survive a reload. `setItem` and
+  `removeItem` may return a Promise; it is not awaited, and a rejection is logged once. When the chosen storage is
   unavailable (private browsing, blocked site data) the client keeps the session in memory
   and logs a warning.
 - **The XSS tradeoff.** In token mode the session is not an HTTP-only cookie: with the
@@ -584,8 +585,8 @@ undefined when no response arrived, or when a CDN answered on the backend's beha
 ### Not available on the backend
 
 None of the following are configured on the backend. The corresponding methods are
-**present and throw `AuthPluginNotEnabledError`** — on `BackendAuthClient`, on the
-better-auth-idiom client (`organization`, `admin`, …), and on the supabase-compat skeleton alike — naming the BetterAuth
+**present and throw `AuthPluginNotEnabledError`** — on `BackendAuthClient` and on the
+better-auth-idiom client (`organization`, `admin`, …) alike — naming the BetterAuth
 plugin an operator would have to enable. They are present rather than omitted so
 a caller gets an actionable error instead of `undefined is not a function`:
 
@@ -621,6 +622,18 @@ npm install --save @aws-amplifygen3/auth-js
 The AWS SDK packages that SigV4 signing needs (`createServerAdmin`, and the data client's
 `awsCredentialsProvider`) are regular dependencies, so no extra install is needed. They are
 dynamic-imported, so they load only when a request is signed.
+
+### Supported runtimes and bundlers
+
+The package is built to ES2022 (class and private fields, optional chaining, `??`, `||=`), so a
+bundler must parse ES2022 in `node_modules`:
+
+- **Supported:** webpack 5, Next.js 15.5+ (webpack or Turbopack), Vite, esbuild, Rollup, Parcel 2,
+  and React Native through Metro (its Babel transform covers `node_modules`).
+- **Node:** 22.12 or later (`engines`).
+- **Browsers:** Chrome 85+, Edge 85+, Firefox 90+, Safari 14.1+ (private fields, logical assignment).
+- **Not supported:** webpack 4 and other tools on its older parser, unless they transpile
+  `node_modules` with Babel; the build fails with `Module parse failed: Unexpected token`.
 
 Most callers reach this package through
 [`@aws-amplifygen3/backend-client-js`](../backend-client-js/README.md) as `backend.auth`, which
@@ -725,7 +738,6 @@ default entry point never pulls React in — only the React surface does.
 | `@aws-amplifygen3/auth-js/react`  | React components                                         | `createAuthClient` + `useSession()`    |
 | `@aws-amplifygen3/auth-js/server` | SSR + server-only admin (SigV4 `service_role`)           | `createServerAuth`, `getSessionCookie`, `createServerAdmin`, `defaultChainCredentialsProvider` |
 | `@aws-amplifygen3/auth-js/core`   | framework-neutral reactive engine                        | `ReactiveAuth`, the session store      |
-| `@aws-amplifygen3/auth-js/compat` | experimental supabase-compat skeleton                    | `createSupabaseCompatAuth`             |
 
 > **Clean subpath specifiers resolve.** Each surface above is a real
 > `package.json` `exports` entry backed by a `tsdown` dual build — ESM
@@ -1040,16 +1052,6 @@ Email-dependent admin flows (invite, generate-link) are intentionally not expose
 they are not wired end to end on the backend. The client-reachable `BackendAuthClient.admin.*`
 members stay throwing stubs: admin operations must go through `/server`.
 
-### Supabase-compat skeleton (experimental)
-
-`@aws-amplifygen3/auth-js/compat` (`createSupabaseCompatAuth`) defines the _shape_ of a future full
-`supabase.auth.*` drop-in over the same core. Only the methods the backend already
-serves are implemented (`signInWithPassword`, `signUp`, `signOut`, `getSession`,
-`getUser`, `refreshSession`, `onAuthStateChange`); everything else throws
-`AuthPluginNotEnabledError`. It fixes the wrapper's shape now — it is **not** a
-finished drop-in. A caller migrating from supabase-js today should use
-`BackendAuthClient` directly.
-
 ## What is reusable today
 
 Independent of the endpoint layer, these primitives are backend-agnostic
@@ -1089,7 +1091,7 @@ pnpm --filter @aws-amplifygen3/auth-js run typecheck
 
 Build outputs: CommonJS in `dist/main/`, ES modules in `dist/module/`, type
 definitions at `dist/module/index.d.ts`. The additional surfaces
-(`core`, `client`, `server`, `react`, `compat`) emit alongside the root under
+(`core`, `client`, `server`, `react`) emit alongside the root under
 each of `dist/main/` and `dist/module/`, and are imported today via those built
 paths (see the provisional-import note above). `tsconfig.json` sets
 `jsx: "react-jsx"` so the React surface compiles; it is harmless for the

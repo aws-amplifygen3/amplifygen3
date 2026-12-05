@@ -70,7 +70,7 @@ export function generateHostingManifest(
   const trailingSlash = config?.trailingSlash === true;
   const imageSettings = extractImageSettings(config);
   const middleware = hasMiddleware
-    ? generateMiddlewareSection(options.appBuildOutputPath)
+    ? generateMiddlewareSection(options.appBuildOutputPath, config)
     : undefined;
 
   // Read routes manifest for redirects/headers/rewrites

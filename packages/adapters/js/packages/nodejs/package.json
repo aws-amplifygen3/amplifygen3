@@ -1,6 +1,6 @@
 {
   "name": "@aws-amplifygen3/adapter-nodejs",
-  "version": "0.1.10",
+  "version": "1.0.0",
   "description": "Amplify hosting adapter that packages a Node.js HTTP server into a deployment artifact",
   "keywords": [
     "aws",
@@ -39,9 +39,6 @@
     "!**/*.test.*",
     "!dist/scripts/**"
   ],
-  "publishConfig": {
-    "access": "restricted"
-  },
   "scripts": {
     "clean": "rm -rf dist && rm -rf node_modules",
     "build": "tsc && node dist/scripts/esbuild-bundle.js",
@@ -49,8 +46,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@aws-amplifygen3/deployment-manifest": "^0.1.4",
-    "@aws-amplifygen3/nodejs-server-runtime": "^0.1.4",
+    "@aws-amplifygen3/deployment-manifest": "^1.0.0",
+    "@aws-amplifygen3/nodejs-server-runtime": "^1.0.0",
     "@vercel/nft": "^1.10.2",
     "esbuild": "0.25.4",
     "fs-extra": "^11.2.0",

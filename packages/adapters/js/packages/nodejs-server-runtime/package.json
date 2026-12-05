@@ -1,6 +1,6 @@
 {
   "name": "@aws-amplifygen3/nodejs-server-runtime",
-  "version": "0.1.4",
+  "version": "1.0.0",
   "description": "Shared Node.js server runtime for Amplify hosting compute: startup, readiness, and graceful shutdown",
   "keywords": [
     "aws",
@@ -55,9 +55,6 @@
     "NOTICE",
     "!**/*.test.*"
   ],
-  "publishConfig": {
-    "access": "restricted"
-  },
   "scripts": {
     "clean": "rm -rf dist && rm -rf node_modules",
     "build": "tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && echo '{\"type\":\"commonjs\"}' > dist/cjs/package.json",

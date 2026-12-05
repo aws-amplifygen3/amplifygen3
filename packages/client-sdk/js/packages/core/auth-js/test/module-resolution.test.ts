@@ -3,7 +3,7 @@
  *
  * auth-js's `tsdown` dual build (ESM + CJS) plus its `package.json` `exports`
  * map are what make the documented clean subpath specifiers
- * (`@aws-amplifygen3/auth-js`, `/client`, `/react`, `/server`, `/core`, `/compat`)
+ * (`@aws-amplifygen3/auth-js`, `/client`, `/react`, `/server`, `/core`)
  * resolve. Before that landed the package shipped only legacy `main`/`module`
  * with no `exports`, so a consumer copy-pasting the README examples hit
  * ERR_MODULE_NOT_FOUND. This test proves each documented subpath resolves the
@@ -31,7 +31,6 @@ const SUBPATHS: ReadonlyArray<{ specifier: string; base: string }> = [
   { specifier: '@aws-amplifygen3/auth-js/react', base: 'react' },
   { specifier: '@aws-amplifygen3/auth-js/server', base: 'server' },
   { specifier: '@aws-amplifygen3/auth-js/core', base: 'core' },
-  { specifier: '@aws-amplifygen3/auth-js/compat', base: 'compat' },
 ]
 
 /** Resolve `specifier` in a child Node process the way Node natively would. */

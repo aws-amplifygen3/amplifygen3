@@ -9,8 +9,7 @@ import type { ClientOptions } from './types'
  * this SDK's cookie→JWT transport.
  *
  * This is the better-auth-shaped surface over the same {@link ReactiveAuth} core
- * that the React `useSession` hook and the Supabase-compat skeleton use, so all
- * three stay consistent. Call shapes (`signIn.email`, `signUp.email`, `signOut`,
+ * that the React `useSession` hook uses, so the two stay consistent. Call shapes (`signIn.email`, `signUp.email`, `signOut`,
  * `getSession`, `$fetch`, `$store`) match better-auth's client, and the
  * `{ data, error }` result convention aligns with both better-auth and this SDK's
  * existing `BackendAuthClient`. One result differs: `getSession()` returns this SDK's

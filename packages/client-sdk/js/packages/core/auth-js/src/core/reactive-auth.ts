@@ -36,9 +36,9 @@ export interface ReactiveAuthOptions extends BackendAuthClientOptions {
  * It owns exactly one {@link SessionState} store and keeps it in lockstep with
  * the underlying client: every mutation (`signInEmail`, `signUpEmail`,
  * `signOut`, `refetch`) calls the corresponding `BackendAuthClient` method and
- * then writes the result into the store. The better-auth-idiom client, the React
- * `useSession` hook, and the Supabase-compat skeleton all observe this one store,
- * so the three surfaces cannot disagree about the session by construction.
+ * then writes the result into the store. The better-auth-idiom client and the React
+ * `useSession` hook both observe this one store, so the two surfaces cannot
+ * disagree about the session by construction.
  *
  * It also subscribes to the client's own `onAuthStateChange`, so a session
  * change driven imperatively (e.g. a direct `BackendAuthClient.signOut()` on a

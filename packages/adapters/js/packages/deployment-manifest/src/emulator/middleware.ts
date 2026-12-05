@@ -17,8 +17,8 @@ import type {
  *   x-amplify-middleware-result: earlyResponse | modifiedRequest | unmodifiedRequest
  *   x-amplify-middleware-req-uri:    <new path?query>   (modifiedRequest: rewrite)
  *   x-amplify-middleware-req-method: <METHOD>           (modifiedRequest)
- *   x-amplify-middleware-req-<n>-header-<append|remove>-<name>: <value>
- *   x-amplify-middleware-res-<n>-header-<append|remove>-<name>: <value>
+ *   x-amplify-middleware-req-<n>-header-<set|append|remove>-<name>: <value>
+ *   x-amplify-middleware-res-<n>-header-<set|append|remove>-<name>: <value>
  *
  * `earlyResponse` is relayed to the client as-is (status, body and every
  * non-protocol header — this is how redirects and 403s reach the browser).
@@ -48,7 +48,7 @@ export type MiddlewareOutcome =
 
 export interface HeaderOp {
   seq: number;
-  op: "append" | "remove";
+  op: "set" | "append" | "remove";
   name: string;
   value: string;
 }
@@ -56,7 +56,7 @@ export interface HeaderOp {
 const RESULT_HEADER = "x-amplify-middleware-result";
 const PROTOCOL_PREFIX = "x-amplify-middleware-";
 const HEADER_OP_RE =
-  /^x-amplify-middleware-(req|res)-(\d+)-header-(append|remove)-(.+)$/;
+  /^x-amplify-middleware-(req|res)-(\d+)-header-(set|append|remove)-(.+)$/;
 
 /** True when `req` matches any of the middleware matcher statements. */
 export function matchesMiddleware(
@@ -92,35 +92,73 @@ function matchesStatement(
   }
   if (
     statement.missing &&
-    statement.missing.some((c) => conditionHolds(c, req, query))
+    statement.missing
+      .flatMap(splitEntries)
+      .some((c) => conditionHolds(c, req, query))
   ) {
     return false;
   }
   return true;
 }
 
-/**
- * A `has`/`missing` condition holds when every listed header and query key is
- * present and, for a non-empty expected value, equal to it (an empty expected
- * value only requires presence, mirroring Next's `{ type, key }` shorthand).
- */
 function conditionHolds(
   condition: MatcherCondition,
   req: IncomingMessage,
   query: URLSearchParams,
 ): boolean {
-  for (const [name, expected] of Object.entries(condition.headers ?? {})) {
-    const actual = req.headers[name.toLowerCase()];
-    const value = Array.isArray(actual) ? actual[0] : actual;
-    if (value === undefined) return false;
-    if (expected !== "" && value !== expected) return false;
+  const headerEntries: Array<[string, string]> = [];
+  for (const [name, values] of Object.entries(
+    req.headersDistinct ?? req.headers,
+  )) {
+    for (const value of Array.isArray(values) ? values : [values]) {
+      if (value !== undefined) {
+        headerEntries.push([name.toLowerCase(), value]);
+      }
+    }
   }
-  for (const [name, expected] of Object.entries(condition.query ?? {})) {
-    const value = query.get(name);
-    if (value === null) return false;
-    if (expected !== "" && value !== expected) return false;
+  return (
+    entriesMatch(headerEntries, condition.headers) &&
+    entriesMatch(Array.from(query), condition.query)
+  );
+}
+
+function splitEntries(condition: MatcherCondition): MatcherCondition[] {
+  return [
+    ...Object.entries(condition.headers ?? {}).map(([key, value]) => ({
+      headers: { [key]: value },
+    })),
+    ...Object.entries(condition.query ?? {}).map(([key, value]) => ({
+      query: { [key]: value },
+    })),
+  ];
+}
+
+function entriesMatch(
+  entries: Array<[string, string]>,
+  patterns: Record<string, string> | undefined,
+): boolean {
+  return Object.entries(patterns ?? {}).every(([keyPattern, valuePattern]) =>
+    entries.some(
+      ([key, value]) =>
+        regexSearch(keyPattern, key) && regexSearch(valuePattern, value),
+    ),
+  );
+}
+
+const CASE_INSENSITIVE_PREFIX = "(?i)";
+
+function regexSearch(pattern: string, text: string): boolean {
+  try {
+    if (pattern.startsWith(CASE_INSENSITIVE_PREFIX)) {
+      return new RegExp(
+        pattern.slice(CASE_INSENSITIVE_PREFIX.length),
+        "i",
+      ).test(text);
+    }
+    return new RegExp(pattern).test(text);
+  } catch {
+    return false;
   }
-  return true;
 }
 
 /**
@@ -201,7 +239,7 @@ export function decodeOutcome(
       if (!m) continue;
       const op: HeaderOp = {
         seq: Number(m[2]),
-        op: m[3] as "append" | "remove",
+        op: m[3] as "set" | "append" | "remove",
         name: m[4],
         value: firstValue(value) ?? "",
       };

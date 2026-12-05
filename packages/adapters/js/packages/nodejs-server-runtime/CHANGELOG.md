@@ -1,5 +1,11 @@
 # @aws-amplifygen3/nodejs-server-runtime
 
+## 1.0.0
+
+### Major Changes
+
+- First stable release, 1.0.0.
+
 ## 0.1.4
 
 ### Patch Changes

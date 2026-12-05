@@ -1,5 +1,41 @@
 # @aws-amplifygen3/adapter-nuxt
 
+## 1.0.3
+
+### Patch Changes
+
+- Match named Nitro route segments in route rules and server-handler routes while keeping concrete prerendered URLs literal.
+
+  Keep normalized trailing-slash requests for matched prerendered files on static routes instead of sending them to compute.
+
+  Validate every emitted Nuxt route source with the hosting platform's regex engine during manifest generation.
+
+- Preserve header inheritance and child overrides for nested fixed-prefix header-only route rules.
+
+## 1.0.2
+
+### Patch Changes
+
+- Let Nitro handle redirects whose destination ends in `/**` so it expands the request path and preserves query strings instead of returning a literal wildcard URL.
+
+## 1.0.1
+
+### Patch Changes
+
+- Log server-side render failures. A page that throws during server rendering answered 500 while the runtime log showed nothing, because Nitro only logs errors it considers unhandled or fatal. The preset now registers a Nitro plugin that logs every other 5xx from the `error` hook with the request method, path and status, without duplicating the lines Nitro already writes.
+- Serve prerendered pages from the static output even when an `isr`, `swr` or `cors` route rule matches them. Pages the prerenderer wrote (for example ones reached through `nitro.prerender.crawlLinks`) were routed to the server, which does not serve prerendered files, so those requests failed after a successful deploy. Each such page and its `_payload.json` now gets a static route that carries the rule's cache-control or CORS headers; paths under the rule without a prerendered file still reach the server.
+
+## 1.0.0
+
+### Major Changes
+
+- First stable release, 1.0.0.
+
+### Patch Changes
+
+- Updated dependencies
+  - @aws-amplifygen3/deployment-manifest@1.0.0
+
 ## 0.1.5
 
 ### Patch Changes

@@ -31,6 +31,7 @@ These need only `pnpm install`, and are what `pnpm run release` (`gate:test`) ru
 
 ```bash
 pnpm --filter @aws-amplifygen3/backend-client-js run test:unit      # vitest, test/unit only
+pnpm --filter @aws-amplifygen3/backend-client-js run test:tsd       # tsd, the public type tests in test/types
 pnpm --filter @aws-amplifygen3/auth-js run test             # vitest, mocked auth server
 pnpm --filter @aws-amplifygen3/db-js run test               # vitest, sendSigned mocked
 pnpm --filter @aws-amplifygen3/postgrest-js run test:smoke  # CJS + ESM re-export surface

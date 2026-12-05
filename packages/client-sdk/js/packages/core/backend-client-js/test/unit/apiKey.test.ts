@@ -2,7 +2,6 @@ import { describe } from 'vitest'
 import { expect } from 'vitest'
 import { test } from 'vitest'
 
-import { keyAudienceOrigin } from '../../src/lib/apiKey'
 import { parseApiKey } from '../../src/lib/apiKey'
 
 const b64url = (o: unknown) => Buffer.from(JSON.stringify(o), 'utf8').toString('base64url')
@@ -122,27 +121,5 @@ describe('parseApiKey', () => {
     expect(
       parseApiKey(makeJws(KEY_HEADER, { 'https://amplifygen3.aws/claims/apikey_type': 'weird' }))
     ).toBeNull()
-  })
-})
-
-describe('keyAudienceOrigin', () => {
-    const keyWithAud = (aud: unknown) =>
-    makeJws(KEY_HEADER, { 'https://amplifygen3.aws/claims/apikey_type': 'publishable', aud })
-
-  test("returns the origin of a new-format key's https aud", () => {
-    expect(keyAudienceOrigin(keyWithAud('https://branch.example.com'))).toBe(
-      'https://branch.example.com'
-    )
-    expect(keyAudienceOrigin(keyWithAud('https://branch.example.com/x?y=1'))).toBe(
-      'https://branch.example.com'
-    )
-  })
-
-  test('returns undefined for no key, no aud, a non-https aud or a malformed one', () => {
-    expect(keyAudienceOrigin('hpk_v1.QUJDREVGRw')).toBeUndefined()
-    expect(keyAudienceOrigin(keyWithAud(undefined))).toBeUndefined()
-    expect(keyAudienceOrigin(keyWithAud(42))).toBeUndefined()
-    expect(keyAudienceOrigin(keyWithAud('http://branch.example.com'))).toBeUndefined()
-    expect(keyAudienceOrigin(keyWithAud('not a url'))).toBeUndefined()
   })
 })

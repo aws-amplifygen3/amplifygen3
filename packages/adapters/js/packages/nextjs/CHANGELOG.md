@@ -1,5 +1,74 @@
 # @aws-amplifygen3/adapter-nextjs
 
+## 1.1.0
+
+### Minor Changes
+
+- **Action needed if your `open-next.config.ts` imports `@opennextjs/aws`** (Next.js 15, adapter declared in your app's dependencies): add `@opennextjs/aws` to your app's devDependencies, at the version the adapter runs, which the build error prints:
+
+  ```bash
+  npm install --save-dev @opennextjs/aws@<version>
+  ```
+
+  Before this release, that import worked only because the adapter installed `@opennextjs/aws` into your app as a side effect. The build now stops with this instruction instead of failing with a bare `Cannot find module` error. Apps without such an import, and apps built with the default `npx @aws-amplifygen3/adapter-nextjs` command, need no change.
+
+  The adapter now installs only its platform-binary dependencies (esbuild, @ast-grep/napi). The packages it vendors into its bundle are no longer installed a second time, so `npx @aws-amplifygen3/adapter-nextjs` no longer installs a separate copy of Next.js: the install drops from about 517 MB and 257 packages to about 84 MB and 5 packages.
+
+### Patch Changes
+
+- The `open-next.config.ts` preflight check no longer stops a build over a type-only import of `@opennextjs/aws` (`import type`, `export type`, or named imports that are all marked `type`). Compiling the config erases those imports, so an app that turns off Next.js's type check built with them before and builds again. Value imports are still checked.
+
+## 1.0.2
+
+### Patch Changes
+
+- Fix two middleware compute failures that surfaced only at runtime, as a 500 on every matched path after a successful deploy:
+
+  - A `proxy.ts` (or a Node-runtime `middleware.ts`) compiled to CommonJS could be parsed as an ES module when the bundler's trace did not include the build output's `package.json`. The compute now declares the CommonJS scope for the build output tree itself.
+  - In a monorepo, the edge middleware chunks were written beside the middleware compute instead of inside it, so `server.mjs` could not find them. Asset paths that would leave the compute directory are now placed relative to the build output directory, the same layout a single-package app gets.
+
+## 1.0.1
+
+### Patch Changes
+
+- Run middleware for default locale paths without a locale prefix on apps with i18n, and pass i18n and basePath to the middleware request so `nextUrl.pathname`, `nextUrl.locale` and `nextUrl.basePath` match Next.js. `locale: false` matchers are localized too. A matcher that cannot be localized exactly prints a build warning.
+- Pass the request body to Next.js-compiled middleware (the `{ request }` contract) as bytes instead of a stream. Middleware built for the edge runtime rejects a stream body without `duplex`, which made every POST, PUT or PATCH that reached it return 500.
+- Pass the request body to middleware. The middleware runtime built its `Request` without the body, so `request.text()`, `request.json()` and `request.arrayBuffer()` returned nothing for a POST, PUT or PATCH request even though the manifest sets `includeBody` for the middleware compute. GET and HEAD requests are unchanged.
+
+## 1.0.0
+
+### Major Changes
+
+- First stable release, 1.0.0.
+
+### Patch Changes
+
+- Updated dependencies
+  - @aws-amplifygen3/deployment-manifest@1.0.0
+  - @aws-amplifygen3/nodejs-server-runtime@1.0.0
+
+## 0.1.19
+
+### Patch Changes
+
+- Fix middleware `has` and `missing` conditions. Header and query values were matched as an unanchored search, so `v12x` matched `v(\d+)`. Cookie conditions never matched because the generated header key was `Cookie` and the router compares the lowercase `cookie`. Keys and values are now anchored like Next's `^value$`, header names are lowercased, and cookie values also match their quoted and percent-encoded forms. A header, query or host value the router's regex engine rejects now fails the build. The local emulator matches condition keys and values as regex searches, like the router.
+
+  A `has` condition on a cookie whose value is a regex now runs middleware for any value of that cookie, and never reads other cookies. The router sees the raw `Cookie` header while Next matches the decoded value, so a regex such as `admin|owner` would skip middleware for `role=%61dmin`. A `missing` condition on a cookie with a regex value never skips middleware. A `missing` condition on a literal cookie value skips middleware when the first cookie with that name on a `cookie` header line holds the value (a duplicate split across two `cookie` lines can still skip it), in its quoted or percent-encoded form. Host conditions match case-insensitively, so a host value written with uppercase letters also matches its lowercase spelling, which Next does not. A cookie condition without a value matches a non-empty value, and its `missing` form uses the first cookie with that name.
+
+  The exported `transformConditions` now returns anchored keys and throws when two conditions in one call land on the same key. Use `transformConditionEntries` for several conditions. A header repeated across lines is matched one line at a time by the router while Next matches the joined value, so a `missing` header condition can skip middleware where Next would run it.
+
+- Fix request headers that middleware overwrites or deletes. An overwritten header reached the origin with both the client's value and the middleware's, and a deleted header was never removed. Overwrites now replace the value, and deletes remove it. Response headers that middleware sets now replace the origin's value instead of being added next to it. Headers the router owns are never edited. The local hosting emulator understands the `set` directive.
+- Updated dependencies
+  - @aws-amplifygen3/deployment-manifest@0.1.6
+
+## 0.1.18
+
+### Patch Changes
+
+- When the build fails, the command prints `Build failed: <message>` and no longer appends the adapter's stack trace, which pushed the framework's own error out of the failure summary. Pass `--verbose` or set `AMPLIFY_ADAPTER_DEBUG=1` to see the stack.
+- The file tracer bundled into the build step is updated to `@vercel/nft` 1.x, which drops the vulnerable `glob` and `minimatch` versions it carried.
+- Fix deployment failures for apps with `[...slug]` or `[[...slug]]` pages. `path-to-regexp` 8.4 compiles a wildcard to `([^]+)`. Page route regexes now use `[\s\S]`.
+
 ## 0.1.17
 
 ### Patch Changes
