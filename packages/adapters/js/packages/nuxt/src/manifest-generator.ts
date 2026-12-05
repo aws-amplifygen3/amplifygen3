@@ -4,9 +4,10 @@ import type {
   ManagedCompute,
   ImageSettings,
 } from "@aws-amplifygen3/deployment-manifest";
+import { assertValidRegex } from "@aws-amplifygen3/deployment-manifest/regex";
 import type { NuxtBuildInfo } from "./types.js";
 import { RouteRuleParser } from "./route-rule-parser.js";
-import { globToRegex } from "./glob-to-regex.js";
+import { globToRegex, routePatternToRegex } from "./glob-to-regex.js";
 import { prependBaseURL } from "./fs-utils.js";
 
 const COMPUTE_NAME = "default";
@@ -29,6 +30,7 @@ export class ManifestGenerator {
 
   generate(): HostingManifest {
     const routes = this.generateRoutes();
+    for (const route of routes) assertValidRegex(route.source);
     const compute = this.generateCompute();
     const imageSettings = this.generateImageSettings();
 
@@ -67,7 +69,7 @@ export class ManifestGenerator {
       for (const route of this.buildInfo.serverRoutes ?? []) {
         if (route === "/**" || route === "/") continue;
         routes.push({
-          source: globToRegex(prependBaseURL(route, baseURL)),
+          source: routePatternToRegex(route, baseURL),
           target: { kind: "compute", computeName: COMPUTE_NAME },
           fallback: { kind: "compute", computeName: COMPUTE_NAME },
         });
@@ -78,7 +80,26 @@ export class ManifestGenerator {
     if (hasSSR) {
       const parser = new RouteRuleParser(baseURL, COMPUTE_NAME);
       const ruleRoutes = parser.parseAll(nitroConfig.routeRules);
-      routes.push(...ruleRoutes);
+      const prerenderedRoutes = this.servePrerenderedPathsStatically(
+        ruleRoutes,
+        baseURL,
+      );
+      for (const route of prerenderedRoutes) {
+        // Nitro expands wildcard destinations using the request path and query.
+        // Defer after static optimization so prerendered files cannot shadow
+        // these redirects, which must go directly to the compute.
+        if (
+          route.target?.kind === "redirect" &&
+          route.target.targetUri.endsWith("/**")
+        ) {
+          routes.push({
+            ...route,
+            target: { kind: "compute", computeName: COMPUTE_NAME },
+          });
+        } else {
+          routes.push(route);
+        }
+      }
     }
 
     // 4. Prerendered page routes (excluding error pages handled separately)
@@ -219,6 +240,88 @@ export class ManifestGenerator {
         kind: "compute",
         computeName: COMPUTE_NAME,
       },
+    };
+  }
+
+  /**
+   * A route rule that targets the compute (`isr`, `swr`, `cors`) can match a
+   * path the prerenderer wrote to the static output, for example a page the
+   * crawler reached. The server bundle does not serve prerendered files, so
+   * such a request would fail at the compute instead of returning the page.
+   *
+   * For every prerendered path a compute-first rule matches, an exact static
+   * route carrying the rule's headers is emitted ahead of the rule. The file
+   * is served statically with the same cache-control or CORS headers, and
+   * paths under the rule that have no file still reach the compute.
+   */
+  private servePrerenderedPathsStatically(
+    ruleRoutes: RouteConfiguration[],
+    baseURL: string,
+  ): RouteConfiguration[] {
+    const prerendered = (this.buildInfo.prerenderedPaths ?? []).map((p) =>
+      prependBaseURL(p, baseURL),
+    );
+    if (prerendered.length === 0) return ruleRoutes;
+
+    const claimed = new Set<string>();
+    const routes: RouteConfiguration[] = [];
+    for (const rule of ruleRoutes) {
+      let shadowed = false;
+      if (rule.target?.kind === "compute") {
+        const matcher = new RegExp(rule.source);
+        for (const requestPath of prerendered) {
+          if (claimed.has(requestPath) || !matcher.test(requestPath)) continue;
+          claimed.add(requestPath);
+          const barePath = requestPath.replace(/\/$/, "");
+          // Nitro serves public assets with either trailing-slash spelling.
+          // Keep both static when the rule would otherwise send them to compute.
+          const allowTrailingSlash =
+            barePath !== "" &&
+            matcher.test(barePath) &&
+            matcher.test(`${barePath}/`);
+          const fileRoute = this.prerenderedFileRoute(
+            requestPath,
+            rule,
+            allowTrailingSlash,
+          );
+          if (allowTrailingSlash) {
+            claimed.add(barePath);
+            claimed.add(`${barePath}/`);
+          }
+          routes.push(fileRoute);
+          // An exact rule for a prerendered path is fully replaced by its
+          // file route; keeping it would add a route no request can reach.
+          if (fileRoute.source === rule.source) shadowed = true;
+        }
+      }
+      if (!shadowed) routes.push(rule);
+    }
+    return routes;
+  }
+
+  /**
+   * Static route for one prerendered file, with the headers of the rule it
+   * would otherwise have matched. The default prerender cache-control applies
+   * only when the rule does not set its own.
+   */
+  private prerenderedFileRoute(
+    requestPath: string,
+    rule: RouteConfiguration,
+    allowTrailingSlash: boolean,
+  ): RouteConfiguration {
+    const headers = rule.headers ? { ...rule.headers } : undefined;
+    const setsCacheControl = Object.keys(headers ?? {}).some(
+      (key) => key.toLowerCase() === "cache-control",
+    );
+    return {
+      source: allowTrailingSlash
+        ? `${globToRegex(requestPath.replace(/\/$/, "")).slice(0, -1)}/?$`
+        : globToRegex(requestPath),
+      target: setsCacheControl
+        ? { kind: "static" }
+        : { kind: "static", cacheControl: PRERENDER_CACHE_CONTROL },
+      ...(headers ? { headers } : {}),
+      fallback: rule.fallback,
     };
   }
 

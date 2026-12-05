@@ -1,6 +1,6 @@
 {
   "name": "@aws-amplifygen3/backend-client-js",
-  "version": "0.0.0-automated",
+  "version": "1.0.0",
   "description": "Isomorphic JavaScript/TypeScript client SDK for the backend",
   "keywords": [
     "backend",
@@ -69,7 +69,8 @@
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",
     "test:node:playwright": "cd test/integration/node-browser && npm install && cp ../../../dist/umd/amplifygen3.js . && npm run test",
-    "test:types": "tsd --files test/types/index.test-d.ts && tsd --typings dist/cors.d.cts --files test/types/cors.test-d.ts && jsr publish --dry-run --allow-dirty",
+    "test:types": "pnpm run test:tsd && jsr publish --dry-run --allow-dirty",
+    "test:tsd": "tsd --files test/types/index.test-d.ts && tsd --typings dist/cors.d.cts --files test/types/cors.test-d.ts",
     "test:exports": "attw --pack . --ignore-rules no-resolution",
     "test:esm": "node test/module-resolution.test.mjs && node test/module-resolution-cors.test.mjs",
     "test:cjs": "node test/module-resolution.test.cjs && node test/module-resolution-cors.test.cjs",

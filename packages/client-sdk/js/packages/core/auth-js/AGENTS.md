@@ -12,7 +12,7 @@ There is no access/refresh token pair and no refresh grant. In a browser whose b
 
 - `BackendAuthClient` (`src/BackendAuthClient.ts`) — the Supabase-shaped surface (`signInWithPassword`, `getSession`, `onAuthStateChange`, the `Session`/`User` projection). Session-lifecycle calls use upstream's named actions (`signIn.email`, `signUp.email`, `getSession`, `signOut`, `token`, `jwks`); the account and plugin routes go through upstream's `$fetch`.
 - `createAuthClient` (`src/client/`) — the better-auth-idiom surface over the same underlying client.
-- `ReactiveAuth` (`src/core/`) — the SDK's own session store, which the React `useSession` hook and the Supabase-compat skeleton share.
+- `ReactiveAuth` (`src/core/`) — the SDK's own session store, which the better-auth-idiom client and the React `useSession` hook share.
 
 The one thing that is still hand-written rather than delegated is the SigV4-signed `/server` admin path (`src/server/`, `src/lib/signed-transport.ts`): those routes are authorized as `service_role` by the SigV4 signature rather than a BetterAuth session cookie, so the better-auth client cannot issue them.
 
@@ -57,7 +57,7 @@ That is not hypothetical. A `supabase-js`-compatible adapter backed by the real 
 - an early return that dropped a sibling field in a combined `updateUser({ email, data })`
 - `redirect_to` read from the body when supabase-js puts it on the query string
 
-Each fix was correct and tested, and there was no reason to think the next round would be empty. The lesson recorded for whoever considers another adapter: **the seam exists so a second idiom CAN be added without disturbing the first, but adding one is a standing maintenance obligation, not a one-time mapping.** Weigh it against pointing callers at the better-auth surface, which is what the backend actually serves. (`src/compat/supabase.ts` remains as an unimplemented skeleton fixing the eventual shape; it predates this and claims nothing.)
+Each fix was correct and tested, and there was no reason to think the next round would be empty. The lesson recorded for whoever considers another adapter: **the seam exists so a second idiom CAN be added without disturbing the first, but adding one is a standing maintenance obligation, not a one-time mapping.** Weigh it against pointing callers at the better-auth surface, which is what the backend actually serves.
 
 `createAuthClient` has ONE signature with a conditional return, not overloads: `TAdapterApi` defaults to `never`, so no adapter yields `AuthClientApi` and an adapter yields its own API. Overloads could not do this -- the adapter overload had to make `adapter` required to win resolution, which an options *variable* (where `adapter` is optional) then failed to satisfy, silently falling through and mis-typing the result. Consequence to know: options typed as a bare `ClientOptions` carrying an adapter yield `unknown`, forcing an annotation rather than a confidently wrong type -- type the variable `ClientOptions<TheAdapterApi>`, or pass `<never>` to ask for the default surface explicitly (the React wrapper does).
 

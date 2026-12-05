@@ -1015,14 +1015,15 @@ describe('a signed client whose backendUrl has a path is not sent', () => {
     expect(sent.filter((u) => u.includes('/rest/'))).toEqual([])
   })
 
-  test("the error names the origin the publishable key's aud names", async () => {
+  test("the error does not name the host in the publishable key's aud", async () => {
     const { sent, fetch } = backendFetch()
     const client = createClient(PROXY_URL, KEY_WITH_AUD, {
       awsCredentialsProvider: awsProvider,
       global: { fetch },
     })
     const { error } = await client.from('widgets').select()
-    expect(error?.message).toContain(`(the publishable key was minted for ${BRANCH_URL})`)
+    expect(error?.message).toMatch(/Invalid backendUrl for a SigV4-signed request/)
+    expect(error?.message).not.toContain(BRANCH_URL)
     expect(sent).toEqual([])
   })
 

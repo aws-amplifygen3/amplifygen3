@@ -157,8 +157,8 @@ describe('backendPath', () => {
 })
 
 describe('signedBaseUrlRefusal', () => {
-  const refusal = (url: string, rootPath: '' | '/auth', keyAudience?: string) =>
-    signedBaseUrlRefusal(new URL(url), { rootPath, label: 'baseUrl', keyAudience })
+  const refusal = (url: string, rootPath: '' | '/auth') =>
+    signedBaseUrlRefusal(new URL(url), { rootPath, label: 'baseUrl' })
 
   it('accepts the backend root, with or without one trailing slash', () => {
     for (const url of ['https://b.example.com', 'https://b.example.com/']) {
@@ -195,13 +195,6 @@ describe('signedBaseUrlRefusal', () => {
   it('refuses a repeated slash: the backend routes the path as sent', () => {
     expect(refusal('https://b.example.com//', '')).toContain('has the path //;')
     expect(refusal('https://b.example.com//auth', '/auth')).toContain('has the path //auth;')
-  })
-
-  it("names the origin the caller's publishable key was minted for", () => {
-    expect(refusal('https://app.example.com/p', '', 'https://b.example.com')).toContain(
-      "use the backend's own endpoint URL (the publishable key was minted for " +
-        'https://b.example.com).'
-    )
   })
 
   it('never repeats userinfo or a query from the URL', () => {

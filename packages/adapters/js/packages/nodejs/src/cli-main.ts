@@ -7,6 +7,7 @@ import { AmplifyBuildConfigError } from "./build/guards.js";
 import { ProjectBuildError } from "./build/run-project-build.js";
 import { WorkloadConfigurationError } from "./classify.js";
 import { AmplifyConfigError } from "./config/amplify-config.js";
+import { TraceParseError } from "./dependency-trace.js";
 import { PackageScopeError } from "./infer-entrypoint.js";
 import { RoutePrefixError } from "./routes/static-with-api.js";
 import { StaticAssetsError } from "./static-assets.js";
@@ -185,6 +186,7 @@ const EXPECTED_CUSTOMER_ERROR_TYPES = [
   RoutePrefixError,
   WorkloadConfigurationError,
   StaticAssetsError,
+  TraceParseError,
 ] as const;
 
 function renderFailure(error: unknown, verbose: boolean): string {

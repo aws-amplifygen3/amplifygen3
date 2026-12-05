@@ -598,6 +598,21 @@ describe('createServerAdmin', () => {
     expect(String((fetchImpl.mock.calls[0] as FetchCall)[0])).toBe(`${AUTH_URL}/admin/remove-user`)
   })
 
+  test('deleteUser refused because rows still reference the user returns the 409 with its code', async () => {
+    const message =
+      'The user was not deleted: rows in public.notes still reference it (foreign key notes_owner_id_fkey). ' +
+      'Delete or reassign those rows, or declare the foreign key with on delete cascade or on delete set null, ' +
+      'then delete the user again.'
+    const fetchImpl = mockAdmin({
+      '/admin/remove-user': () => jsonResponse({ code: 'USER_HAS_DEPENDENT_ROWS', error: message }, 409),
+    })
+    const { data, error } = await make(fetchImpl).deleteUser({ userId: 'u1' })
+    expect(data.success).toBe(false)
+    expect(error?.status).toBe(409)
+    expect(error?.code).toBe('USER_HAS_DEPENDENT_ROWS')
+    expect(error?.message).toBe(message)
+  })
+
   test('setUserPassword posts userId + newPassword to /admin/set-user-password', async () => {
     const fetchImpl = mockAdmin({
       '/admin/set-user-password': () => jsonResponse({ success: true }),

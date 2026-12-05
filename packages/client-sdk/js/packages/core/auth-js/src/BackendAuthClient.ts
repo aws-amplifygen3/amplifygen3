@@ -42,6 +42,7 @@ import { type SetSessionProbe } from './lib/token-mode'
 import { setSessionProbe } from './lib/token-mode'
 import { stateCookieLines } from './lib/token-mode'
 import { type StorageLike } from './lib/token-mode'
+import { survivesLoad } from './lib/token-mode'
 import { tokenModeFetch } from './lib/token-mode'
 import type { AuthChangeEvent } from './lib/types'
 import type { AuthMethods } from './lib/types'
@@ -333,8 +334,15 @@ export default class BackendAuthClient {
    * the app's tabs and kept across the navigation, whatever `sessionStore` is.
    */
   private pkceStore: StorageLike = new MemoryStorage()
-  /** Whether the jar outlives a page load (false for `memory`, or a Web Storage that fell back to it). */
-  private jarSurvivesLoad = false
+  /** The token-mode jar's store; null in cookie mode. */
+  private jarStore: StorageLike | null = null
+  /**
+   * Whether the jar outlives a page load (false for `memory`, a Web Storage that fell back to it,
+   * or a custom store that switched to memory mid-page). Read at use time for that last case.
+   */
+  private get jarSurvivesLoad(): boolean {
+    return this.jarStore !== null && survivesLoad(this.jarStore)
+  }
 
   /**
    * The upstream better-auth client every request goes through. This SDK does not
@@ -399,7 +407,7 @@ export default class BackendAuthClient {
     let transport = options.fetch
     if (tokenMode) {
       const jarStore = resolveStorage(options.sessionStore)
-      this.jarSurvivesLoad = !(jarStore instanceof MemoryStorage)
+      this.jarStore = jarStore
       this.sessionJar = new SessionJar(jarStore, `${this.storageKey}:session`)
       this.pkceStore = resolveStorage('localStorage')
       const base = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
@@ -2424,11 +2432,16 @@ export default class BackendAuthClient {
       // A jar that does not outlive a load would lose the session the exchange brings, so it shows
       // the page now instead of loading it after: the reads the exchange releases and its
       // SIGNED_IN listeners then see that page (`showWithoutLoad`).
-      if (goesOn && !this.jarSurvivesLoad) showWithoutLoad(back)
+      const shown = goesOn && !this.jarSurvivesLoad
+      if (shown) showWithoutLoad(back)
       const { error } = await this._exchangeCode(code, cached)
       // The page stays signed out; the app sees that from getSession like any signed-out load.
       if (error) console.warn('@aws-amplifygen3/auth-js: the sign-in code on this page was not redeemed', error)
-      if (goesOn && this.jarSurvivesLoad) navigate(back.href)
+      // Asked again: a custom store can switch to memory during the exchange.
+      if (goesOn && !shown) {
+        if (this.jarSurvivesLoad) navigate(back.href)
+        else showWithoutLoad(back)
+      }
     } catch (e) {
       console.warn('@aws-amplifygen3/auth-js: the sign-in code on this page was not redeemed', e)
     } finally {

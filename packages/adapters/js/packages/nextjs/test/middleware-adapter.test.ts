@@ -179,19 +179,13 @@ describe("cookie propagation", () => {
     expect(res.headers.get("x-amplify-middleware-result")).toBe(
       "modifiedRequest",
     );
-    // Set semantics: remove any prior value, then append the new one.
     expect(
       res.headers.get(
-        "x-amplify-middleware-req-0-header-remove-x-middleware-set-cookie",
-      ),
-    ).toBe("");
-    expect(
-      res.headers.get(
-        "x-amplify-middleware-req-1-header-append-x-middleware-set-cookie",
+        "x-amplify-middleware-req-0-header-set-x-middleware-set-cookie",
       ),
     ).toBe("sessionCartId=cart-1; Path=/");
     expect(
-      res.headers.get("x-amplify-middleware-res-2-header-append-Set-Cookie"),
+      res.headers.get("x-amplify-middleware-res-1-header-append-Set-Cookie"),
     ).toBe("sessionCartId=cart-1; Path=/");
   });
 });
@@ -212,7 +206,7 @@ describe("request header overrides", () => {
     return new Response(null, { status: 200, headers });
   }
 
-  it("emits only the headers the middleware changed, as remove+append", async () => {
+  it("emits only the headers the middleware changed, as set", async () => {
     const handler = createHandler(
       () =>
         overrideResponse({
@@ -231,13 +225,10 @@ describe("request header overrides", () => {
     const ops = [...res.headers.keys()].filter((k) =>
       k.startsWith("x-amplify-middleware-req-"),
     );
-    expect(ops).toEqual([
-      "x-amplify-middleware-req-0-header-remove-x-lab",
-      "x-amplify-middleware-req-1-header-append-x-lab",
-    ]);
-    expect(
-      res.headers.get("x-amplify-middleware-req-1-header-append-x-lab"),
-    ).toBe("added");
+    expect(ops).toEqual(["x-amplify-middleware-req-0-header-set-x-lab"]);
+    expect(res.headers.get("x-amplify-middleware-req-0-header-set-x-lab")).toBe(
+      "added",
+    );
   });
 
   it("returns unmodifiedRequest when the override changes nothing", async () => {
@@ -266,8 +257,109 @@ describe("request header overrides", () => {
       }),
     );
     expect(
-      res.headers.get("x-amplify-middleware-req-0-header-remove-x-drop-me"),
+      res.headers.get("x-amplify-middleware-req-1-header-remove-x-drop-me"),
     ).toBe("");
+  });
+
+  it.each([
+    {
+      name: "overwrites an existing header with set, not append",
+      incoming: { "x-overwrite": "from-client" },
+      override: { "x-overwrite": "from-mw" },
+      expected: {
+        "x-amplify-middleware-req-0-header-set-x-overwrite": "from-mw",
+      },
+    },
+    {
+      name: "sets a new header",
+      incoming: {},
+      override: { "x-new": "v" },
+      expected: { "x-amplify-middleware-req-0-header-set-x-new": "v" },
+    },
+    {
+      name: "deletes a header with set-to-empty then remove",
+      incoming: { accept: "*/*", "x-delete-me": "bye" },
+      override: { accept: "*/*" },
+      expected: {
+        "x-amplify-middleware-req-0-header-set-x-delete-me": "",
+        "x-amplify-middleware-req-1-header-remove-x-delete-me": "",
+      },
+    },
+    {
+      name: "deletes a comma-joined header the same way",
+      incoming: { accept: "*/*", "x-multi": "a, b" },
+      override: { accept: "*/*" },
+      expected: {
+        "x-amplify-middleware-req-0-header-set-x-multi": "",
+        "x-amplify-middleware-req-1-header-remove-x-multi": "",
+      },
+    },
+    {
+      name: "deletes a cookie header the same way",
+      incoming: { accept: "*/*", cookie: "a=1; b=2" },
+      override: { accept: "*/*" },
+      expected: {
+        "x-amplify-middleware-req-0-header-set-cookie": "",
+        "x-amplify-middleware-req-1-header-remove-cookie": "",
+      },
+    },
+    {
+      name: "drops an override of a router-owned header",
+      incoming: { accept: "*/*" },
+      override: { accept: "*/*", "x-amplify-foo": "1" },
+      expected: {},
+    },
+    {
+      name: "emits nothing for unchanged headers such as user-agent",
+      incoming: { "user-agent": "curl/8", "x-keep": "1" },
+      override: { "user-agent": "curl/8", "x-keep": "1", "x-overwrite": "n" },
+      expected: { "x-amplify-middleware-req-0-header-set-x-overwrite": "n" },
+    },
+    {
+      name: "leaves platform-owned names alone",
+      incoming: {
+        accept: "*/*",
+        "x-amplify-foo": "1",
+        "x-forwarded-for": "1",
+        "content-encoding": "gzip",
+        "x-deployment-id": "d",
+        "x-project-id": "p",
+      },
+      override: { accept: "*/*" },
+      expected: {},
+    },
+  ])("$name", async ({ incoming, override, expected }) => {
+    const handler = createHandler(() => overrideResponse(override), {
+      contract: "web",
+    });
+    const res = await handler(
+      new Request("https://example.com/page", { headers: incoming }),
+    );
+    const ops = Object.fromEntries(
+      [...res.headers.entries()].filter(([k]) =>
+        k.startsWith("x-amplify-middleware-req-"),
+      ),
+    );
+    expect(ops).toEqual(expected);
+  });
+
+  it("emits nothing for a listed header that has no value and was never sent", async () => {
+    const handler = createHandler(
+      () =>
+        new Response(null, {
+          status: 200,
+          headers: {
+            "x-middleware-next": "1",
+            "x-middleware-override-headers": "x-ghost",
+          },
+        }),
+      { contract: "web" },
+    );
+    const res = await handler(new Request("https://example.com/page"));
+    const ops = [...res.headers.keys()].filter((k) =>
+      k.startsWith("x-amplify-middleware-req-"),
+    );
+    expect(ops).toEqual([]);
   });
 
   it("applies the same diff on a rewrite", async () => {
@@ -282,9 +374,9 @@ describe("request header overrides", () => {
     );
     const res = await handler(new Request("https://example.com/page"));
     expect(res.headers.get("x-amplify-middleware-req-uri")).toBe("/target");
-    expect(
-      res.headers.get("x-amplify-middleware-req-1-header-append-x-lab"),
-    ).toBe("v");
+    expect(res.headers.get("x-amplify-middleware-req-0-header-set-x-lab")).toBe(
+      "v",
+    );
     expect([...res.headers.keys()].some((k) => k.endsWith("-host"))).toBe(
       false,
     );
@@ -428,8 +520,7 @@ describe("response headers set by middleware", () => {
     const ops = await responseOps(new Headers({ "x-request-url": "/page" }));
 
     expect(ops).toEqual([
-      ["x-amplify-middleware-res-0-header-remove-x-request-url", ""],
-      ["x-amplify-middleware-res-1-header-append-x-request-url", "/page"],
+      ["x-amplify-middleware-res-0-header-set-x-request-url", "/page"],
     ]);
   });
 

@@ -197,3 +197,48 @@ export function assertOutputDirectorySafe(
     }
   }
 }
+
+/** Extensions Node.js loads as TypeScript. `@vercel/nft` parses none of them. */
+const TYPESCRIPT_EXTENSIONS: ReadonlySet<string> = new Set([
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+]);
+
+/**
+ * Rejects a TypeScript entrypoint while dependency tracing is on.
+ *
+ * nft parses JavaScript only. A file it cannot parse is still packaged, but
+ * its imports are not followed, so every module that file loads is missing
+ * from the artifact. nft reports that as a warning about unresolved
+ * references, `traceIncludeSet` relays it under a note about runtime-built
+ * paths, and the build exits 0: the deploy succeeds and the compute fails at
+ * cold start. Rejecting here, before the customer's build runs, names the fix
+ * instead.
+ *
+ * Only the entrypoint's extension is judged: it is the one file whose language
+ * is known before the project build runs, and a compiled server leaves a
+ * JavaScript file to point at. Skipped under `--no-trace` (`trace === false`):
+ * the whole project is copied then, so nothing is missing, and whether the
+ * runtime loads TypeScript is the project's own concern.
+ */
+export function assertEntrypointTraceable(
+  server: NormalizedServer,
+  trace: boolean | undefined,
+): void {
+  if (trace === false) {
+    return;
+  }
+
+  const extension = path.extname(server.entrypoint).toLowerCase();
+  if (!TYPESCRIPT_EXTENSIONS.has(extension)) {
+    return;
+  }
+
+  throw new AmplifyBuildConfigError(
+    `Server "${server.computeName}" declares entrypoint "${server.entrypoint}", which is TypeScript. ` +
+      "Dependency tracing follows imports in JavaScript only, so the modules a TypeScript file imports would be missing from the artifact. " +
+      'Point the entrypoint at the JavaScript file your build produces (for example "dist/server.js"), or pass --no-trace to package the whole project.',
+  );
+}

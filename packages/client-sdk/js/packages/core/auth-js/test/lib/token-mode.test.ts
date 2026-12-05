@@ -21,6 +21,9 @@ import { SessionJar } from '../../src/lib/token-mode'
 import { SET_SESSION_HEADER } from '../../src/lib/token-mode'
 import { setSessionProbe } from '../../src/lib/token-mode'
 import { sha256 } from '../../src/lib/token-mode'
+import { type StorageLike } from '../../src/lib/token-mode'
+import { survivesLoad } from '../../src/lib/token-mode'
+import { SynchronousStore } from '../../src/lib/token-mode'
 import { tokenModeFetch } from '../../src/lib/token-mode'
 
 const NOW = Date.UTC(2026, 9, 27)
@@ -142,10 +145,93 @@ describe('resolveStorage', () => {
     vi.restoreAllMocks()
   })
 
-  test('returns a custom store as is, and memory on request', () => {
+  test('uses a custom synchronous store, and memory on request', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const custom = new MemoryStorage()
-    expect(resolveStorage(custom)).toBe(custom)
+    const store = resolveStorage(custom)
+    expect(store).toBeInstanceOf(SynchronousStore)
+    store.setItem('k', 'v')
+    expect(custom.getItem('k')).toBe('v')
+    expect(store.getItem('k')).toBe('v')
+    store.removeItem('k')
+    expect(custom.getItem('k')).toBeNull()
     expect(resolveStorage('memory')).toBeInstanceOf(MemoryStorage)
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  test('falls back to memory, warning once, for a custom store whose methods are async', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const items = new Map<string, string>()
+    const asyncStore = {
+      getItem: async (key: string) => items.get(key) ?? null,
+      setItem: async (key: string, value: string) => void items.set(key, value),
+      removeItem: async (key: string) => void items.delete(key),
+    } as unknown as StorageLike
+    const store = resolveStorage(asyncStore)
+    expect(store).toBeInstanceOf(MemoryStorage)
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0][0])).toMatch(/sessionStore\.getItem returned a Promise/)
+    expect(String(warn.mock.calls[0][0])).toMatch(/must be synchronous/)
+    // The session is kept, so the user is not silently signed out.
+    const jar = new SessionJar(store, 'k')
+    expect(jar.apply(JSON.stringify(['amplifygen3.session_token=t1.sig; Path=/']))).toBe(true)
+    expect(jar.sessionToken()).toBe('t1.sig')
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+
+  test('keeps a custom store whose setItem and removeItem are async, catching a rejection', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const items = new Map<string, string>()
+    const writeBehind = {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        items.set(key, value)
+        return Promise.reject(new Error('quota'))
+      },
+      removeItem: async (key: string) => void items.delete(key),
+    } as unknown as StorageLike
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    try {
+      const store = resolveStorage(writeBehind)
+      expect(store).toBeInstanceOf(SynchronousStore)
+      const jar = new SessionJar(store, 'k')
+      jar.apply(JSON.stringify(['amplifygen3.session_token=t1.sig; Path=/']))
+      jar.apply(JSON.stringify(['amplifygen3.session_token=t2.sig; Path=/']))
+      expect((store as SynchronousStore).inMemory).toBe(false)
+      expect(survivesLoad(store)).toBe(true)
+      // The write reached the app's store, and the jar reads it back from there.
+      expect(items.get('k')).toContain('t2.sig')
+      expect(jar.sessionToken()).toBe('t2.sig')
+      jar.clear()
+      expect(items.has('k')).toBe(false)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(unhandled).not.toHaveBeenCalled()
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(String(warn.mock.calls[0][0])).toMatch(/sessionStore\.setItem rejected/)
+    } finally {
+      process.off('unhandledRejection', unhandled)
+    }
+  })
+
+  test('switches to memory mid-page when getItem turns async, and then no longer survives a load', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let reads = 0
+    const lateAsync = {
+      getItem: () => (reads++ === 0 ? null : Promise.resolve(null)),
+      setItem: () => {},
+      removeItem: () => {},
+    } as unknown as StorageLike
+    const store = resolveStorage(lateAsync)
+    expect(store).toBeInstanceOf(SynchronousStore)
+    expect(survivesLoad(store)).toBe(true)
+    const jar = new SessionJar(store, 'k')
+    jar.apply(JSON.stringify(['amplifygen3.session_token=t1.sig; Path=/']))
+    expect((store as SynchronousStore).inMemory).toBe(true)
+    expect(survivesLoad(store)).toBe(false)
+    expect(jar.sessionToken()).toBe('t1.sig')
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(survivesLoad(new MemoryStorage())).toBe(false)
   })
 
   test('returns a working Web Storage', () => {

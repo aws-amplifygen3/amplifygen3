@@ -15,12 +15,18 @@
  *    binary relative to its JS entry; @opennextjs/aws stays external because it
  *    loads patch files relative to its own __dirname.
  * 2. Copy each entry's runtime templates into runtime/ beside it.
- * 3. Recursively copy the external packages and every dependency, with their
- *    transitive deps, into dist/bundle/node_modules/ — except packages with
- *    platform-specific native binaries (esbuild, @esbuild/*, @ast-grep/*).
- *    Those are declared dependencies, so the consumer's install provides a
- *    JS-and-binary pair that matches its own platform; a vendored copy would
- *    match only the platform that built this package.
+ * 3. Recursively copy the external packages and the packages named in
+ *    package.json `amplifyVendoredDependencies`, with their transitive deps,
+ *    into dist/bundle/node_modules/ — except packages with platform-specific
+ *    native binaries (esbuild, @esbuild/*, @ast-grep/*). Those are the only
+ *    `dependencies`, so the consumer's install provides a JS-and-binary pair
+ *    that matches its own platform; a vendored copy would match only the
+ *    platform that built this package.
+ *
+ *    The vendored packages are devDependencies, not dependencies: a package
+ *    listed in both places is installed again at the consumer's top level,
+ *    where npm also installs its required peers. For @opennextjs/aws that is
+ *    a second Next.js, which the bundle never loads.
  */
 
 import esbuild from "esbuild";
@@ -67,6 +73,7 @@ const NATIVE_RUNTIME_FILES = [
   "proxy-entrypoint.ts",
   "middleware-proxy-entrypoint.ts",
   "middleware-adapter.ts",
+  "i18n-middleware.ts",
   "middleware-http-server.ts",
   "amplify-cache-handler.cjs",
 ];
@@ -167,10 +174,20 @@ const adapterPackageJson = readPackageJson(packageDir);
 if (!adapterPackageJson) {
   throw new Error(`Could not read package.json at ${packageDir}`);
 }
-const allPackagesToCopy = [
-  ...EXTERNAL_PACKAGES,
-  ...Object.keys(adapterPackageJson.dependencies ?? {}),
-];
+const vendoredPackages: string[] =
+  (adapterPackageJson as { amplifyVendoredDependencies?: string[] })
+    .amplifyVendoredDependencies ?? [];
+const installedByConsumer = Object.keys(
+  adapterPackageJson.dependencies ?? {},
+).filter((name) => !isPlatformBinaryPackage(name));
+if (installedByConsumer.length > 0) {
+  throw new Error(
+    `package.json dependencies must list only platform-binary packages; ` +
+      `vendor these instead (amplifyVendoredDependencies + devDependencies): ` +
+      installedByConsumer.join(", "),
+  );
+}
+const allPackagesToCopy = [...EXTERNAL_PACKAGES, ...vendoredPackages];
 copyPackageWithDeps(allPackagesToCopy, {
   searchRoots,
   destNodeModules: bundleNodeModules,

@@ -558,6 +558,9 @@ export interface ServerAdminOptions {
  * The server-only admin surface. Every call goes to `/auth/admin/*` as `service_role`, SigV4-signed
  * (with placeholder credentials against a local `aws amplifygen3 local run` backend). Results
  * follow the `{ data, error }` convention used across `@aws-amplifygen3/auth-js`.
+ *
+ * A method added here must also be added to `SERVER_ADMIN_METHODS` (`lib/admin-methods.ts`), which
+ * gives the browser client's throwing `admin` stub the same names; a test fails until it is.
  */
 export interface ServerAdmin {
   /** Creates a user. `POST /auth/admin/create-user`. */
@@ -595,6 +598,9 @@ export interface ServerAdmin {
   /**
    * Updates a user's profile fields. `POST /auth/admin/update-user`.
    *
+   * A new `email` is stored lowercased and unverified (`emailVerified: false`) unless `data` also
+   * sets `emailVerified`; re-sending the stored address leaves it as it is.
+   *
    * The ban fields (`banned`, `banReason`, `banExpires`) are refused with a 400 `error`: use
    * {@link banUser} and {@link unbanUser}, which also sign the user out.
    */
@@ -602,7 +608,14 @@ export interface ServerAdmin {
     userId: string
     data: Record<string, unknown>
   }): Promise<{ data: { user: AdminUser | null }; error: AuthError | null }>
-  /** Deletes a user. `POST /auth/admin/remove-user`. */
+  /**
+   * Deletes a user, with their sessions and sign-in accounts. `POST /auth/admin/remove-user`.
+   *
+   * When one of your tables still references the user through a foreign key with no ON DELETE
+   * action, the backend deletes nothing and returns `error` with status `409` and code
+   * `USER_HAS_DEPENDENT_ROWS`, naming the table. Delete or reassign those rows, or declare the
+   * foreign key with `on delete cascade` or `on delete set null`, then delete the user again.
+   */
   deleteUser(params: {
     userId: string
   }): Promise<{ data: { success: boolean }; error: AuthError | null }>
@@ -667,7 +680,9 @@ export interface ServerAdmin {
    * Every sign-in the user tries afterwards (password, emailed link or code, OAuth) is refused
    * with `403` code `BANNED_USER`, and the ban also signs them out: all of their sessions end and
    * their OAuth-provider tokens are revoked, long-lived `offline_access` refresh tokens included.
-   * A JWT they already hold stays valid until it expires, as after {@link revokeUserSessions}.
+   * A JWT they already hold stops working once its session is gone: a deployed backend refuses it
+   * within 30 seconds, as after {@link revokeUserSessions}; the local backend accepts it until it
+   * expires.
    *
    * A ban has no expiry. `reason` is an operator note, stored as `banReason` (null when omitted)
    * and returned by the admin reads; the user never sees it. They see the auth server's fixed
@@ -794,10 +809,13 @@ export function createServerAdmin(options: ServerAdminOptions): ServerAdmin {
         (typeof parsed === 'string' && parsed
           ? parsed
           : `admin request failed (${response.status})`)
+      // The auth server's admin routes answer a caller-actionable refusal with a `code`, such as
+      // remove-user's 409 `USER_HAS_DEPENDENT_ROWS`; pass it through so callers can branch on it.
+      const code = (parsed as { code?: unknown } | null)?.code
       throw new AuthError(
         message,
         response.status,
-        undefined,
+        typeof code === 'string' && code ? code : undefined,
         undefined,
         response.headers.get('x-request-id') || undefined
       )

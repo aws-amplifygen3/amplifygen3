@@ -9,14 +9,13 @@
  *   1. Stage dist/ (minus sourcemaps and tsbuildinfo), LICENSE, the root
  *      NOTICE (attributions for code bundled into dist/), and a generated README (the in-repo ones document the internal packages).
  *   2. Drop the `sourceMappingURL` comments in dist/ that point at the stripped
- *      maps. Then fail on ANY internal reference (assertNoInternalRefs): an
- *      internal npm scope would break `npm install` or an import at runtime,
- *      and an internal host or name must not reach the public registry.
- *   3. Write a package.json with workspace dependencies pinned
- *      to the siblings' packed versions, and a content-hashed
- *      `0.0.0-h<8 hex>` version. A sibling's content change therefore changes
- *      every dependent's version too.
- *   4. `npm pack` it.
+ *      maps.
+ *   3. Write a package.json carrying the workspace package's own version, with
+ *      workspace dependencies pinned to the siblings' packed versions.
+ *   4. Fail on ANY internal reference (assertNoInternalRefs): an internal npm
+ *      scope would break `npm install` or an import at runtime, and an internal
+ *      host or name must not reach the public registry.
+ *   5. `npm pack` it.
  * Then writes manifest.json listing every tarball with its sha256.
  */
 const { execFileSync } = require('child_process')
@@ -68,7 +67,6 @@ const KEPT_FIELDS = [
 
 const DROPPED_SUFFIXES = ['.map', '.tsbuildinfo']
 const REWRITTEN_SUFFIXES = ['.js', '.cjs', '.mjs', '.d.ts', '.d.cts', '.d.mts']
-const PLACEHOLDER_VERSION = '0.0.0-h00000000'
 
 function walkFiles(dir) {
   const out = []
@@ -118,19 +116,6 @@ function assertNoInternalRefs(stageDir, name) {
         found.join('\n')
     )
   }
-}
-
-/** 8-hex sha256 over every staged file's relative path and bytes. The version
- *  in package.json is the fixed placeholder while this runs. */
-function hashTree(stageDir) {
-  const h = crypto.createHash('sha256')
-  for (const file of walkFiles(stageDir)) {
-    h.update(path.relative(stageDir, file).split(path.sep).join('/'))
-    h.update('\0')
-    h.update(fs.readFileSync(file))
-    h.update('\0')
-  }
-  return h.digest('hex').slice(0, 8)
 }
 
 function buildPackageJson(src, spec, version, packedVersions) {
@@ -240,10 +225,10 @@ function main() {
           path.join(stageDir, 'package.json'),
           JSON.stringify(buildPackageJson(pkg, spec, version, packedVersions), null, 2) + '\n'
         )
-      writePkg(PLACEHOLDER_VERSION)
-      assertNoInternalRefs(stageDir, pkg.name)
-      const version = `0.0.0-h${hashTree(stageDir)}`
+      const version = pkg.version
+      if (!version) throw new Error(`${spec.dir}/package.json has no version`)
       writePkg(version)
+      assertNoInternalRefs(stageDir, pkg.name)
 
       const file = npmPack(stageDir, tarballName(pkg.name, version))
       const sha256 = crypto

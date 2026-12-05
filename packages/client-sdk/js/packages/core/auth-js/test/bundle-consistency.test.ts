@@ -57,3 +57,16 @@ describe('better-auth bundling', () => {
     expect(installed).toBe(declared)
   })
 })
+
+describe('class syntax a bundler can keep', () => {
+  // `super(...)` inside an arrow function is what a down-levelled private class field becomes
+  // (`var _super = (...args) => (super(...args), ...)`). It is valid JavaScript, but Next.js
+  // 15.5 `next build --turbopack` rewrites the arrow into a plain function, where `super` is a
+  // syntax error, so the browser chunk fails to parse. tsdown.config.ts `target` keeps it out.
+  const SUPER_IN_ARROW = /=>\s*\(?\s*super\s*\(/
+
+  it.each(builtJs)('%s calls super() only directly in a constructor', (file) => {
+    const code = readFileSync(join(DIST, file), 'utf8')
+    expect(code).not.toMatch(SUPER_IN_ARROW)
+  })
+})

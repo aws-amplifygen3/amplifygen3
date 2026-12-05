@@ -45,8 +45,7 @@ export type { BearerClaims } from './lib/bearer'
  * Creates a new backend client.
  *
  * The second argument is the branch's publishable key (Amplify injects it as
- * `AMPLIFY_BACKEND_PUBLISHABLE_KEY`; `aws amplifygen3 backend publishable-key` creates one for a
- * deployed branch, and `aws amplifygen3 local run` prints the local one): a static, no-expiry
+ * `AMPLIFY_BACKEND_PUBLISHABLE_KEY`, and `aws amplifygen3 local run` prints the local one): a static, no-expiry
  * credential that is safe to
  * embed in frontend code and grants the `anon` role. For `service_role` access
  * (server-side only), call `createClient(backendUrl, { awsCredentialsProvider })` with no key: a
@@ -111,16 +110,16 @@ export type { BearerClaims } from './lib/bearer'
 export function createClient<
   Database = any,
   SchemaNameOrClientOptions extends
-    | (string & keyof Omit<Database, '__InternalSupabase'>)
-    | { PostgrestVersion: string } = 'public' extends keyof Omit<Database, '__InternalSupabase'>
+    | (string & keyof Omit<Database, '__InternalAmplify'>)
+    | { PostgrestVersion: string } = 'public' extends keyof Omit<Database, '__InternalAmplify'>
     ? 'public'
-    : string & keyof Omit<Database, '__InternalSupabase'>,
-  SchemaName extends string & keyof Omit<Database, '__InternalSupabase'> =
-    SchemaNameOrClientOptions extends string & keyof Omit<Database, '__InternalSupabase'>
+    : string & keyof Omit<Database, '__InternalAmplify'>,
+  SchemaName extends string & keyof Omit<Database, '__InternalAmplify'> =
+    SchemaNameOrClientOptions extends string & keyof Omit<Database, '__InternalAmplify'>
       ? SchemaNameOrClientOptions
-      : 'public' extends keyof Omit<Database, '__InternalSupabase'>
+      : 'public' extends keyof Omit<Database, '__InternalAmplify'>
         ? 'public'
-        : string & keyof Omit<Omit<Database, '__InternalSupabase'>, '__InternalSupabase'>,
+        : string & keyof Omit<Omit<Database, '__InternalAmplify'>, '__InternalAmplify'>,
 >(
   backendUrl: string,
   publishableKey: string,
@@ -129,16 +128,16 @@ export function createClient<
 export function createClient<
   Database = any,
   SchemaNameOrClientOptions extends
-    | (string & keyof Omit<Database, '__InternalSupabase'>)
-    | { PostgrestVersion: string } = 'public' extends keyof Omit<Database, '__InternalSupabase'>
+    | (string & keyof Omit<Database, '__InternalAmplify'>)
+    | { PostgrestVersion: string } = 'public' extends keyof Omit<Database, '__InternalAmplify'>
     ? 'public'
-    : string & keyof Omit<Database, '__InternalSupabase'>,
-  SchemaName extends string & keyof Omit<Database, '__InternalSupabase'> =
-    SchemaNameOrClientOptions extends string & keyof Omit<Database, '__InternalSupabase'>
+    : string & keyof Omit<Database, '__InternalAmplify'>,
+  SchemaName extends string & keyof Omit<Database, '__InternalAmplify'> =
+    SchemaNameOrClientOptions extends string & keyof Omit<Database, '__InternalAmplify'>
       ? SchemaNameOrClientOptions
-      : 'public' extends keyof Omit<Database, '__InternalSupabase'>
+      : 'public' extends keyof Omit<Database, '__InternalAmplify'>
         ? 'public'
-        : string & keyof Omit<Omit<Database, '__InternalSupabase'>, '__InternalSupabase'>,
+        : string & keyof Omit<Omit<Database, '__InternalAmplify'>, '__InternalAmplify'>,
 >(
   backendUrl: string,
   options: ServiceClientOptions<SchemaName>
@@ -178,8 +177,7 @@ export function createClient(
  * the branch publishable key from `AMPLIFY_BACKEND_PUBLISHABLE_KEY`, the names Amplify injects for
  * an app with a backend. Otherwise identical to {@link createClient}.
  *
- * To get a key outside Amplify, `aws amplifygen3 backend publishable-key` creates one for a
- * deployed branch, and `aws amplifygen3 local run` prints the local one.
+ * For a local backend, `aws amplifygen3 local run` prints the key.
  * Without options it is for end-user requests: anonymous, or a signed-in user's once they sign
  * in. Privileged `service_role` access does not come from the environment; it SigV4-signs, via
  * `awsCredentialsProvider` or `createServerAdmin`. With `awsCredentialsProvider`, the key
@@ -204,16 +202,16 @@ export function createClient(
 export function createClientFromEnv<
   Database = any,
   SchemaNameOrClientOptions extends
-    | (string & keyof Omit<Database, '__InternalSupabase'>)
-    | { PostgrestVersion: string } = 'public' extends keyof Omit<Database, '__InternalSupabase'>
+    | (string & keyof Omit<Database, '__InternalAmplify'>)
+    | { PostgrestVersion: string } = 'public' extends keyof Omit<Database, '__InternalAmplify'>
     ? 'public'
-    : string & keyof Omit<Database, '__InternalSupabase'>,
-  SchemaName extends string & keyof Omit<Database, '__InternalSupabase'> =
-    SchemaNameOrClientOptions extends string & keyof Omit<Database, '__InternalSupabase'>
+    : string & keyof Omit<Database, '__InternalAmplify'>,
+  SchemaName extends string & keyof Omit<Database, '__InternalAmplify'> =
+    SchemaNameOrClientOptions extends string & keyof Omit<Database, '__InternalAmplify'>
       ? SchemaNameOrClientOptions
-      : 'public' extends keyof Omit<Database, '__InternalSupabase'>
+      : 'public' extends keyof Omit<Database, '__InternalAmplify'>
         ? 'public'
-        : string & keyof Omit<Omit<Database, '__InternalSupabase'>, '__InternalSupabase'>,
+        : string & keyof Omit<Omit<Database, '__InternalAmplify'>, '__InternalAmplify'>,
 >(
   options?: BackendClientOptions<SchemaName>
 ): BackendClient<Database, SchemaNameOrClientOptions, SchemaName>

@@ -1,6 +1,6 @@
 {
   "name": "@aws-amplifygen3/adapter-nextjs",
-  "version": "0.1.17",
+  "version": "1.1.0",
   "description": "Amplify hosting adapter and build command for Next.js (native deployment adapters API, with an OpenNext compatibility path for older Next.js versions)",
   "keywords": [
     "aws",
@@ -50,9 +50,6 @@
     "!**/*.test.*",
     "!dist/scripts/**"
   ],
-  "publishConfig": {
-    "access": "restricted"
-  },
   "scripts": {
     "clean": "rm -rf dist && rm -rf node_modules",
     "build": "tsc && node dist/scripts/esbuild-bundle.js",
@@ -63,13 +60,7 @@
   },
   "dependencies": {
     "@ast-grep/napi": "^0.40.5",
-    "@aws-amplifygen3/deployment-manifest": "^0.1.5",
-    "@aws-amplifygen3/nodejs-server-runtime": "^0.1.4",
-    "@opennextjs/aws": "^3.0.0",
-    "@vercel/nft": "^0.30.4",
-    "esbuild": "0.25.4",
-    "fs-extra": "^11.2.0",
-    "path-to-regexp": "~8.4.0"
+    "esbuild": "0.25.4"
   },
   "peerDependencies": {
     "next": ">=15.5.15 <16 || >=16.2.0"
@@ -79,9 +70,23 @@
       "optional": true
     }
   },
+  "amplifyVendoredDependencies": [
+    "@aws-amplifygen3/deployment-manifest",
+    "@aws-amplifygen3/nodejs-server-runtime",
+    "@opennextjs/aws",
+    "@vercel/nft",
+    "fs-extra",
+    "path-to-regexp"
+  ],
   "devDependencies": {
+    "@aws-amplifygen3/deployment-manifest": "^1.0.0",
+    "@aws-amplifygen3/nodejs-server-runtime": "^1.0.0",
+    "@opennextjs/aws": "^3.0.0",
     "@types/fs-extra": "^11.0.4",
     "@types/node": "^20.0.0",
+    "@vercel/nft": "^1.11.2",
+    "fs-extra": "^11.2.0",
+    "path-to-regexp": "~8.4.0",
     "typescript": "~5.4.5",
     "vitest": "^4.1.12"
   }

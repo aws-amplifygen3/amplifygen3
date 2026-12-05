@@ -17,4 +17,12 @@ describe("Nitro preset", () => {
       "node {{ output.serverDir }}/index.js",
     );
   });
+
+  it("registers the render error logger plugin from the runtime directory", () => {
+    const plugins: string[] = preset.plugins ?? [];
+    expect(plugins).toHaveLength(1);
+    expect(plugins[0].replace(/\\/g, "/")).toMatch(
+      /\/src\/runtime\/render-error-logger$/,
+    );
+  });
 });

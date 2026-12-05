@@ -1,7 +1,6 @@
 {
   "name": "@aws-amplifygen3/auth-js",
-  "version": "0.0.0-automated",
-  "private": false,
+  "version": "1.0.0",
   "description": "Backend authentication client (BetterAuth cookie session exchanged for a JWT)",
   "keywords": [
     "backend",
@@ -37,9 +36,6 @@
       ],
       "core": [
         "./dist/core.d.cts"
-      ],
-      "compat": [
-        "./dist/compat.d.cts"
       ]
     }
   },
@@ -102,16 +98,6 @@
       "require": {
         "types": "./dist/core.d.cts",
         "default": "./dist/core.cjs"
-      }
-    },
-    "./compat": {
-      "import": {
-        "types": "./dist/compat.d.mts",
-        "default": "./dist/compat.mjs"
-      },
-      "require": {
-        "types": "./dist/compat.d.cts",
-        "default": "./dist/compat.cjs"
       }
     },
     "./dist/*": "./dist/*",

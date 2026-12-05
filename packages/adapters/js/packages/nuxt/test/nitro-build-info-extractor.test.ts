@@ -1,8 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { NitroBuildInfoExtractor } from "../src/nitro-build-info-extractor.js";
 
-function createNitro(options: Record<string, unknown>) {
+function createNitro(
+  options: Record<string, unknown>,
+  nitroFields: Record<string, unknown> = {},
+) {
   return {
+    ...nitroFields,
     options: {
       output: {
         dir: "/app/.output",
@@ -80,5 +84,80 @@ describe("NitroBuildInfoExtractor image optimization detection", () => {
 
     expect(info.hasIPXImageOptimization).toBe(false);
     expect(info.imageConfig).toBeUndefined();
+  });
+});
+
+describe("NitroBuildInfoExtractor prerendered paths", () => {
+  it("lists configured routes and every file the prerenderer wrote", async () => {
+    const extractor = new NitroBuildInfoExtractor(
+      createNitro(
+        { prerender: { routes: ["/about"] } },
+        {
+          _prerenderedRoutes: [
+            { route: "/", fileName: "/index.html" },
+            { route: "/news", fileName: "/news/index.html" },
+            { route: "/news/_payload.json", fileName: "/news/_payload.json" },
+            { route: "/about", fileName: "/about/index.html" },
+          ],
+        },
+      ),
+    );
+
+    const info = await extractor.extract();
+
+    expect(info.prerenderedPaths).toEqual([
+      "/",
+      "/about",
+      "/news",
+      "/news/_payload.json",
+    ]);
+    // The page list keeps its contract: configured routes only.
+    expect(info.prerenderedPages).toEqual([
+      { routePath: "/about", htmlPath: "about/index.html" },
+    ]);
+  });
+
+  it("leaves out routes the prerenderer skipped or failed on", async () => {
+    const extractor = new NitroBuildInfoExtractor(
+      createNitro(
+        {},
+        {
+          _prerenderedRoutes: [
+            { route: "/ok", fileName: "/ok/index.html" },
+            { route: "/skipped", skip: true },
+            { route: "/broken", error: new Error("render failed") },
+            { route: "" },
+          ],
+        },
+      ),
+    );
+
+    const info = await extractor.extract();
+
+    expect(info.prerenderedPaths).toEqual(["/ok"]);
+  });
+
+  it("strips the app base from crawled routes so all paths share one form", async () => {
+    const extractor = new NitroBuildInfoExtractor(
+      createNitro(
+        { baseURL: "/app/", prerender: { routes: ["/about"] } },
+        {
+          _prerenderedRoutes: [
+            { route: "/app", fileName: "/index.html" },
+            { route: "/app/news", fileName: "/news/index.html" },
+            { route: "/about", fileName: "/about/index.html" },
+          ],
+        },
+      ),
+    );
+
+    const info = await extractor.extract();
+
+    expect(info.prerenderedPaths).toEqual(["/", "/about", "/news"]);
+  });
+
+  it("is empty when nothing was prerendered", async () => {
+    const info = await new NitroBuildInfoExtractor(createNitro({})).extract();
+    expect(info.prerenderedPaths).toEqual([]);
   });
 });

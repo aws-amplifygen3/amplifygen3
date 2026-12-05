@@ -76,7 +76,9 @@ function resolveDep(packages, fromPath, dep) {
  * The vendored closure of one workspace package, as the bundler copies it: its
  * `dependencies` and `optionalDependencies`, plus workspace packages named in
  * `devDependencies` (vendored source, as the sveltekit adapter does with the
- * server runtime), followed transitively through both dependency kinds. An
+ * server runtime) and the packages named in `amplifyVendoredDependencies`
+ * (registry packages vendored from devDependencies so the consumer does not
+ * install them again), followed transitively through both dependency kinds. An
  * optional dependency the lockfile did not install (another platform's
  * binary) is skipped, as npm skipped it. Workspace links resolve to their
  * `packages/<x>` entry.
@@ -112,6 +114,9 @@ export function bundledInputs(lock, workspaceDir, root = repoRoot) {
   };
 
   enqueueDeps(workspaceDir, manifest);
+  for (const dep of manifest.amplifyVendoredDependencies ?? []) {
+    enqueue(workspaceDir, dep);
+  }
   for (const dep of Object.keys(manifest.devDependencies ?? {})) {
     const key = resolveDep(packages, workspaceDir, dep);
     if (key && packages[key].link) enqueue(workspaceDir, dep);

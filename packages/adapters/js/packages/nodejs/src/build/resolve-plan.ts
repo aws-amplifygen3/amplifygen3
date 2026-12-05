@@ -13,6 +13,7 @@ import { assertStaticAssetsShape } from "../static-assets.js";
 import { normalizeServers } from "../types.js";
 import {
   AmplifyBuildConfigError,
+  assertEntrypointTraceable,
   assertOutputDirectorySafe,
   assertStaticNotShadowed,
   assertStaticOutsideOutput,
@@ -109,6 +110,13 @@ export function resolveBuildPlan(input: BuildPlanInput): PackageServerOptions {
     throw new AmplifyBuildConfigError(
       unsupportedMultiComputeMessage(null, normalizedServers),
     );
+  }
+
+  // (6b) Tracing keeps a TypeScript entrypoint but skips its imports, and would
+  // say so only as a warning after the customer build. Rejected here instead;
+  // the guard itself skips `--no-trace`.
+  for (const server of normalizedServers) {
+    assertEntrypointTraceable(server, trace);
   }
 
   // (7) Both guards return early when no static directory is declared, so the

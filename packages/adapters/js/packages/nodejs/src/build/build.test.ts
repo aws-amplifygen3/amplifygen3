@@ -100,6 +100,15 @@ const server = http.createServer((req, res) => {
 server.listen(process.env.PORT, process.env.HOST);
 `;
 
+// The same server with a type annotation: valid TypeScript, not JavaScript.
+const TS_SERVER = `import http from "node:http";
+const port: number = Number(process.env.PORT);
+http.createServer((req, res) => {
+  res.writeHead(200);
+  res.end("ok");
+}).listen(port, process.env.HOST);
+`;
+
 const FAKE_RESULT: PackageResult = {
   outputDir: "/unused",
   classification: "standalone-server",
@@ -482,6 +491,62 @@ describe("runBuild entrypoint pre-flight", () => {
     await runBuild({ projectRoot, flags: { entrypoint: "dist/server.js" } });
 
     expect(vi.mocked(packageServer)).toHaveBeenCalledTimes(1);
+  });
+
+  // Tracing would keep a TypeScript entrypoint but skip its imports, so the
+  // rejection must land before the project build is spawned and before the
+  // previous artifact is deleted.
+  it("rejects a TypeScript entrypoint from flags BEFORE the project build, keeping the previous artifact", async () => {
+    writeProject();
+    write("server/amplify.ts", TS_SERVER);
+    write(".amplify/deployment-manifest.json", '{"marker":"previous"}');
+
+    const error = await captureRejection(() =>
+      runBuild({ projectRoot, flags: { entrypoint: "server/amplify.ts" } }),
+    );
+
+    expect(error.name).toBe("AmplifyBuildConfigError");
+    expect(error.message).toContain('"server/amplify.ts"');
+    expect(error.message).toContain("TypeScript");
+    expect(vi.mocked(runProjectBuild)).toHaveBeenCalledTimes(0);
+    expect(vi.mocked(packageServer)).toHaveBeenCalledTimes(0);
+    expect(
+      existsSync(
+        path.join(projectRoot, ".amplify", "deployment-manifest.json"),
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects a TypeScript entrypoint declared in the config the same way", async () => {
+    writeProject();
+    write("server/amplify.ts", TS_SERVER);
+    writeConfig({ servers: { api: { entrypoint: "server/amplify.ts" } } });
+
+    const error = await captureRejection(() =>
+      runBuild({ projectRoot, flags: {} }),
+    );
+
+    expect(error.name).toBe("AmplifyBuildConfigError");
+    expect(error.message).toContain('Server "api"');
+    expect(vi.mocked(runProjectBuild)).toHaveBeenCalledTimes(0);
+    expect(vi.mocked(packageServer)).toHaveBeenCalledTimes(0);
+  });
+
+  it("packages a TypeScript entrypoint under --no-trace, which copies the whole project", async () => {
+    writeProject();
+    write("server/amplify.ts", TS_SERVER);
+    vi.mocked(packageServer).mockResolvedValue(FAKE_RESULT);
+
+    await runBuild({
+      projectRoot,
+      flags: { entrypoint: "server/amplify.ts", noTrace: true },
+    });
+
+    expect(vi.mocked(packageServer)).toHaveBeenCalledTimes(1);
+    expect(packagedOptions().trace).toBe(false);
+    expect(packagedOptions().servers?.["default"]?.entrypoint).toBe(
+      "server/amplify.ts",
+    );
   });
 });
 

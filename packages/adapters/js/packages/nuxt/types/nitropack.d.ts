@@ -33,9 +33,25 @@ declare module "nitropack" {
     middleware?: boolean;
   }
 
+  interface PrerenderRoute {
+    /** Request path, as the prerenderer fetched it (without the app base). */
+    route: string;
+    /** Path of the written file, relative to the public output directory. */
+    fileName?: string;
+    /** Set when the route was not written to disk. */
+    skip?: boolean;
+    error?: unknown;
+  }
+
   interface Nitro {
     options: NitroOptions;
     /** Handlers Nitro discovered under server/api and server/routes. */
     scannedHandlers: NitroEventHandler[];
+    /**
+     * Routes the prerenderer wrote to the public output directory. Populated
+     * by the prerender step, which runs before the final build, so it is
+     * complete by the time the `compiled` hook fires.
+     */
+    _prerenderedRoutes?: PrerenderRoute[];
   }
 }

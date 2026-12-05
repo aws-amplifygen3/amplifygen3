@@ -156,10 +156,7 @@ describe("Middleware adapter response translation", () => {
 
       let hasHeaderOp = false;
       result.headers.forEach((_value, key) => {
-        if (
-          key.includes("-header-append-") ||
-          key.includes("-header-remove-")
-        ) {
+        if (key.includes("-header-set-") || key.includes("-header-remove-")) {
           hasHeaderOp = true;
         }
       });

@@ -150,10 +150,10 @@ const supabase = createClient<Database>(URL, KEY)
   createClient<Database, { PostgrestVersion: 42 }>('HTTP://localhost:3000', KEY)
 }
 
-//  should be able to infer PostgrestVersion from Database __InternalSupabase
+//  should be able to infer PostgrestVersion from Database __InternalAmplify
 {
   type DatabaseWithInternals = {
-    __InternalSupabase: {
+    __InternalAmplify: {
       PostgrestVersion: '13'
     }
     public: {
@@ -194,11 +194,18 @@ const supabase = createClient<Database>(URL, KEY)
   // Note: The template argument properties (PostgrestVersion) will not be autocompleted
   // due to a Typescript bug tracked here: https://github.com/microsoft/TypeScript/issues/56299
   const pg13Client = createClient<DatabaseWithInternals>('HTTP://localhost:3000', KEY)
-  // @ts-expect-error should raise error if providing __InternalSupabase as schema name
-  createClient<DatabaseWithInternals, '__InternalSupabase'>('HTTP://localhost:3000', KEY)
-  // @ts-expect-error should raise error if providing __InternalSupabase as schema name
-  new BackendClient<DatabaseWithInternals, '__InternalSupabase'>('HTTP://localhost:3000', KEY)
-  const pg12Client = createClient<Database>('HTTP://localhost:3000', KEY)
+  // @ts-expect-error should raise error if providing __InternalAmplify as schema name
+  createClient<DatabaseWithInternals, '__InternalAmplify'>('HTTP://localhost:3000', KEY)
+  // @ts-expect-error should raise error if providing __InternalAmplify as schema name
+  new BackendClient<DatabaseWithInternals, '__InternalAmplify'>('HTTP://localhost:3000', KEY)
+  const pg12Client = createClient<Database, { PostgrestVersion: '12' }>(
+    'HTTP://localhost:3000',
+    KEY
+  )
+  // Without __InternalAmplify or an explicit version, PostgrestVersion defaults to 14
+  const defaultClient = createClient<Database>('HTTP://localhost:3000', KEY)
+  const resDefault = await defaultClient.from('shops').update({ id: 21 }).maxAffected(1)
+  expectType<typeof resDefault.data>(null)
   const res13 = await pg13Client.from('shops').update({ id: 21 }).maxAffected(1)
   const res12 = await pg12Client.from('shops').update({ id: 21 }).maxAffected(1)
   const pg13ClientNew = new BackendClient<DatabaseWithInternals>('HTTP://localhost:3000', KEY)
@@ -206,13 +213,13 @@ const supabase = createClient<Database>(URL, KEY)
   expectType<typeof res13.data>(null)
   expectType<typeof res13New.data>(null)
   expectType<typeof res12.Error>('maxAffected method only available on postgrest 13+')
-  // Explicitly set PostgrestVersion should override the inferred __InternalSupabase schema version
+  // Explicitly set PostgrestVersion should override the inferred __InternalAmplify schema version
   const internal13Set12 = new BackendClient<DatabaseWithInternals, { PostgrestVersion: '12' }>(
     URL,
     KEY
   )
   const resinternal13Set12 = await internal13Set12.from('shops').update({ id: 21 }).maxAffected(1)
-  // The explicitly set PostgrestVersion should override the inferred __InternalSupabase schema version
+  // The explicitly set PostgrestVersion should override the inferred __InternalAmplify schema version
   expectType<typeof resinternal13Set12.Error>('maxAffected method only available on postgrest 13+')
 }
 
@@ -232,8 +239,9 @@ const supabase = createClient<Database>(URL, KEY)
     .from('users')
     .update({ username: 'test' })
     .maxAffected(1)
-  expectType<typeof res12.Error>('maxAffected method only available on postgrest 13+')
-  expectType<typeof res12new.Error>('maxAffected method only available on postgrest 13+')
+  // No explicit version, so the PostgrestVersion 14 default applies
+  expectType<typeof res12.data>(null)
+  expectType<typeof res12new.data>(null)
   // @ts-expect-error should raise error if providing table name not in the schema
   pg12CustomSchemaClient.from('channels_details')
   // @ts-expect-error should raise error if providing table name not in the schema
@@ -275,7 +283,7 @@ const supabase = createClient<Database>(URL, KEY)
 // DatabaseWithoutInternals utility type
 {
   type TestDatabaseWithInternals = {
-    __InternalSupabase: {
+    __InternalAmplify: {
       PostgrestVersion: '14'
     }
     public: {
@@ -299,11 +307,11 @@ const supabase = createClient<Database>(URL, KEY)
   // Should have 'public' schema
   expectType<CleanedDatabase['public']>({} as TestDatabaseWithInternals['public'])
 
-  // Should not have '__InternalSupabase' key
-  type HasInternalKey = '__InternalSupabase' extends keyof CleanedDatabase ? true : false
+  // Should not have '__InternalAmplify' key
+  type HasInternalKey = '__InternalAmplify' extends keyof CleanedDatabase ? true : false
   expectType<HasInternalKey>(false)
 
-  // Should work with databases that don't have __InternalSupabase
+  // Should work with databases that don't have __InternalAmplify
   type PlainDatabase = {
     public: { Tables: {}; Views: {}; Functions: {}; Enums: {}; CompositeTypes: {} }
   }
