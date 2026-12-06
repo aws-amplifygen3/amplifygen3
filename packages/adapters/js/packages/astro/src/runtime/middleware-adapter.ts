@@ -8,6 +8,8 @@
  * uses the same Fetch API contract so the translation logic is identical.
  */
 
+import { copyClientAddress } from "./client-address.js";
+
 interface AmplifyMiddlewareResponse {
   status: number;
   headers: Headers;
@@ -421,6 +423,7 @@ export function createHandler(
         body: hasBody ? await request.arrayBuffer() : undefined,
       });
 
+      copyClientAddress(request, nextRequest);
       const response = await middleware(nextRequest);
 
       if (response == null) {
