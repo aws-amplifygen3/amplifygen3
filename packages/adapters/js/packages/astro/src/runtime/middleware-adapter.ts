@@ -1,3 +1,4 @@
+import { copyClientAddress } from "./client-address.js";
 /**
  * Middleware adapter for Astro.
  *
@@ -421,6 +422,7 @@ export function createHandler(
         body: hasBody ? await request.arrayBuffer() : undefined,
       });
 
+      copyClientAddress(request, nextRequest);
       const response = await middleware(nextRequest);
 
       if (response == null) {
