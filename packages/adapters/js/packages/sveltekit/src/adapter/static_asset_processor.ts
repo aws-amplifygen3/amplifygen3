@@ -16,20 +16,34 @@ export class StaticAssetProcessor {
   }
 
   async writeAssets(builder: Builder): Promise<void> {
-    const clientFiles = builder.writeClient(this.staticDir);
-    const prerenderedFiles = new Set(builder.writePrerendered(this.staticDir));
+    const kit = kitConfig(builder);
+    const base = kit.paths.base;
+    // Hosting resolves static URLs from the static root. SvelteKit's writers
+    // omit paths.base, so place their output under it explicitly.
+    const staticRoot = path.resolve(this.staticDir);
+    const destination = path.resolve(staticRoot, base.slice(1));
+    const relative = path.relative(staticRoot, destination);
+    if (
+      relative === ".." ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative)
+    ) {
+      throw new Error(
+        `SvelteKit paths.base resolves outside the static directory: ${base}`,
+      );
+    }
+    const clientFiles = builder.writeClient(destination);
+    const prerenderedFiles = new Set(builder.writePrerendered(destination));
     // writePrerendered also copies the <meta refresh> stub SvelteKit writes for
     // every redirect the crawler hit. The manifest routes none of those paths to
     // static (see ManifestGenerator), so the stubs would be dead files — and a
     // dead file that reads "location.href=/login" is still worth not shipping.
     // Only those stubs are removed: prerendered assets (sitemap.xml) and
     // dependencies (__data.json, fetched endpoints) are legitimate output.
-    const kit = kitConfig(builder);
-    const base = kit.paths.base;
     for (const redirectPath of builder.prerendered.redirects.keys()) {
       const file = redirectStubFile(redirectPath, base);
       if (prerenderedFiles.has(file)) {
-        fs.removeSync(path.join(this.staticDir, file));
+        fs.removeSync(path.join(destination, file));
       }
     }
     this.publicAssetPaths = collectPublicAssetPaths(clientFiles, kit.appDir);
