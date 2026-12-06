@@ -1,0 +1,5 @@
+---
+const query = Astro.url.searchParams.get("q") ?? "missing";
+---
+<h1 id="home">SSR base home</h1>
+<p id="query">{query}</p>

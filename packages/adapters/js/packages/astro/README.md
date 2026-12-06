@@ -75,3 +75,7 @@ npm run build             # compile and bundle
 npm test                  # unit and property tests
 npm run test:integration  # scaffolds real Astro apps; needs network access
 ```
+
+### SSR index at a base path
+
+With Astro's `base: "/docs"`, the generated SSR index route matches both `/docs` and `/docs/`. This prevents the hosting route table from rejecting the bare base before the framework can handle it. Paths outside the configured base remain outside this route.
