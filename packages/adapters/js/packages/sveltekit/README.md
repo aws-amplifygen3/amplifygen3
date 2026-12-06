@@ -67,6 +67,13 @@ request time, so the manifest contains static routes for prerendered pages and
 assets plus a compute catch-all. Cache headers set with `setHeaders` (for
 example `s-maxage`) are honored by the edge cache.
 
+## Streaming responses
+
+When the compute connection closes before a response finishes, the adapter
+aborts the endpoint's `request.signal` and cancels its response stream. Use
+those notifications to release timers, subscriptions and upstream work.
+Normal response completion does not abort the request.
+
 ## Package contents
 
 The published package is compiled JavaScript with type declarations. The

@@ -8,6 +8,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { checkStreams } from "./sveltekit-streams.mjs";
 import {
   resolveAmplifyDir,
   loadManifest,
@@ -147,5 +148,7 @@ await serve(amplifyDir, async (base) => {
     },
   );
 });
+
+await checkStreams(amplifyDir, manifest);
 
 finish("sveltekit");

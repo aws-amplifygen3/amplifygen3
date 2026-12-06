@@ -34,6 +34,18 @@ function collectBody(req) {
 }
 
 const httpServer = createServer(async (req, res) => {
+  const controller = new AbortController();
+  let reader;
+  const onDisconnect = () => {
+    // A normal close follows end(); only a premature close aborts the app.
+    if (res.writableEnded) return;
+    controller.abort();
+    // Application cleanup can reject. It must not become an unhandled rejection.
+    void reader?.cancel().catch(() => {});
+  };
+  res.on("close", onDisconnect);
+  res.on("error", onDisconnect);
+
   try {
     const protocol = req.headers["x-forwarded-proto"] || "http";
     const authority =
@@ -49,6 +61,7 @@ const httpServer = createServer(async (req, res) => {
       headers: toHeaders(req.headers),
       body,
       duplex: "half",
+      signal: controller.signal,
     });
 
     const response = await server.respond(request, {
@@ -56,6 +69,12 @@ const httpServer = createServer(async (req, res) => {
         return req.socket.remoteAddress || "127.0.0.1";
       },
     });
+
+    // The client may have left while the app was still preparing its response.
+    if (res.destroyed) {
+      void response.body?.cancel().catch(() => {});
+      return;
+    }
 
     const headers = Object.fromEntries(response.headers);
     const setCookies = response.headers.getSetCookie();
@@ -65,7 +84,7 @@ const httpServer = createServer(async (req, res) => {
     res.writeHead(response.status, headers);
 
     if (response.body) {
-      const reader = response.body.getReader();
+      reader = response.body.getReader();
       try {
         let done = false;
         while (!done) {
@@ -75,16 +94,21 @@ const httpServer = createServer(async (req, res) => {
         }
       } finally {
         reader.releaseLock();
+        reader = undefined;
       }
     }
 
     res.end();
   } catch (err) {
+    if (controller.signal.aborted) return;
     console.error("[sveltekit] Request error:", err);
     if (!res.headersSent) {
       res.writeHead(500, { "content-type": "text/plain" });
     }
     res.end("Internal Server Error");
+  } finally {
+    res.off("close", onDisconnect);
+    res.off("error", onDisconnect);
   }
 });
 
