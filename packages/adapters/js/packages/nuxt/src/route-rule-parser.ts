@@ -1,7 +1,6 @@
 import type { RouteConfiguration } from "@aws-amplifygen3/deployment-manifest";
 import type { NitroRouteRule } from "./types.js";
-import { globToRegex } from "./glob-to-regex.js";
-import { prependBaseURL } from "./fs-utils.js";
+import { routePatternToRegex } from "./glob-to-regex.js";
 import { buildCacheControlValue } from "./cache-control.js";
 
 /**
@@ -29,12 +28,15 @@ export class RouteRuleParser {
     const cacheRoutes: RouteConfiguration[] = [];
     const corsRoutes: RouteConfiguration[] = [];
     const spaRoutes: RouteConfiguration[] = [];
-    const headerRoutes: RouteConfiguration[] = [];
+    const headerRules = new Map<string, Record<string, string>>();
 
     for (const [pattern, rule] of Object.entries(routeRules)) {
       if (pattern.startsWith("/_nuxt")) {
         continue;
       }
+      const normalizedPattern = pattern.replace(/\/$/, "") || "/";
+      // An empty later alias also replaces an earlier header-only rule.
+      headerRules.delete(normalizedPattern);
       if (rule.redirect) {
         redirectRoutes.push(this.parseRedirect(pattern, rule));
       } else if (
@@ -47,7 +49,9 @@ export class RouteRuleParser {
       } else if (rule.ssr === false) {
         spaRoutes.push(this.parseSPARoute(pattern, rule));
       } else if (rule.headers && Object.keys(rule.headers).length > 0) {
-        headerRoutes.push(this.parseCustomHeaders(pattern, rule));
+        // Nitro's matcher normalizes a trailing slash, with the last rule for
+        // the same path taking precedence.
+        headerRules.set(normalizedPattern, rule.headers);
       }
 
       // Warn about combined properties that are silently dropped due to precedence
@@ -59,8 +63,68 @@ export class RouteRuleParser {
       ...cacheRoutes,
       ...corsRoutes,
       ...spaRoutes,
-      ...headerRoutes,
+      ...this.parseHeaderRules(headerRules),
     ];
+  }
+
+  /**
+   * A fixed-prefix /** header rule applies to every descendant, not just the
+   * first route that Hosting matches. Flatten that hierarchy into each child's
+   * headers, then emit children before their parents.
+   * These rules also select static-first delivery for prerendered pages, with
+   * compute fallback. Keep that delivery route rather than replacing it with
+   * accumulating headers-kind routes.
+   */
+  private parseHeaderRules(
+    rules: ReadonlyMap<string, Record<string, string>>,
+  ): RouteConfiguration[] {
+    const entries = [...rules];
+    const isParent = (parent: string, child: string) => {
+      if (parent === child || !parent.endsWith("/**")) return false;
+      const prefix = parent.slice(0, -3);
+      if (prefix.includes("*") || prefix.includes(":")) return false;
+      return child === prefix || child.startsWith(`${prefix}/`);
+    };
+    const routes: RouteConfiguration[] = [];
+    const visited = new Set<string>();
+    const emit = (pattern: string, ownHeaders: Record<string, string>) => {
+      if (visited.has(pattern)) return;
+      visited.add(pattern);
+      for (const [child, childHeaders] of entries) {
+        if (isParent(pattern, child)) emit(child, childHeaders);
+      }
+      const parents = entries
+        .filter(([parent]) => isParent(parent, pattern))
+        .sort(([a], [b]) => b.length - a.length);
+      const headers = { ...ownHeaders };
+      const names = new Set(
+        Object.keys(headers).map((key) => key.toLowerCase()),
+      );
+      // HTTP header names are case-insensitive: a child's spelling must not
+      // leave a differently cased parent key that can overwrite its value.
+      for (const [, parentHeaders] of parents) {
+        for (const [key, value] of Object.entries(parentHeaders)) {
+          const name = key.toLowerCase();
+          if (!names.has(name)) {
+            headers[key] = value;
+            names.add(name);
+          }
+        }
+      }
+      const route = this.parseCustomHeaders(pattern, { headers });
+      // Normalized literal paths must keep both slash spellings, even when
+      // there is no parent; otherwise a standalone `/page/` loses its route.
+      if (
+        pattern !== "/" &&
+        !pattern.includes("*") &&
+        !route.source.endsWith("/?$")
+      ) {
+        route.source = route.source.slice(0, -1) + "/?$";
+      }
+      routes.push(route);
+    };
+    for (const [pattern, headers] of entries) emit(pattern, headers);
+    return routes;
   }
 
   /**
@@ -223,8 +287,7 @@ export class RouteRuleParser {
   }
 
   private patternToSource(pattern: string): string {
-    const fullPattern = prependBaseURL(pattern, this.baseURL);
-    return globToRegex(fullPattern);
+    return routePatternToRegex(pattern, this.baseURL);
   }
 
   private warnDroppedProperties(pattern: string, rule: NitroRouteRule): void {

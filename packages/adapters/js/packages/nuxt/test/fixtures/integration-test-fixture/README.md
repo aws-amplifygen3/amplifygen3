@@ -10,7 +10,7 @@ preset and emits a `.amplify/` deployment bundle (`deployment-manifest.json`,
 ## Build
 
 ```bash
-npm install && npx nuxt build
+npm install --legacy-peer-deps && npx nuxt build
 cat .amplify/deployment-manifest.json
 ```
 
@@ -32,3 +32,11 @@ ISR/SWR only).
 The `.amplify/` bundle can be served with the deployment-manifest package's hosting
 emulator (`hosting-emulator.js --output-dir .amplify`) to verify each capability
 at the HTTP layer.
+
+The shared output checks also serve the built bundle and verify that wildcard
+redirects preserve their status, expanded destination and query string. Redirect
+requests are not followed, so both the 301 internal and 307 external response
+are checked directly.
+
+The integration workflow uses `--legacy-peer-deps` for this fixture to avoid an
+npm 10 Arborist peer-resolution crash during installation.

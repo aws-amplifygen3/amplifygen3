@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertVendoredBundle } from "@aws-amplifygen3/bundle-tools";
@@ -16,16 +17,25 @@ const bundleNodeModules = path.resolve(
   "node_modules",
 );
 
-const EXPECTED_PACKAGES = [
-  "@opennextjs/aws",
-  "@aws-amplifygen3/deployment-manifest",
-  "@aws-amplifygen3/nodejs-server-runtime",
-  "@vercel/nft",
-  "fs-extra",
-  "path-to-regexp",
-];
+// The list the bundle script vendors from (see package.json and
+// published-dependencies.test.ts), so this check cannot drift from it.
+const EXPECTED_PACKAGES: string[] =
+  JSON.parse(
+    fs.readFileSync(
+      path.resolve(
+        path.dirname(fileURLToPath(import.meta.url)),
+        "..",
+        "package.json",
+      ),
+      "utf8",
+    ),
+  ).amplifyVendoredDependencies ?? [];
 
 describe("vendored bundle", () => {
+  it("vendors a declared list of packages", () => {
+    expect(EXPECTED_PACKAGES.length).toBeGreaterThan(0);
+  });
+
   it("contains the expected packages and only published files", () => {
     const problems = assertVendoredBundle(bundleNodeModules, EXPECTED_PACKAGES);
     expect(problems, problems.join("\n")).toEqual([]);

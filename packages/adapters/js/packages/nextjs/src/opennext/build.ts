@@ -16,7 +16,11 @@ import { cwd } from "process";
 import { createServerBundle } from "./createServerBundle.js";
 import { compileConfig, getNormalizedOptions, runNextBuild } from "./utils.js";
 import { createAmplifyBundle } from "./createAmplifyBundle.js";
-import { assertNextjsApp, initOutputDir } from "./preflight.js";
+import {
+  assertNextjsApp,
+  assertOpenNextConfigImportsResolve,
+  initOutputDir,
+} from "./preflight.js";
 
 // Recursion sentinel: the set of app paths whose Amplify build is already in
 // flight in this process tree, newline-joined in the env so it survives the
@@ -41,6 +45,9 @@ const NEXT_ADAPTER_PACKAGE = "@aws-amplifygen3/adapter-nextjs";
 
 export async function build(appRoot?: string): Promise<void> {
   const root = appRoot ?? cwd();
+  // Before compiling the config, which would fail on the same import with a
+  // bare esbuild "Could not resolve".
+  assertOpenNextConfigImportsResolve(root);
   const { config, buildDir } = await compileConfig(
     join(root, "open-next.config.ts"),
   );
