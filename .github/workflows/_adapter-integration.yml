@@ -36,6 +36,16 @@ on:
         required: false
         type: string
         default: ""
+      tar-output:
+        description: Wrap the output in tar to preserve filenames unsupported by artifact uploads
+        required: false
+        type: boolean
+        default: false
+      fixture-env:
+        description: JSON object of environment variables for fixture build and output checks
+        required: false
+        type: string
+        default: "{}"
       artifact-name:
         required: true
         type: string
@@ -128,6 +138,7 @@ jobs:
         run: npm install --no-audit --no-fund --no-workspaces ${{ inputs.fixture-install-flags }}
 
       - name: Build fixture
+        env: ${{ fromJSON(inputs.fixture-env) }}
         working-directory: packages/adapters/js/${{ inputs.fixture-dir }}
         run: |
           for script in ${{ inputs.fixture-build-command }}; do
@@ -135,16 +146,25 @@ jobs:
           done
 
       - name: Verify .amplify output
+        env: ${{ fromJSON(inputs.fixture-env) }}
         working-directory: packages/adapters/js/${{ inputs.fixture-dir }}
         run: |
           test -f .amplify/deployment-manifest.json \
             || { echo "::error::.amplify/deployment-manifest.json not produced"; exit 1; }
           node "$GITHUB_WORKSPACE/$ADAPTERS_ROOT/scripts/output-tests/${{ inputs.output-test }}" .amplify
 
+      # upload-artifact rejects names such as the literal `file*` prerender case.
+      # Keep those names intact inside a tar archive when a fixture needs them.
+      - name: Archive output with literal filenames
+        if: inputs.tar-output
+        env:
+          FIXTURE_DIR: ${{ inputs.fixture-dir }}
+        run: tar -cf "$RUNNER_TEMP/amplify-output.tar" -C "$FIXTURE_DIR" .amplify
+
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.artifact-name }}
-          path: packages/adapters/js/${{ inputs.fixture-dir }}/.amplify
+          path: ${{ inputs.tar-output && format('{0}/amplify-output.tar', runner.temp) || format('{0}/{1}/.amplify', env.ADAPTERS_ROOT, inputs.fixture-dir) }}
           # .amplify is a dot-directory; upload-artifact skips those by default.
           include-hidden-files: true
           if-no-files-found: error

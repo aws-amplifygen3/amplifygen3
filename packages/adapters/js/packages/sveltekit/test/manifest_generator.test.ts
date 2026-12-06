@@ -30,7 +30,7 @@ function fakeBuilder(
     ]),
   );
   return {
-    config: { kit: { paths: { base: "" } } },
+    config: { kit: { paths: { base: "" }, appDir: "_app" } },
     prerendered: {
       // `paths` is pages ∪ assets ∪ redirects, exactly as SvelteKit reports it.
       paths: [...prerendered, ...assets, ...Object.keys(redirects)],
@@ -45,6 +45,46 @@ function fakeBuilder(
     },
   } as unknown as Builder;
 }
+
+describe("configured app directory", () => {
+  for (const major of [2, 3]) {
+    it.each([
+      "_app",
+      "custom-assets",
+      "internal/app",
+      "assets.v1",
+      "assets+v1",
+    ])(`serves assets under %s with Kit ${major} configuration`, (appDir) => {
+      const builder = fakeBuilder();
+      const kit = { appDir, paths: { base: "" } };
+      const config =
+        major === 2
+          ? { kit }
+          : {
+              ...kit,
+              get kit() {
+                throw new Error("must not read Kit 3's deprecated getter");
+              },
+            };
+      Object.assign(builder, { config });
+      const { routes } = new ManifestGenerator("default").generate(builder);
+      const target = (path: string) =>
+        routes.find((r) => new RegExp(r.source).test(path))?.target;
+      expect(target(`/${appDir}/immutable/entry/app.js`)).toEqual({
+        kind: "static",
+        cacheControl: "public, max-age=31536000, immutable",
+      });
+      expect(target(`/${appDir}/version.json`)?.kind).toBe("static");
+      expect(target(`/${appDir}-other/immutable/app.js`)?.kind).toBe("compute");
+      if (appDir === "assets.v1")
+        expect(target("/assetsXv1/immutable/app.js")?.kind).toBe("compute");
+      if (appDir === "assets+v1")
+        expect(target("/assetssv1/immutable/app.js")?.kind).toBe("compute");
+      if (appDir !== "_app")
+        expect(target("/_app/immutable/app.js")?.kind).toBe("compute");
+    });
+  }
+});
 
 describe("collectPublicAssetPaths", () => {
   it("keeps static/ files and drops the hashed app directory", () => {
@@ -92,6 +132,27 @@ describe("exactPathPattern", () => {
   });
 });
 
+describe("encoded concrete paths", () => {
+  it.each([
+    "/cases/[slug]",
+    "/notes [draft].html",
+    "/日本語",
+    "/question?.html",
+    "/hash#.html",
+  ])(
+    "matches both spellings of %s without interpreting regex metacharacters",
+    (urlPath) => {
+      const pattern = new RegExp(exactPathPattern(urlPath));
+      expect(pattern.test(urlPath)).toBe(true);
+      expect(
+        pattern.test(urlPath.split("/").map(encodeURIComponent).join("/")),
+      ).toBe(true);
+      expect(pattern.test("/unrelated")).toBe(false);
+      expect(pattern.test(urlPath + "/extra")).toBe(false);
+    },
+  );
+});
+
 describe("ManifestGenerator public asset routes", () => {
   const gen = new ManifestGenerator("default");
 
@@ -120,7 +181,7 @@ describe("ManifestGenerator public asset routes", () => {
 
     // Asset routes come before the prerendered page and the catch-all.
     expect(sources.indexOf(robots.source)).toBeLessThan(
-      sources.indexOf("^/about$"),
+      sources.indexOf(exactPathPattern("/about")),
     );
   });
 
@@ -172,14 +233,18 @@ describe("prerendered pages", () => {
     const builder = fakeBuilder(["/about", "/faq"]);
     builder.prerendered.pages.set("/faq", { file: "faq/index.html" });
     const manifest = new ManifestGenerator("default").generate(builder);
-    const about = manifest.routes.find((r) => r.source === "^/about$")!;
+    const about = manifest.routes.find(
+      (r) => r.source === exactPathPattern("/about"),
+    )!;
     expect(about.target).toEqual({
       kind: "rewrite",
       targetUri: "/about.html",
       cacheControl: "public, max-age=3600",
     });
     expect(about.fallback).toEqual({ kind: "compute", computeName: "default" });
-    const faq = manifest.routes.find((r) => r.source === "^/faq$")!;
+    const faq = manifest.routes.find(
+      (r) => r.source === exactPathPattern("/faq"),
+    )!;
     expect(faq.target).toEqual({
       kind: "rewrite",
       targetUri: "/faq/index.html",
@@ -240,4 +305,125 @@ describe("prerendered assets (endpoints)", () => {
       false,
     );
   });
+});
+
+describe("literal prerendered URL paths", () => {
+  it.each(["/release(1)", "/file*", "/[slug]", "/draft("])(
+    "routes %s to its prerendered file without matching unrelated paths",
+    (urlPath) => {
+      const { routes } = new ManifestGenerator("default").generate(
+        fakeBuilder([urlPath]),
+      );
+      const routeFor = (path: string) =>
+        routes.find((route) => new RegExp(route.source).test(path));
+      expect(routeFor(urlPath)?.target.kind).toBe("rewrite");
+      expect(
+        routeFor(urlPath.split("/").map(encodeURIComponent).join("/"))?.target
+          .kind,
+      ).toBe("rewrite");
+      expect(routeFor("/release1")?.target.kind).toBe("compute");
+      expect(routeFor("/fileeeee")?.target.kind).toBe("compute");
+      expect(routeFor("/unrelated")?.target.kind).toBe("compute");
+    },
+  );
+});
+
+describe("paths.base", () => {
+  it.each(["/app", "/nested/app", "/app.v1", "/_app"])(
+    "routes static output under %s while leaving SSR URLs intact",
+    (base) => {
+      const builder = fakeBuilder(
+        [`${base}/about`],
+        { [`${base}/account`]: `${base}/login` },
+        [`${base}/sitemap.xml`],
+      );
+      builder.config = {
+        kit: { appDir: "_app", paths: { base } },
+      } as Builder["config"];
+      builder.prerendered.pages.set(`${base}/about`, { file: "about.html" });
+      const { routes } = new ManifestGenerator("default").generate(builder, [
+        "/robots.txt",
+        "/app/robots.txt",
+      ]);
+      const routeFor = (url: string) =>
+        routes.find((r) => new RegExp(r.source).test(url))!;
+      expect(routeFor(`${base}/_app/immutable/main.js`).target).toEqual({
+        kind: "static",
+        cacheControl: "public, max-age=31536000, immutable",
+      });
+      for (const file of ["/robots.txt", "/app/robots.txt"]) {
+        expect(routeFor(`${base}${file}`).target).toEqual({
+          kind: "static",
+          cacheControl: "public, max-age=0, s-maxage=3600",
+        });
+      }
+      expect(routeFor(`${base}/about`).target).toMatchObject({
+        kind: "rewrite",
+        targetUri: `${base}/about.html`,
+      });
+      for (const file of ["about.html", "sitemap.xml"]) {
+        expect(routeFor(`${base}/${file}`).target).toMatchObject({
+          kind: "static",
+          cacheControl: "public, max-age=3600",
+        });
+      }
+      if (base.includes(".")) {
+        expect(
+          routeFor(`${base.replace(".", "X")}/_app/main.js`).target,
+        ).toEqual({
+          kind: "compute",
+          computeName: "default",
+        });
+      }
+      for (const url of [
+        `${base}/ssr`,
+        `${base}/account`,
+        `${base}-extra/robots.txt`,
+        `${base.replace(".", "X")}-extra/_app/main.js`,
+        "/robots.txt",
+        "/_app/main.js",
+      ]) {
+        expect(routeFor(url).target, url).toEqual({
+          kind: "compute",
+          computeName: "default",
+        });
+      }
+    },
+  );
+});
+
+describe("base, appDir and literal paths together", () => {
+  for (const major of [2, 3]) {
+    it.each(["_app", "custom-assets", "assets.v1"])(
+      `Kit ${major} combines the configured base with %s`,
+      (appDir) => {
+        const base = "/app.v1";
+        const builder = fakeBuilder([`${base}/cases/[slug]`]);
+        const config = { paths: { base }, appDir };
+        builder.config = (
+          major === 2 ? { kit: config } : config
+        ) as Builder["config"];
+        builder.prerendered.pages.set(`${base}/cases/[slug]`, {
+          file: "cases/[slug].html",
+        });
+        const { routes } = new ManifestGenerator("default").generate(builder);
+        const routeFor = (url: string) =>
+          routes.find((r) => new RegExp(r.source).test(url))!;
+        expect(
+          routeFor(`${base}/${appDir}/immutable/a.js`).target,
+        ).toMatchObject({
+          kind: "static",
+          cacheControl: "public, max-age=31536000, immutable",
+        });
+        expect(routeFor(`/appXv1/${appDir}/immutable/a.js`).target.kind).toBe(
+          "compute",
+        );
+        expect(routeFor(`${base}/cases/%5Bslug%5D`).target).toMatchObject({
+          kind: "rewrite",
+          targetUri: `${base}/cases/[slug].html`,
+        });
+        expect(routeFor(`${base}/cases/s`).target.kind).toBe("compute");
+      },
+    );
+  }
 });

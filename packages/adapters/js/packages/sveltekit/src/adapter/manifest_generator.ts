@@ -5,10 +5,9 @@ import {
   type RouteConfiguration,
   type RouteTarget,
 } from "@aws-amplifygen3/deployment-manifest";
-import {
-  convertRoutePattern,
-  validateRouteRegex,
-} from "./route_pattern_converter.js";
+import { validateRouteRegex } from "./route_pattern_converter.js";
+import { escapeRegex } from "./escape_regex.js";
+import { kitConfig } from "./kit_config.js";
 
 /**
  * Cache policy for `static/` files: revalidate at the browser, cache an hour at
@@ -19,10 +18,13 @@ const PUBLIC_ASSET_CACHE_CONTROL = "public, max-age=0, s-maxage=3600";
 /** Cache policy for prerendered pages and endpoints. */
 const PRERENDERED_CACHE_CONTROL = "public, max-age=3600";
 
-/** Anchored regex matching exactly `urlPath`, with regex metacharacters escaped. */
+/** Matches a concrete path in its decoded or URL-encoded spelling. */
 export function exactPathPattern(urlPath: string): string {
-  const escaped = urlPath.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-  return `^${escaped}$`;
+  const encoded = urlPath.split("/").map(encodeURIComponent).join("/");
+  const escaped = escapeRegex(urlPath);
+  return encoded === urlPath
+    ? `^${escaped}$`
+    : `^(?:${escaped}|${escapeRegex(encoded)})$`;
 }
 
 export class ManifestGenerator {
@@ -37,9 +39,13 @@ export class ManifestGenerator {
     publicAssetPaths: readonly string[] = [],
   ): HostingManifest {
     const routes: RouteConfiguration[] = [];
+    const kit = kitConfig(builder);
+    const base = kit.paths.base;
+    const escapedBase = escapeRegex(base);
+    const appDir = escapeRegex(kit.appDir);
 
     const immutableRoute: RouteConfiguration = {
-      source: "^/_app/.*$",
+      source: `^${escapedBase}/${appDir}/.*$`,
       target: {
         kind: "static",
         cacheControl: "public, max-age=31536000, immutable",
@@ -54,7 +60,7 @@ export class ManifestGenerator {
     // compute-first, and SvelteKit's server answers an unknown path with a 404
     // rather than a miss, so the catch-all's static fallback never runs.
     for (const assetPath of publicAssetPaths) {
-      const pattern = exactPathPattern(assetPath);
+      const pattern = exactPathPattern(`${base}${assetPath}`);
       validateRouteRegex(pattern);
       routes.push({
         source: pattern,
@@ -77,8 +83,8 @@ export class ManifestGenerator {
     // A page's URL (`/about`) is not its file (`about.html`, or
     // `faq/index.html`), so a page is a rewrite to the file SvelteKit wrote. An
     // asset's URL is its file (`/sitemap.xml`), so it stays a static route.
-    // `writePrerendered` lays files out under the static root without the
-    // base path, so the rewrite target carries none either.
+    // StaticAssetProcessor places `writePrerendered` output under paths.base,
+    // so the rewrite target carries the base path too.
     //
     // The router resolves a rewrite target against the route table again, so
     // the file needs a static route of its own: without it `/about.html` falls
@@ -91,7 +97,7 @@ export class ManifestGenerator {
     const prerenderedPaths = new Set(builder.prerendered.paths);
     for (const pagePath of prerenderedPaths) {
       if (builder.prerendered.redirects.has(pagePath)) continue;
-      const pattern = convertRoutePattern(pagePath);
+      const pattern = exactPathPattern(pagePath);
       validateRouteRegex(pattern);
       const page = builder.prerendered.pages.get(pagePath);
       if (!page) {
@@ -102,7 +108,7 @@ export class ManifestGenerator {
         });
         continue;
       }
-      const fileUrl = `/${page.file}`;
+      const fileUrl = `${base}/${page.file}`;
       routes.push({
         source: pattern,
         target: {

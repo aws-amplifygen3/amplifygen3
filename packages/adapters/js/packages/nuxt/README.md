@@ -87,3 +87,13 @@ npm run build
 npm test
 npm run test:integration  # scaffolds a real Nuxt app; needs network access
 ```
+
+The integration workflow also serves the packed fixture with the hosting emulator.
+It checks that `/parameters/42` and `/parameters/42/` select a static route,
+carry `x-parameter-rule: applied`, and return the prerendered HTML bytes;
+`/parameters/42/extra` must not match the named rule. The fixture installation
+uses `--legacy-peer-deps` to avoid npm's `edgesOut` failure resolving the Nuxt 3
+peer dependency tree.
+
+Manifest generation validates every emitted route source with the hosting
+platform's fancy-regex engine, so invalid patterns fail the build before deployment.
