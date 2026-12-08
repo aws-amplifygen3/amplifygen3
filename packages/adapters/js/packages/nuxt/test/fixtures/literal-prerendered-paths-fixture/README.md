@@ -18,5 +18,8 @@ Before the fix, the prerendered URLs were compiled as globs: `file*.html` also
 matched `file-extra.html`, and `/wild/**` matched everything under `/wild`, so
 those files were served with the one-hour prerender cache policy.
 
-`scripts/output-tests/nuxt-literal-prerendered-paths.mjs` runs these checks
-against a built `.amplify` directory.
+The `literal-prerendered-paths` job in `nuxt-integration.yml` builds this
+fixture with the packed adapter and runs
+`scripts/output-tests/nuxt-literal-prerendered-paths.mjs`. The job archives the
+output as a tar file because artifact uploads reject `*` in file names. The
+fixture install uses `--legacy-peer-deps`, like the other Nuxt fixtures.
