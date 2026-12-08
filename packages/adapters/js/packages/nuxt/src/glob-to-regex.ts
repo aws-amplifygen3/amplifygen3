@@ -14,6 +14,18 @@ export function globToRegex(glob: string): string {
   return compilePattern(glob, false);
 }
 
+/**
+ * Anchored regex for one concrete URL path, such as a prerendered page.
+ * Nothing in the path is a pattern: `*` and `**` match only themselves.
+ */
+export function literalPathToRegex(path: string): string {
+  let regex = "";
+  for (const char of path) {
+    regex += char === "*" || isRegexSpecialChar(char) ? "\\" + char : char;
+  }
+  return "^" + regex + "$";
+}
+
 /** Nitro patterns have named segments; concrete prerendered paths do not. */
 export function routePatternToRegex(pattern: string, baseURL = "/"): string {
   const hasParameters = pattern.split("/").some((part) => /^:\w+$/.test(part));

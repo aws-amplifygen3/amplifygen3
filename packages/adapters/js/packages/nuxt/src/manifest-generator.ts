@@ -7,7 +7,11 @@ import type {
 import { assertValidRegex } from "@aws-amplifygen3/deployment-manifest/regex";
 import type { NuxtBuildInfo } from "./types.js";
 import { RouteRuleParser } from "./route-rule-parser.js";
-import { globToRegex, routePatternToRegex } from "./glob-to-regex.js";
+import {
+  globToRegex,
+  literalPathToRegex,
+  routePatternToRegex,
+} from "./glob-to-regex.js";
 import { prependBaseURL } from "./fs-utils.js";
 
 const COMPUTE_NAME = "default";
@@ -315,8 +319,8 @@ export class ManifestGenerator {
     );
     return {
       source: allowTrailingSlash
-        ? `${globToRegex(requestPath.replace(/\/$/, "")).slice(0, -1)}/?$`
-        : globToRegex(requestPath),
+        ? `${literalPathToRegex(requestPath.replace(/\/$/, "")).slice(0, -1)}/?$`
+        : literalPathToRegex(requestPath),
       target: setsCacheControl
         ? { kind: "static" }
         : { kind: "static", cacheControl: PRERENDER_CACHE_CONTROL },
@@ -329,8 +333,8 @@ export class ManifestGenerator {
     routePath: string,
     baseURL: string,
   ): RouteConfiguration {
-    const pattern = prependBaseURL(routePath, baseURL);
-    const source = globToRegex(pattern);
+    // A prerendered page is one URL, not a pattern.
+    const source = literalPathToRegex(prependBaseURL(routePath, baseURL));
 
     const route: RouteConfiguration = {
       source,
