@@ -23,6 +23,16 @@ export function routePatternToRegex(pattern: string, baseURL = "/"): string {
   return `${globToRegex(base).slice(0, -1)}${source}${hasParameters ? "/?" : ""}$`;
 }
 
+/**
+ * Nitro names the catch-all of a `[...slug]` handler file (`/api/**:slug`),
+ * and its router matches that route exactly like `/api/**`; the name only
+ * labels the parameter. For server handler routes only: in a route-rule key,
+ * Nitro's rule matcher does not read `**:name` as a catch-all.
+ */
+export function withoutCatchAllName(route: string): string {
+  return route.replace(/\/\*\*:[^/]+$/, "/**");
+}
+
 function compilePattern(glob: string, parameters: boolean): string {
   let regex = "";
   let i = 0;

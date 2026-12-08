@@ -6,7 +6,8 @@
 // The fixture (packages/nuxt/test/fixtures/integration-test-fixture) exercises
 // immutable /_nuxt assets, routeRules redirects (307 /old-home, 301 /promo),
 // ISR (/products, s-maxage=60), SWR (/blog, s-maxage=300), a custom header
-// route (/headers), and a prerendered /about page.
+// route (/headers), a prerendered /about page, and a named catch-all server
+// handler (/api/named/**) under an /api/** header rule.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -166,6 +167,54 @@ await serve(amplifyDir, async (base) => {
         (await response.text()) !== parameterHtml,
         "extra segment served the prerendered page",
       );
+    },
+  );
+
+  for (const [urlPath, slug, query] of [
+    ["/api/named/a/b?x=1&x=2", "a/b", { x: ["1", "2"] }],
+    ["/api/named/one", "one", {}],
+    ["/api/named/one/", "one", {}],
+  ]) {
+    await testAsync(
+      `sends the named catch-all ${urlPath} straight to the compute`,
+      async () => {
+        const route = manifest.routes.find((r) =>
+          new RegExp(r.source).test(urlPath.split("?")[0]),
+        );
+        assertEqual(route?.target.kind, "compute", `${urlPath} first route`);
+        const response = await fetch(`${base}${urlPath}`, {
+          signal: AbortSignal.timeout(10_000),
+        });
+        assertEqual(response.status, 200, urlPath);
+        // The handler's value, not the one from the `/api/**` rule.
+        assertEqual(
+          response.headers.get("x-route-origin"),
+          "handler",
+          `${urlPath} x-route-origin`,
+        );
+        const body = await response.json();
+        assertEqual(body.slug, slug, `${urlPath} slug`);
+        assertEqual(
+          JSON.stringify(body.query),
+          JSON.stringify(query),
+          `${urlPath} query`,
+        );
+      },
+    );
+  }
+  await testAsync(
+    "keeps the /api/** rule header on other API paths",
+    async () => {
+      const response = await fetch(`${base}/api/hello`, {
+        signal: AbortSignal.timeout(10_000),
+      });
+      assertEqual(response.status, 200, "/api/hello");
+      assertEqual(
+        response.headers.get("x-route-origin"),
+        "default-rule",
+        "/api/hello x-route-origin",
+      );
+      await response.body?.cancel();
     },
   );
 });
