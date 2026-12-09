@@ -1,0 +1,14 @@
+{
+  "name": "@aws-amplifygen3/astro-ssr-slash-query-fixture",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "astro build"
+  },
+  "dependencies": {
+    "astro": "7.4.14"
+  },
+  "devDependencies": {
+    "@aws-amplifygen3/adapter-astro": "latest"
+  }
+}

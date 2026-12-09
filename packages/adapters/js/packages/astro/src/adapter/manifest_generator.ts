@@ -762,7 +762,8 @@ export class ManifestGenerator {
               ? routeInfo.patternRegex
               : this.convertRoutePattern(routePath);
 
-            // For non-catch-all SSR page routes, emit trailing slash redirect
+            // Let Astro normalize SSR URLs with the original query and method.
+            // A fixed manifest redirect loses the query before rendering.
             if (
               routeInfo.type === "page" &&
               routePath !== "/*" &&
@@ -774,7 +775,11 @@ export class ManifestGenerator {
                 basePath,
               );
               if (slashRedirect) {
-                ssrRoutes.push(slashRedirect);
+                ssrRoutes.push({
+                  source: slashRedirect.source,
+                  target: { kind: "compute", computeName: this.computeName },
+                  fallback: { kind: "compute", computeName: this.computeName },
+                });
               }
             }
 

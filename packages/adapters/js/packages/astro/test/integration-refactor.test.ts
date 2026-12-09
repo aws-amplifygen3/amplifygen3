@@ -487,7 +487,9 @@ describe("buildOutputFromHookData translation (via generateManifest shim)", () =
       });
 
       const dashboardRoute = manifest.routes.find(
-        (r) => r.target.kind === "compute" && r.source.includes("dashboard"),
+        (r) =>
+          r.target.kind === "compute" &&
+          new RegExp(r.source).test("/dashboard/"),
       );
       expect(dashboardRoute).toBeDefined();
 
@@ -998,7 +1000,7 @@ describe("trailing slash behavior", () => {
     expect(re.test("/blog/")).toBe(true);
   });
 
-  it("always: SSR route requires trailing slash", () => {
+  it("always: the canonical SSR route requires trailing slash", () => {
     const manifest = generateManifest({
       routes: [
         {
@@ -1016,7 +1018,7 @@ describe("trailing slash behavior", () => {
     });
 
     const appRoute = manifest.routes.find(
-      (r) => r.target.kind === "compute" && r.source.includes("app"),
+      (r) => r.target.kind === "compute" && new RegExp(r.source).test("/app/"),
     );
     const re = new RegExp(appRoute!.source);
     expect(re.test("/app/")).toBe(true);
@@ -1050,7 +1052,7 @@ describe("trailing slash behavior", () => {
     expect((redirect!.target as any).targetUri).toBe("/about/");
   });
 
-  it("never: emits 308 redirect for SSR pages with trailing slash", () => {
+  it("never: delegates slashed SSR pages to Astro", () => {
     const manifest = generateManifest({
       routes: [
         {
@@ -1067,14 +1069,10 @@ describe("trailing slash behavior", () => {
       hasSSR: true,
     });
 
-    const redirect = manifest.routes.find(
-      (r) =>
-        r.target.kind === "redirect" &&
-        (r.target as any).statusCode === 308 &&
-        r.source.includes("dashboard"),
+    const route = manifest.routes.find((r) =>
+      new RegExp(r.source).test("/dashboard/"),
     );
-    expect(redirect).toBeDefined();
-    expect((redirect!.target as any).targetUri).toBe("/dashboard");
+    expect(route?.target).toEqual({ kind: "compute", computeName: "default" });
   });
 });
 

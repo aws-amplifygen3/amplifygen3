@@ -1,0 +1,9 @@
+---
+const query = Astro.url.search;
+const method = Astro.request.method;
+const body = method === "POST" ? await Astro.request.text() : "";
+---
+
+<p id="query">{query || "MISSING"}</p>
+<p id="method">{method}</p>
+<p id="body">{body}</p>

@@ -25,3 +25,38 @@ jobs:
       fixture-build-command: "build"
       fixture-install-flags: ""
       artifact-name: astro-amplify-output
+
+  ssr-slash-query:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: astro5-always, astro: "5.18.2", slash: always, base: "/" }
+          - { label: astro5-never, astro: "5.18.2", slash: never, base: "/" }
+          - { label: astro6-always, astro: "6.4.8", slash: always, base: "/" }
+          - { label: astro6-never, astro: "6.4.8", slash: never, base: "/" }
+          - { label: astro7-always, astro: "7.4.14", slash: always, base: "/" }
+          - { label: astro7-never, astro: "7.4.14", slash: never, base: "/" }
+          - {
+              label: astro7-base-always,
+              astro: "7.4.14",
+              slash: always,
+              base: "/docs",
+            }
+          - {
+              label: astro7-base-never,
+              astro: "7.4.14",
+              slash: never,
+              base: "/docs",
+            }
+          - { label: astro7-ignore, astro: "7.4.14", slash: ignore, base: "/" }
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: astro
+      package-name: "@aws-amplifygen3/adapter-astro"
+      fixture-dir: packages/astro/test/fixtures/ssr-slash-query
+      output-test: astro-ssr-slash-query.mjs
+      fixture-build-command: "build"
+      fixture-install-flags: "astro@${{ matrix.astro }}"
+      fixture-env: '{"TEST_SLASH":"${{ matrix.slash }}","TEST_BASE":"${{ matrix.base }}"}'
+      artifact-name: astro-ssr-slash-query-${{ matrix.label }}

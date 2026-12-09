@@ -54,6 +54,11 @@ adapter: amplify({
 
 ## Features
 
+SSR pages delegate trailing-slash normalization to Astro with the original
+query and HTTP method. Astro chooses the redirect status (301 for GET, 308
+for other methods). Prerendered pages and configured redirects retain their
+hosting routes.
+
 - SSR, prerendering, and hybrid output
 - Config-level and middleware redirects and rewrites
 - Image optimization through Astro's image service
