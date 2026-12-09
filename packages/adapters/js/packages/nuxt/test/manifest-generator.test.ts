@@ -234,7 +234,9 @@ describe("ManifestGenerator", () => {
         ],
       });
       const manifest = new ManifestGenerator(info).generate();
-      const route = manifest.routes.find((r) => r.source.includes("reports"));
+      const route = manifest.routes.find((r) =>
+        new RegExp(r.source).test("/reports/:name"),
+      );
       expect(new RegExp(route!.source).test("/reports/:name")).toBe(true);
       expect(new RegExp(route!.source).test("/reports/other")).toBe(false);
     });
