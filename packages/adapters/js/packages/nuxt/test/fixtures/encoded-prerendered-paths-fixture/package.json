@@ -1,0 +1,15 @@
+{
+  "name": "@aws-amplifygen3/nuxt-encoded-prerendered-paths-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "nuxt build"
+  },
+  "dependencies": {
+    "nuxt": "^3.21.11"
+  },
+  "devDependencies": {
+    "@aws-amplifygen3/adapter-nuxt": "latest"
+  }
+}

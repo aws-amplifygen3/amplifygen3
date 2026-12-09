@@ -10,6 +10,7 @@ import { RouteRuleParser } from "./route-rule-parser.js";
 import {
   globToRegex,
   literalPathToRegex,
+  encodedPathToRegex,
   routePatternToRegex,
 } from "./glob-to-regex.js";
 import { prependBaseURL } from "./fs-utils.js";
@@ -84,10 +85,10 @@ export class ManifestGenerator {
     if (hasSSR) {
       const parser = new RouteRuleParser(baseURL, COMPUTE_NAME);
       const ruleRoutes = parser.parseAll(nitroConfig.routeRules);
-      const prerenderedRoutes = this.servePrerenderedPathsStatically(
-        ruleRoutes,
-        baseURL,
-      );
+      const prerenderedRoutes = [
+        ...this.generateEncodedPrerenderedRoutes(ruleRoutes, baseURL),
+        ...this.servePrerenderedPathsStatically(ruleRoutes, baseURL),
+      ];
       for (const route of prerenderedRoutes) {
         // Nitro expands wildcard destinations using the request path and query.
         // Defer after static optimization so prerendered files cannot shadow
@@ -106,6 +107,9 @@ export class ManifestGenerator {
       }
     }
 
+    if (!hasSSR)
+      routes.push(...this.generateEncodedPrerenderedRoutes([], baseURL));
+
     // 4. Prerendered page routes (excluding error pages handled separately)
     // Sort by routePath for deterministic ordering across builds
     const errorPagePaths = new Set(["404", "500", "/404", "/500"]);
@@ -117,7 +121,8 @@ export class ManifestGenerator {
       if (
         errorPagePaths.has(page.routePath) ||
         page.htmlPath === "404.html" ||
-        page.htmlPath === "500.html"
+        page.htmlPath === "500.html" ||
+        page.routePath.includes("%")
       ) {
         continue;
       }
@@ -262,9 +267,9 @@ export class ManifestGenerator {
     ruleRoutes: RouteConfiguration[],
     baseURL: string,
   ): RouteConfiguration[] {
-    const prerendered = (this.buildInfo.prerenderedPaths ?? []).map((p) =>
-      prependBaseURL(p, baseURL),
-    );
+    const prerendered = (this.buildInfo.prerenderedPaths ?? [])
+      .filter((p) => !p.includes("%"))
+      .map((p) => prependBaseURL(p, baseURL));
     if (prerendered.length === 0) return ruleRoutes;
 
     const claimed = new Set<string>();
@@ -284,6 +289,7 @@ export class ManifestGenerator {
             matcher.test(barePath) &&
             matcher.test(`${barePath}/`);
           const fileRoute = this.prerenderedFileRoute(
+            requestPath,
             requestPath,
             rule,
             allowTrailingSlash,
@@ -310,8 +316,10 @@ export class ManifestGenerator {
    */
   private prerenderedFileRoute(
     requestPath: string,
+    filePath: string,
     rule: RouteConfiguration,
     allowTrailingSlash: boolean,
+    encodedSource?: string,
   ): RouteConfiguration {
     const headers = rule.headers ? { ...rule.headers } : undefined;
     const setsCacheControl = Object.keys(headers ?? {}).some(
@@ -319,14 +327,79 @@ export class ManifestGenerator {
     );
     return {
       source: allowTrailingSlash
-        ? `${literalPathToRegex(requestPath.replace(/\/$/, "")).slice(0, -1)}/?$`
-        : literalPathToRegex(requestPath),
-      target: setsCacheControl
-        ? { kind: "static" }
-        : { kind: "static", cacheControl: PRERENDER_CACHE_CONTROL },
+        ? `${(encodedSource ?? literalPathToRegex(requestPath.replace(/\/$/, ""))).slice(0, -1)}/?$`
+        : (encodedSource ?? literalPathToRegex(requestPath)),
+      target: {
+        ...(!encodedSource && requestPath === filePath
+          ? { kind: "static" as const }
+          : { kind: "rewrite" as const, targetUri: filePath }),
+        ...(!setsCacheControl ? { cacheControl: PRERENDER_CACHE_CONTROL } : {}),
+      },
       ...(headers ? { headers } : {}),
       fallback: rule.fallback,
     };
+  }
+
+  private generateEncodedPrerenderedRoutes(
+    ruleRoutes: RouteConfiguration[],
+    baseURL: string,
+  ): RouteConfiguration[] {
+    const routes: RouteConfiguration[] = [];
+    const paths = new Set([
+      ...(this.buildInfo.prerenderedPaths ?? []),
+      ...this.buildInfo.prerenderedPages.map((page) => page.routePath),
+    ]);
+    const errorPaths = new Set(
+      this.buildInfo.prerenderedPages
+        .filter(
+          (page) =>
+            page.htmlPath === "404.html" || page.htmlPath === "500.html",
+        )
+        .map((page) => page.routePath),
+    );
+    for (const filePath of paths) {
+      if (errorPaths.has(filePath)) continue;
+      const decodedPath = prependBaseURL(filePath, baseURL);
+      // Keep the decoded prerender route's policy across its encoded aliases.
+      const rule = ruleRoutes.find((route) =>
+        new RegExp(route.source).test(decodedPath),
+      );
+      const source = encodedPathToRegex(decodedPath);
+      if (!source) continue;
+      if (rule?.target?.kind === "redirect") {
+        routes.push({ ...rule, source });
+      } else if (rule?.target?.kind === "compute") {
+        const matcher = new RegExp(rule.source);
+        const bare = decodedPath.replace(/\/$/, "");
+        const trailingSlash =
+          bare !== "" && matcher.test(bare) && matcher.test(`${bare}/`);
+        routes.push(
+          this.prerenderedFileRoute(
+            decodedPath,
+            filePath,
+            rule,
+            trailingSlash,
+            trailingSlash ? encodedPathToRegex(bare) : source,
+          ),
+        );
+      } else {
+        routes.push({
+          ...(rule ?? {}),
+          source,
+          target: {
+            ...(rule?.target ?? { cacheControl: PRERENDER_CACHE_CONTROL }),
+            kind: "rewrite",
+            targetUri: filePath,
+          },
+          fallback:
+            rule?.fallback ??
+            (this.buildInfo.hasSSR
+              ? { kind: "compute", computeName: COMPUTE_NAME }
+              : { kind: "static" }),
+        });
+      }
+    }
+    return routes;
   }
 
   private generatePrerenderedPageRoute(
@@ -334,10 +407,9 @@ export class ManifestGenerator {
     baseURL: string,
   ): RouteConfiguration {
     // A prerendered page is one URL, not a pattern.
-    const source = literalPathToRegex(prependBaseURL(routePath, baseURL));
-
-    const route: RouteConfiguration = {
-      source,
+    const filePath = prependBaseURL(routePath, baseURL);
+    return {
+      source: literalPathToRegex(filePath),
       target: {
         kind: "static",
         cacheControl: PRERENDER_CACHE_CONTROL,
@@ -346,8 +418,6 @@ export class ManifestGenerator {
         ? { kind: "compute", computeName: COMPUTE_NAME }
         : { kind: "static" },
     };
-
-    return route;
   }
 
   private generateErrorPageRoute(

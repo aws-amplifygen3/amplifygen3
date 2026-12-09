@@ -92,7 +92,9 @@ export class NitroBuildInfoExtractor {
 
   private detectPrerenderedPages(): PrerenderedPage[] {
     const routes = this.nitro.options.prerender?.routes ?? [];
-    return routes.map((routePath) => {
+    // Nitro decodes configured routes once before choosing their output files.
+    return routes.map((route) => {
+      const routePath = decodeURI(route);
       const htmlPath =
         routePath === "/" ? "index.html" : `${routePath.slice(1)}/index.html`;
       return { routePath, htmlPath };
@@ -106,7 +108,9 @@ export class NitroBuildInfoExtractor {
    * prerenderer skipped or failed on have no file and are left out.
    */
   private detectPrerenderedPaths(baseURL: string): string[] {
-    const paths = new Set<string>(this.nitro.options.prerender?.routes ?? []);
+    const paths = new Set<string>(
+      (this.nitro.options.prerender?.routes ?? []).map(decodeURI),
+    );
     for (const route of this.nitro._prerenderedRoutes ?? []) {
       if (!route.route || route.skip || route.error) continue;
       paths.add(stripBaseURL(route.route, baseURL));

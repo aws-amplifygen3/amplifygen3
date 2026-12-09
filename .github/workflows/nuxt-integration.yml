@@ -50,3 +50,21 @@ jobs:
       # The prerendered file names contain `*`, which artifact uploads reject.
       tar-output: true
       artifact-name: nuxt-literal-prerendered-paths-amplify-output
+
+  encoded-prerendered-paths:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: nuxt3-root, nuxt: "3.21.11", base: "/" }
+          - { label: nuxt4-root, nuxt: "4.7.1", base: "/" }
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: nuxt
+      package-name: "@aws-amplifygen3/adapter-nuxt"
+      fixture-dir: packages/nuxt/test/fixtures/encoded-prerendered-paths-fixture
+      output-test: nuxt-encoded-prerendered-paths.mjs
+      fixture-install-flags: "--legacy-peer-deps nuxt@${{ matrix.nuxt }}"
+      fixture-env: '{"TEST_BASE":"${{ matrix.base }}"}'
+      tar-output: true
+      artifact-name: nuxt-encoded-prerendered-paths-${{ matrix.label }}
