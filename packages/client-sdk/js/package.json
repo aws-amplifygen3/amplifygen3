@@ -9,7 +9,7 @@
     "gate:typecheck": "pnpm -r --filter './packages/core/*' run typecheck && pnpm --filter @aws-amplifygen3/db-js-examples run typecheck",
     "gate:lint": "node --test eslint-rules/one-import-per-binding.test.mjs eslint-rules/no-cross-package-import.test.mjs eslint-rules/no-console-credential.test.mjs eslint-rules/one-local-mode.test.mjs eslint-rules/no-dangling-tsdoc.test.mjs && eslint -c eslint.credentials.config.mjs packages && pnpm -r --filter './packages/core/*' run lint",
     "gate:test": "pnpm --filter @aws-amplifygen3/backend-client-js run test:unit && pnpm --filter @aws-amplifygen3/backend-client-js run test:tsd && pnpm --filter @aws-amplifygen3/auth-js run test && pnpm --filter @aws-amplifygen3/db-js run test && pnpm --filter @aws-amplifygen3/postgrest-js run test:smoke",
-    "pack:registry": "node scripts/pack-registry-tarballs.js",
+    "pack:registry": "node --test scripts/pack-registry-tarballs.test.js && node scripts/pack-registry-tarballs.js",
     "release": "pnpm run gate:build && pnpm run gate:typecheck && pnpm run gate:lint && pnpm run gate:test && pnpm run pack:registry"
   },
   "private": true,
