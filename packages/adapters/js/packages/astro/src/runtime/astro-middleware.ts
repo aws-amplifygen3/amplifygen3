@@ -1,3 +1,4 @@
+import { clientAddressOf } from "./client-address.js";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { createContext, trySerializeLocals } from "astro/middleware";
 import type { APIContext, MiddlewareNext } from "astro";
@@ -406,6 +407,16 @@ export function createAstroMiddlewareFn(
       userDefinedLocales: (site.locales ?? []) as string[],
       defaultLocale: site.defaultLocale ?? "",
       locals: {},
+    });
+    // Astro 5's standalone context reads untrusted forwarding headers itself.
+    // Override the getter for every supported version with transport metadata.
+    Object.defineProperty(context, "clientAddress", {
+      get() {
+        const address = clientAddressOf(request);
+        if (address === undefined)
+          throw new Error("Client address is unavailable");
+        return address;
+      },
     });
     if (matched !== undefined) {
       // `createContext` has no route to derive these two from.
