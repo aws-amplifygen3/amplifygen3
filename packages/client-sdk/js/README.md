@@ -283,7 +283,11 @@ packs `auth-js`, `db-js`, `postgrest-js`, and `backend-client-js` into publish-r
 under `build/registry-tarballs/`, with a `manifest.json` (name, version, file, sha256).
 They are published under their workspace names (`@aws-amplifygen3/auth-js`,
 `@aws-amplifygen3/db-js`, `@aws-amplifygen3/postgrest-js`, `@aws-amplifygen3/backend-client-js`), with sibling
-dependencies pinned to the packed versions. A registry uploads the tarballs as they are.
+dependencies pinned to the packed versions. Each tarball carries the package's own README with its
+relative links rewritten for the registry: a sibling package's README link becomes that package's
+registry page, a `LICENSE` or `NOTICE` link names the file the tarball carries, and any other link
+into this repository becomes its URL on the `main` branch. A registry uploads the tarballs as they
+are.
 
 ## Testing
 
