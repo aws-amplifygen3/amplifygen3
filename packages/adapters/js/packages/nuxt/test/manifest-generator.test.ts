@@ -91,6 +91,91 @@ describe("ManifestGenerator", () => {
         true,
       );
     });
+
+    describe("named catch-all handlers (`[...slug]` files)", () => {
+      const compute = { kind: "compute", computeName: "default" };
+
+      function generate(serverRoutes: string[], baseURL = "/") {
+        const info = createBuildInfo({
+          serverRoutes,
+          prerenderedPages: [
+            { routePath: "/about", htmlPath: "about/index.html" },
+          ],
+        });
+        info.nitroConfig.baseURL = baseURL;
+        info.nitroConfig.routeRules = {
+          "/**": { headers: { "x-route-origin": "default-rule" } },
+        };
+        return new ManifestGenerator(info).generate();
+      }
+
+      function routeFor(manifest: { routes: RouteConfiguration[] }, p: string) {
+        return manifest.routes.find((r) => new RegExp(r.source).test(p));
+      }
+
+      it.each(["/", "/app/"])(
+        "sends a named catch-all to the compute ahead of a /** headers rule under %s",
+        (baseURL) => {
+          const manifest = generate(["/api/named/**:slug"], baseURL);
+          const prefix = baseURL === "/" ? "" : "/app";
+          for (const path of [
+            "/api/named/a",
+            "/api/named/a/b",
+            "/api/named/a/",
+          ]) {
+            const route = routeFor(manifest, prefix + path);
+            expect(route?.target, path).toEqual(compute);
+            // No rule header on the route: the handler's own header survives.
+            expect(route?.headers, path).toBeUndefined();
+          }
+          // Neither a sibling prefix nor the literal parameter name is the
+          // handler's route; both fall to the headers rule.
+          for (const path of ["/api/namedx", "/api/named:slug"]) {
+            const route = routeFor(manifest, prefix + path);
+            expect(route?.target, path).toEqual({ kind: "static" });
+            expect(route?.headers, path).toEqual({
+              "x-route-origin": "default-rule",
+            });
+          }
+        },
+      );
+
+      it("emits the same route as the unnamed catch-all", () => {
+        expect(generate(["/api/named/**:slug"], "/app/").routes).toEqual(
+          generate(["/api/named/**"], "/app/").routes,
+        );
+      });
+
+      it("combines with a named segment", () => {
+        const manifest = generate(["/docs/:section/**:rest"]);
+        for (const path of ["/docs/guide/a", "/docs/guide/a/b/"]) {
+          expect(routeFor(manifest, path)?.target, path).toEqual(compute);
+        }
+        for (const path of ["/docs", "/docsx/guide/a"]) {
+          expect(routeFor(manifest, path)?.target, path).toEqual({
+            kind: "static",
+          });
+        }
+      });
+
+      it("skips a root-level named catch-all like /**, keeping static files first", () => {
+        const manifest = generate(["/**:path"]);
+        expect(manifest.routes).toEqual(generate(["/**"]).routes);
+        expect(manifest.routes.some((r) => r.target.kind === "compute")).toBe(
+          false,
+        );
+        for (const path of ["/favicon.ico", "/_nuxt/entry.js", "/about"]) {
+          expect(routeFor(manifest, path)?.target.kind, path).toBe("static");
+        }
+      });
+
+      it("emits one route when a named and an unnamed catch-all share a prefix", () => {
+        const manifest = generate(["/api/files/**", "/api/files/**:path"]);
+        expect(
+          manifest.routes.filter((r) => r.source === "^/api/files(/.*)?$"),
+        ).toHaveLength(1);
+      });
+    });
   });
 
   describe("wildcard redirect destinations", () => {

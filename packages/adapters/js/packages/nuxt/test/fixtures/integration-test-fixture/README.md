@@ -25,6 +25,7 @@ cat .amplify/deployment-manifest.json
 | Redirects        | `/old-home` (307), `/promo` (301)   |
 | Custom headers   | `/headers` (`x-fixture-header`)     |
 | Server API route | `/api/hello`                        |
+| Named catch-all  | `/api/named/**` (`[...slug]` file)  |
 
 On-demand revalidation is not applicable to the Nuxt adapter (caching is edge
 ISR/SWR only).
@@ -37,6 +38,11 @@ The shared output checks also serve the built bundle and verify that wildcard
 redirects preserve their status, expanded destination and query string. Redirect
 requests are not followed, so both the 301 internal and 307 external response
 are checked directly.
+
+`/api/named/**` is a `[...slug]` handler under an `/api/**` header rule. The
+output checks request it through the emulator and expect the handler's own
+`x-route-origin` header, its `slug` parameter and the query string, which
+requires the handler's route to reach the compute directly.
 
 The integration workflow uses `--legacy-peer-deps` for this fixture to avoid an
 npm 10 Arborist peer-resolution crash during installation.
