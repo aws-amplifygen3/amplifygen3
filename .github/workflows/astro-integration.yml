@@ -25,3 +25,44 @@ jobs:
       fixture-build-command: "build"
       fixture-install-flags: ""
       artifact-name: astro-amplify-output
+
+  ssr-base-index:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {
+              label: astro5-ignore,
+              astro: "5.18.2",
+              slash: ignore,
+              base: /docs,
+            }
+          - { label: astro6-ignore, astro: "6.4.8", slash: ignore, base: /docs }
+          - {
+              label: astro7-ignore,
+              astro: "7.4.14",
+              slash: ignore,
+              base: /docs,
+            }
+          - {
+              label: astro7-always,
+              astro: "7.4.14",
+              slash: always,
+              base: /docs,
+            }
+          - { label: astro7-never, astro: "7.4.14", slash: never, base: /docs }
+          - {
+              label: astro7-literal-base,
+              astro: "7.4.14",
+              slash: ignore,
+              base: /v1.0,
+            }
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: astro
+      package-name: "@aws-amplifygen3/adapter-astro"
+      fixture-dir: packages/astro/test/fixtures/ssr-base-index
+      output-test: astro-ssr-base-index.mjs
+      fixture-install-flags: "astro@${{ matrix.astro }}"
+      fixture-env: '{"TEST_BASE":"${{ matrix.base }}","TEST_TRAILING_SLASH":"${{ matrix.slash }}"}'
+      artifact-name: astro-ssr-base-index-${{ matrix.label }}
