@@ -80,6 +80,7 @@
     "@types/fs-extra": "^11.0.4",
     "@types/node": "^20.0.0",
     "astro": "^7.4.13",
+    "fast-check": "4.11.0",
     "typescript": "~5.4.5"
   }
 }
