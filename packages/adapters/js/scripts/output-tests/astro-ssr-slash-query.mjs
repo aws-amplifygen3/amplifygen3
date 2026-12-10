@@ -31,9 +31,14 @@ export async function observe(origin, manifest, mode, base) {
     const requested = prefix + request.spelling + request.query;
     const options = {
       method: request.method,
-      ...(request.method === "POST"
-        ? { body: submitted, headers: { "content-type": "application/json" } }
-        : {}),
+      // Older Astro releases apply their form CSRF check to HEAD too.
+      headers: {
+        origin,
+        ...(request.method !== "GET"
+          ? { "content-type": "application/json" }
+          : {}),
+      },
+      ...(request.method === "POST" ? { body: submitted } : {}),
       signal: AbortSignal.timeout(10000),
     };
     const response = await fetch(origin + requested, {
@@ -79,10 +84,15 @@ export async function observe(origin, manifest, mode, base) {
       ? "/legacy/"
       : "/legacy";
   assert(explicit, "configured 302 route exists");
+  // Early Astro 5 requires a slash on dotted endpoints with `always`.
+  const endpoint =
+    mode === "always" && process.env.TEST_EARLY_ASTRO === "true"
+      ? "/api.json/"
+      : "/api.json";
   for (const [kind, spelling] of [
     ["static", staticCanonical],
     ["static-alternate", staticAlternate],
-    ["endpoint", "/api.json" + query],
+    ["endpoint", endpoint + query],
     ["explicit", explicit],
     ["public", "/control.txt"],
     ...(prefix ? [["outside", "/../outside-base/search"]] : []),
@@ -104,24 +114,34 @@ export async function observe(origin, manifest, mode, base) {
   return rows;
 }
 
-export function verify(rows, mode) {
+export function verify(rows, mode, legacy = false) {
   for (const row of rows) {
     test(`${row.method || "GET"} ${row.requested} (${row.kind})`, () => {
       if (row.kind === "ssr") {
-        assertEqual(row.firstRoute?.target.kind, "compute", "SSR target");
+        const hostingRedirect = legacy && row.needsRedirect;
+        const finalQuery = hostingRedirect ? "" : row.query;
+        assertEqual(
+          row.firstRoute?.target.kind,
+          hostingRedirect ? "redirect" : "compute",
+          "SSR target",
+        );
         assertEqual(
           row.status,
-          row.needsRedirect ? (row.method === "GET" ? 301 : 308) : 200,
+          row.needsRedirect
+            ? hostingRedirect || row.method !== "GET"
+              ? 308
+              : 301
+            : 200,
           "framework status",
         );
         if (row.needsRedirect)
           assertEqual(
             row.headers.location,
-            row.expected + row.query,
-            "Location keeps exact query",
+            row.expected + finalQuery,
+            "Location matches runtime capability",
           );
         assertEqual(row.followedStatus, 200, "followed status");
-        assertEqual(row.followedUrl, row.expected + row.query, "final URL");
+        assertEqual(row.followedUrl, row.expected + finalQuery, "final URL");
         assertEqual(
           row.followedHeaders["x-query-fixture"],
           "middleware",
@@ -132,7 +152,7 @@ export function verify(rows, mode) {
           assertEqual(row.followedBody, "", "HEAD final body");
         } else {
           assert(
-            row.followedBody.includes(htmlText(row.query || "MISSING")),
+            row.followedBody.includes(htmlText(finalQuery || "MISSING")),
             "SSR receives query",
           );
           assert(
@@ -176,7 +196,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       process.env.TEST_BASE || "/",
     );
     console.log(JSON.stringify(rows, null, 2));
-    verify(rows, mode);
+    verify(rows, mode, process.env.TEST_LEGACY_REDIRECT === "true");
   });
   finish("Astro SSR slash query");
 }

@@ -54,10 +54,13 @@ adapter: amplify({
 
 ## Features
 
-SSR pages delegate trailing-slash normalization to Astro with the original
-query and HTTP method. Astro chooses the redirect status (301 for GET, 308
-for other methods). Prerendered pages and configured redirects retain their
-hosting routes.
+On Astro 5.2 and later, SSR pages delegate trailing-slash normalization to Astro with the original
+query and HTTP method. When the alternate slash spelling reaches Astro, it
+chooses the redirect status (301 for GET, 308 for other methods). Prerendered pages and configured redirects retain their
+hosting routes. Astro 5.0/5.1 (or an undetected/prerelease version) retain
+the existing hosting 308 redirect, which does not preserve the query.
+Hosting may normalize the path before compute; this change does not resolve
+host-level trailing-slash loops with `always`.
 
 - SSR, prerendering, and hybrid output
 - Config-level and middleware redirects and rewrites

@@ -12,6 +12,12 @@ encoded query values, an empty query, POST body preservation, and a middleware
 response header. Static pages, an explicit 302, a public file and an endpoint
 are controls. Based runs also check the outside-base boundary.
 
+When testing Astro 5.0/5.1, also set `TEST_LEGACY_REDIRECT=true` at check
+time: the hosting 308 (including its query loss) is intentionally retained.
+For Astro 5.0/5.1/5.2, set `TEST_EARLY_ASTRO=true` at check time so the endpoint
+control uses the slash spelling required by those versions. HEAD and JSON POST
+use a JSON content type to avoid the early framework's form CSRF check.
+
 These are local emulator checks. Static slash redirects and the AWS path
 normalization limitation are outside this SSR fix; this fixture does not
 claim AWS verification or fix bare based-index routing.

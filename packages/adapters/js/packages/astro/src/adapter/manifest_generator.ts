@@ -6,6 +6,7 @@ import {
   AstroRedirectRule,
   AstroRewriteRule,
 } from "./astro_build_analyzer.js";
+import { supportsTrailingSlashRedirect } from "./astro_version.js";
 import { isStaticBuildOutput } from "./build_output.js";
 import {
   basedIndexPattern,
@@ -775,11 +776,23 @@ export class ManifestGenerator {
                 basePath,
               );
               if (slashRedirect) {
-                ssrRoutes.push({
-                  source: slashRedirect.source,
-                  target: { kind: "compute", computeName: this.computeName },
-                  fallback: { kind: "compute", computeName: this.computeName },
-                });
+                // Astro 5.0/5.1 cannot normalize in App: keep their existing
+                // hosting redirect, including its query-dropping behavior.
+                ssrRoutes.push(
+                  supportsTrailingSlashRedirect(buildOutput.astroVersion)
+                    ? {
+                        source: slashRedirect.source,
+                        target: {
+                          kind: "compute",
+                          computeName: this.computeName,
+                        },
+                        fallback: {
+                          kind: "compute",
+                          computeName: this.computeName,
+                        },
+                      }
+                    : slashRedirect,
+                );
               }
             }
 

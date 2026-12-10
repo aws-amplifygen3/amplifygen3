@@ -166,7 +166,7 @@ describe("manifest-generator fixes", () => {
   });
 
   describe("SSR routes apply trailing slash mode", () => {
-    it("with trailingSlash: always, the canonical SSR route requires a slash", () => {
+    it("with trailingSlash: always, SSR routes require trailing slash", () => {
       const input = createBaseInput({
         routes: [
           {
@@ -182,9 +182,7 @@ describe("manifest-generator fixes", () => {
       const manifest = generateManifest(input);
 
       const dashboardRoute = manifest.routes.find(
-        (r) =>
-          r.target.kind === "compute" &&
-          new RegExp(r.source).test("/dashboard/"),
+        (r) => r.target.kind === "compute" && r.source.includes("dashboard"),
       );
       expect(dashboardRoute).toBeDefined();
 
@@ -193,7 +191,7 @@ describe("manifest-generator fixes", () => {
       expect(re.test("/dashboard")).toBe(false);
     });
 
-    it("with trailingSlash: never, the canonical SSR route has no slash", () => {
+    it("with trailingSlash: never, SSR routes do not require trailing slash", () => {
       const input = createBaseInput({
         routes: [
           {
@@ -209,9 +207,7 @@ describe("manifest-generator fixes", () => {
       const manifest = generateManifest(input);
 
       const dashboardRoute = manifest.routes.find(
-        (r) =>
-          r.target.kind === "compute" &&
-          new RegExp(r.source).test("/dashboard"),
+        (r) => r.target.kind === "compute" && r.source.includes("dashboard"),
       );
       expect(dashboardRoute).toBeDefined();
 
@@ -673,7 +669,7 @@ describe("generateManifest — SSR routes", () => {
     expect(computeRoutes.filter((r) => r.source === "^/$")).toHaveLength(0);
   });
 
-  it("delegates the alternate SSR page spelling to Astro", () => {
+  it("generates slash redirect for SSR pages with known pathname", () => {
     const manifest = generateManifest(
       createBaseInput({
         routes: [
@@ -688,10 +684,14 @@ describe("generateManifest — SSR routes", () => {
       }),
     );
 
-    const route = manifest.routes.find((r) =>
-      new RegExp(r.source).test("/dashboard"),
+    const redirect = manifest.routes.find(
+      (r) =>
+        r.target.kind === "redirect" &&
+        r.target.statusCode === 308 &&
+        r.source.includes("dashboard"),
     );
-    expect(route?.target).toEqual({ kind: "compute", computeName: "default" });
+    expect(redirect).toBeDefined();
+    expect(redirect!.target.targetUri).toBe("/dashboard/");
   });
 
   it("does not generate slash redirect for SSR endpoints", () => {

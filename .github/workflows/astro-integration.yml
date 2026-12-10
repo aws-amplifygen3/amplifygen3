@@ -31,6 +31,54 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - {
+              label: astro5.0.0-always,
+              astro: "5.0.0",
+              slash: always,
+              base: "/",
+              legacy: "true",
+              early: "true",
+            }
+          - {
+              label: astro5.0.0-never,
+              astro: "5.0.0",
+              slash: never,
+              base: "/",
+              legacy: "true",
+              early: "true",
+            }
+          - {
+              label: astro5.1.0-always,
+              astro: "5.1.0",
+              slash: always,
+              base: "/",
+              legacy: "true",
+              early: "true",
+            }
+          - {
+              label: astro5.1.0-never,
+              astro: "5.1.0",
+              slash: never,
+              base: "/",
+              legacy: "true",
+              early: "true",
+            }
+          - {
+              label: astro5.2.0-always,
+              astro: "5.2.0",
+              slash: always,
+              base: "/",
+              legacy: "false",
+              early: "true",
+            }
+          - {
+              label: astro5.2.0-never,
+              astro: "5.2.0",
+              slash: never,
+              base: "/",
+              legacy: "false",
+              early: "true",
+            }
           - { label: astro5-always, astro: "5.18.2", slash: always, base: "/" }
           - { label: astro5-never, astro: "5.18.2", slash: never, base: "/" }
           - { label: astro6-always, astro: "6.4.8", slash: always, base: "/" }
@@ -58,5 +106,5 @@ jobs:
       output-test: astro-ssr-slash-query.mjs
       fixture-build-command: "build"
       fixture-install-flags: "astro@${{ matrix.astro }}"
-      fixture-env: '{"TEST_SLASH":"${{ matrix.slash }}","TEST_BASE":"${{ matrix.base }}"}'
+      fixture-env: '{"TEST_SLASH":"${{ matrix.slash }}","TEST_BASE":"${{ matrix.base }}","TEST_LEGACY_REDIRECT":"${{ matrix.legacy }}","TEST_EARLY_ASTRO":"${{ matrix.early }}"}'
       artifact-name: astro-ssr-slash-query-${{ matrix.label }}
