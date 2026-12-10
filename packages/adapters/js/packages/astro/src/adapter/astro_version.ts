@@ -68,3 +68,14 @@ function readAstroVersion(anchor: string): string | undefined {
   }
   return undefined;
 }
+
+/** Astro App gained trailing-slash redirects in 5.2.0. Unknown/prerelease
+ * versions keep hosting redirects rather than assuming runtime support.
+ */
+export function supportsTrailingSlashRedirect(astroVersion: string): boolean {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:\+[0-9A-Za-z.-]+)?$/.exec(astroVersion);
+  if (!match) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  return major > 5 || (major === 5 && minor >= 2);
+}
