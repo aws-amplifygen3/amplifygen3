@@ -1,5 +1,6 @@
 import type { SSRManifest } from "astro";
 import { App } from "astro/app";
+import { once } from "node:events";
 
 /** What the runtime needs from an Astro App; satisfied by `App` and by `createApp()`. */
 export type AstroApp = Pick<App, "match" | "render">;
@@ -582,6 +583,16 @@ export function startServer(app: AstroApp) {
   const port = parseInt(process.env.PORT || "3000", 10);
 
   const server = createServer(async (req: IncomingMessage, res) => {
+    const disconnected = new AbortController();
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    const onDisconnect = () => {
+      if (res.writableEnded) return;
+      disconnected.abort();
+      // A producer's cleanup can reject; it must not escape the request.
+      void reader?.cancel().catch(() => {});
+    };
+    res.on("close", onDisconnect);
+    res.on("error", onDisconnect);
     try {
       const protocol =
         (req.headers["x-forwarded-proto"] as string | undefined) ?? "http";
@@ -614,6 +625,12 @@ export function startServer(app: AstroApp) {
         }),
       );
 
+      // The client may have left while Astro was preparing its response.
+      if (res.destroyed) {
+        await response.body?.cancel().catch(() => {});
+        return;
+      }
+
       // Preserve multiple Set-Cookie values.
       const responseHeaders: Record<string, string | string[]> = {};
       response.headers.forEach((value, key) => {
@@ -627,25 +644,34 @@ export function startServer(app: AstroApp) {
       res.writeHead(response.status, responseHeaders);
 
       if (response.body) {
-        const reader = response.body.getReader();
-        let done = false;
-        while (!done) {
-          const result = await reader.read();
-          done = result.done;
-          if (result.value) {
-            res.write(result.value);
+        reader = response.body.getReader();
+        try {
+          while (!disconnected.signal.aborted) {
+            const { done, value } = await reader.read();
+            if (done || disconnected.signal.aborted) break;
+            if (!res.write(value)) {
+              await once(res, "drain", { signal: disconnected.signal });
+            }
           }
+        } finally {
+          reader.releaseLock();
+          reader = undefined;
         }
       }
-      res.end();
+      if (!res.destroyed) res.end();
     } catch (err) {
+      if (disconnected.signal.aborted) return;
       console.error("Request error:", err);
+      if (res.destroyed) return;
       if (!res.headersSent) {
         res.writeHead(500, { "content-type": "text/plain" });
         res.end("Internal Server Error");
       } else {
         res.end();
       }
+    } finally {
+      res.off("close", onDisconnect);
+      res.off("error", onDisconnect);
     }
   });
 
