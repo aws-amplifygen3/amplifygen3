@@ -41,6 +41,10 @@ describe('BackendClient', () => {
 
   test('it should throw an error if no valid params are provided', async () => {
     expect(() => createClient('', KEY)).toThrow('backendUrl is required.')
+    expect(() => createClient('', KEY)).toThrow(
+      'If you pass AMPLIFY_BACKEND_URL, it is empty: run the app with "aws amplifygen3 local run", ' +
+        'or deploy it with "aws amplifygen3 deploy".'
+    )
     expect(() => createClient(URL, '')).toThrow(
       /publishableKey is required unless `awsCredentialsProvider` is set/
     )
