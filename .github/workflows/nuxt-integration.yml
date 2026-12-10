@@ -37,3 +37,23 @@ jobs:
       fixture-build-command: "build"
       fixture-install-flags: "--legacy-peer-deps"
       artifact-name: nuxt-header-inheritance-amplify-output
+
+  based-client-assets:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: nuxt3-root, nuxt: "3.21.11", base: "/" }
+          - { label: nuxt3-base, nuxt: "3.21.11", base: "/app/" }
+          - { label: nuxt4-root, nuxt: "4.7.1", base: "/" }
+          - { label: nuxt4-base, nuxt: "4.7.1", base: "/app/" }
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: nuxt
+      package-name: "@aws-amplifygen3/adapter-nuxt"
+      fixture-dir: packages/nuxt/test/fixtures/based-client-assets-fixture
+      output-test: nuxt-based-client-assets.mjs
+      fixture-build-command: "build"
+      fixture-install-flags: "--legacy-peer-deps nuxt@${{ matrix.nuxt }}"
+      fixture-env: '{"TEST_BASE":"${{ matrix.base }}"}'
+      artifact-name: nuxt-based-client-assets-${{ matrix.label }}
