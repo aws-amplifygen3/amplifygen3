@@ -162,7 +162,7 @@ describe('createAuthClient (better-auth idiom)', () => {
     const state = await makeClient(fetchImpl).refetch()
 
     expect(state.data?.user.email).toBe('a@example.com')
-    expect(state.data?.user.created_at).toBe('2026-09-01T00:00:00.000Z')
+    expect(state.data?.user.createdAt).toBe('2026-09-01T00:00:00.000Z')
   })
 
   test('token mints a JWT from the cookie via /token', async () => {

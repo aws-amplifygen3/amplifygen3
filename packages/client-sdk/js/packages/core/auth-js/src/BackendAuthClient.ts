@@ -2183,6 +2183,7 @@ export default class BackendAuthClient {
       app_metadata: {},
       aud: 'authenticated',
       role: 'authenticated',
+      createdAt: '',
       created_at: '',
     }
   }
@@ -2205,6 +2206,8 @@ export default class BackendAuthClient {
       app_metadata: {},
       aud: 'authenticated',
       role: 'authenticated',
+      createdAt: createdAt ?? '',
+      updatedAt,
       created_at: createdAt ?? '',
       updated_at: updatedAt,
       email_confirmed_at: raw.emailVerified ? (updatedAt ?? createdAt) : undefined,
