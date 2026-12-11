@@ -319,8 +319,10 @@ export interface UserMetadata {
  * ISO-8601 strings. When that read fails but the JWT exchange succeeds, the user is built from
  * the JWT's claims instead, and only `id`, `email` and `name` carry the user's own values.
  *
- * The last five fields hold fixed or derived values, kept for code written against that session
- * shape: `role` and `aud` (`'authenticated'`), two empty metadata objects, and
+ * The timestamps are `createdAt` and `updatedAt`, as on the backend's user record and every other
+ * auth type. `created_at` and `updated_at` hold the same values under the legacy names and are
+ * deprecated. The last five fields hold fixed or derived values, kept for code written against
+ * that session shape: `role` and `aud` (`'authenticated'`), two empty metadata objects, and
  * `email_confirmed_at`. Read `name`, `image` and `emailVerified` instead.
  */
 export interface User {
@@ -336,12 +338,23 @@ export interface User {
   emailVerified?: boolean
   /** Whether two-factor is on for this user (a backend with `plugins.twoFactor`). */
   twoFactorEnabled?: boolean
-  /** When the account was created; the empty string when the user was built from the JWT claims. */
+  /**
+   * When the account was created; the empty string when the user was built from the JWT claims.
+   * The SDK always sets it.
+   *
+   * It is optional only so that a `User` literal setting just `created_at`, such as a test mock,
+   * still type-checks. Building a `User` that way is deprecated: set `createdAt`. It becomes
+   * required when `created_at` and `updated_at` are removed.
+   */
+  createdAt?: string
+  /** When the user's record last changed; absent when the user was built from the JWT claims. */
+  updatedAt?: string
+  /** @deprecated The same value as {@link User.createdAt}, under the legacy name. Read `createdAt`. */
   created_at: string
-  /** When the user's record last changed. */
+  /** @deprecated The same value as {@link User.updatedAt}, under the legacy name. Read `updatedAt`. */
   updated_at?: string
   /**
-   * `updated_at` (or `created_at`) when `emailVerified` is true, else absent. The backend does
+   * `updatedAt` (or `createdAt`) when `emailVerified` is true, else absent. The backend does
    * not record when the address was confirmed, so this is not that time: read `emailVerified`.
    */
   email_confirmed_at?: string

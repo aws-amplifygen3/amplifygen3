@@ -37,6 +37,8 @@ const USER_FIELDS = [
   'image',
   'emailVerified',
   'twoFactorEnabled',
+  'createdAt',
+  'updatedAt',
   'created_at',
   'updated_at',
   'email_confirmed_at',
@@ -45,6 +47,21 @@ const USER_FIELDS = [
   'app_metadata',
   'user_metadata',
 ] as const
+
+/**
+ * The `User` fields kept under their legacy snake_case names for code written against that shape,
+ * each with the camelCase field an app reads instead, or `null` when it has none (a fixed or derived
+ * value). Every other field is camelCase, as on the backend's user record, so an app that reads a
+ * field by the record's name finds it. A new snake_case field fails the tests below: name it in
+ * camelCase, or add it here with its camelCase twin.
+ */
+const LEGACY_COMPAT_USER_FIELDS: Record<string, (typeof USER_FIELDS)[number] | null> = {
+  created_at: 'createdAt',
+  updated_at: 'updatedAt',
+  email_confirmed_at: null, // derived; read emailVerified
+  app_metadata: null, // always {}
+  user_metadata: null, // always {}
+}
 
 /** Every event `onAuthStateChange` delivers. */
 const EMITTED_EVENTS = [
@@ -99,6 +116,29 @@ describe('the public session types describe what the client returns', () => {
     expect(sortedKeys((await sessionFor(SERVER_USER)).user)).toEqual([...USER_FIELDS].sort())
   })
 
+  test('every User field is camelCase except the named legacy aliases', () => {
+    const snake = USER_FIELDS.filter((field) => field.includes('_') && !(field in LEGACY_COMPAT_USER_FIELDS))
+
+    expect(snake).toEqual([])
+  })
+
+  test('every legacy alias with a camelCase twin has that twin on User', () => {
+    const missing = Object.entries(LEGACY_COMPAT_USER_FIELDS).filter(
+      ([, twin]) => twin !== null && !(USER_FIELDS as readonly string[]).includes(twin)
+    )
+
+    expect(missing).toEqual([])
+  })
+
+  test('createdAt and updatedAt carry the server record timestamps, as do the deprecated snake_case names', async () => {
+    const { user } = await sessionFor(SERVER_USER)
+
+    expect(user.createdAt).toBe(SERVER_USER.createdAt)
+    expect(user.updatedAt).toBe(SERVER_USER.updatedAt)
+    expect(user.created_at).toBe(user.createdAt)
+    expect(user.updated_at).toBe(user.updatedAt)
+  })
+
   test('a user with no picture has no image, not the null the server sends', async () => {
     const session = await sessionFor({ ...SERVER_USER, image: null })
 
@@ -130,6 +170,7 @@ describe('the public session types describe what the client returns', () => {
       aud: 'authenticated',
       app_metadata: {},
       user_metadata: {},
+      createdAt: '',
       created_at: '',
     })
   })

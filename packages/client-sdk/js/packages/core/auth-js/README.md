@@ -347,15 +347,20 @@ The user (the `User` type, also `data.user` from `getUser()` and the sign-ins) h
 | `image`                         | The profile picture URL; absent when none is set.                                  |
 | `emailVerified`                 | Whether the email address is verified.                                             |
 | `twoFactorEnabled`              | Whether two-factor is on (a backend that enables two-factor).                      |
-| `created_at`, `updated_at`      | ISO-8601 strings: when the account was created and last changed.                   |
+| `createdAt`, `updatedAt`        | ISO-8601 strings: when the account was created and last changed.                   |
+| `created_at`, `updated_at`      | Deprecated: the same values under the legacy names. Read `createdAt`.              |
 | `role`, `aud`                   | Always `'authenticated'`: fixed values, not application roles.                     |
 | `app_metadata`, `user_metadata` | Always `{}`: the backend keeps no per-user metadata.                               |
-| `email_confirmed_at`            | `updated_at` (or `created_at`) when the address is verified: read `emailVerified`. |
+| `email_confirmed_at`            | `updatedAt` (or `createdAt`) when the address is verified: read `emailVerified`.   |
 
 When the server's record cannot be read as the session is minted, the user is built from the
-JWT alone. Only `id`, `email` and `name` come from it, and `created_at` is `''`. `role`, `aud`
-and the two metadata fields hold the fixed values above. `image`, `emailVerified`,
-`twoFactorEnabled`, `updated_at` and `email_confirmed_at` are absent.
+JWT alone. Only `id`, `email` and `name` come from it, and `createdAt` (and `created_at`) is `''`.
+`role`, `aud` and the two metadata fields hold the fixed values above. `image`, `emailVerified`,
+`twoFactorEnabled`, `updatedAt`, `updated_at` and `email_confirmed_at` are absent.
+
+The `User` type marks `createdAt` optional, though the SDK always sets it, so that a `User`
+built by hand with only `created_at` (a test mock, say) still type-checks. That is deprecated:
+set `createdAt`. It becomes required when `created_at` and `updated_at` are removed.
 
 There is no phone number, last sign-in time, or list of linked identities on the user. Linked
 accounts come from `identities.list()` (`listAccounts()` on the `createAuthClient` client), and
