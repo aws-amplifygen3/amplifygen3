@@ -188,6 +188,24 @@ function sleep(ms: number, signal: AbortSignal | null | undefined): Promise<void
 }
 
 /**
+ * Release a superseded response's body without delaying the next attempt: nothing reads it. A
+ * custom `fetch` may return a body that is not a WHATWG stream (a Node stream has no `cancel`),
+ * or a `cancel` that returns no promise, so a failure here never stops the retry.
+ */
+function releaseBody(response: Response): void {
+  try {
+    const cancelled: unknown = (response.body as { cancel?: () => unknown } | null)?.cancel?.()
+    if (cancelled instanceof Promise) {
+      cancelled.catch(() => {
+        // Cleanup failure must not prevent the next attempt.
+      })
+    }
+  } catch {
+    // Nothing to release.
+  }
+}
+
+/**
  * Send a bearer or anon request through `fetch`, retrying a transient data-plane outcome.
  * Retry eligibility is shared with the SigV4 path via {@link isTransientRetryable} and
  * {@link isRetryableSendError}. Only the waiting policy differs: plain fetch honors readable
@@ -224,10 +242,7 @@ async function fetchWithTransientRetry(
     const hintSecs = parseRetryAfter(response.headers.get('retry-after'))
     if (hintSecs !== undefined && hintSecs > MAX_RETRY_AFTER_SECONDS) return response
     const delayMs = Math.max((hintSecs ?? 0) * 1000, transportRetryDelayMs(attempt))
-    // Nothing reads a superseded response; release its body without delaying the next attempt.
-    void response.body?.cancel().catch(() => {
-      // Cleanup failure must not prevent the next attempt.
-    })
+    releaseBody(response)
     await sleep(delayMs, signal)
   }
 }

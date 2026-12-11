@@ -402,7 +402,7 @@ describe('shared transient response eligibility', () => {
     const read = method === 'GET' || method === 'HEAD'
     const expected =
       status === 429 ||
-      ([502, 503, 504].includes(status) && (read || (status === 503 && hint !== null)))
+      ([502, 503, 504].includes(status) && (read || (status !== 502 && hint !== null)))
     expect(isTransientRetryable(status, method, headers)).toBe(expected)
   })
 })
@@ -429,7 +429,7 @@ describe('signed write retry marker', () => {
       fetch: fn,
       maxAttempts: 3,
     })
-    const retry = status === 503 && hint !== null
+    const retry = status !== 502 && hint !== null
     expect(result.response.status).toBe(retry ? 200 : status)
     expect(calls).toHaveLength(retry ? 2 : 1)
     expect(await result.response.text()).toBe(retry ? 'final' : 'original')
