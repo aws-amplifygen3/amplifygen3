@@ -88,6 +88,6 @@
     "fs-extra": "^11.2.0",
     "path-to-regexp": "~8.4.0",
     "typescript": "~5.4.5",
-    "vitest": "^4.1.12"
+    "vitest": "^5.1.2"
   }
 }
