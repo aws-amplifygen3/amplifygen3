@@ -351,8 +351,8 @@ one carries.
 
 All data transports share the same retry eligibility: a `429` may be retried for any method;
 `502`/`503`/`504` may be retried for GET/HEAD. A write (POST/PATCH/DELETE) may be retried only
-on a `503` carrying `Retry-After`, the gateway's marker that the request did not commit.
-A `Retry-After` on `502`/`504` does not authorize a write retry. Marker presence controls
+on a `503` or `504` carrying `Retry-After`, the gateway's marker that the request did not
+commit. A `Retry-After` on a `502` does not authorize a write retry. Marker presence controls
 eligibility even if its value is empty or unreadable; parsing controls the wait instead.
 Network errors are retried only for GET/HEAD, and caller cancellation is never retried.
 

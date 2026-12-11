@@ -231,10 +231,14 @@ function webStorage(choice: 'localStorage' | 'sessionStorage'): Storage | null {
  * request past a server's header limit (431). A jar in `overflow` still signs the browser in, but
  * the app's server does not see it; the client warns once when that happens. A jar lives in one
  * place: each write removes the other copy, and a cookie the browser dropped without an error is
- * caught by reading it back. Without `overflow` the cookie is chunked, as with `'cookie'`.
+ * caught by reading it back. Without `overflow` the cookie is chunked, as with `'cookie'`. A jar
+ * neither `overflow` nor the chunked cookies hold (too large, or dropped) is kept in memory for
+ * this page, with a warning, so a write never throws out of sign-in.
  */
 export class DefaultJarStore implements StorageLike {
   private warned = false
+  private warnedMemory = false
+  private readonly memory = new Map<string, string>()
 
   constructor(
     private readonly cookie: CookieStorage,
@@ -243,29 +247,59 @@ export class DefaultJarStore implements StorageLike {
 
   getItem(key: string): string | null {
     // The cookie first: the app's server may have rewritten it (`createServerAuth` setCookies).
-    return this.cookie.getItem(key) ?? this.overflowGet(key)
+    return this.cookie.getItem(key) ?? this.overflowGet(key) ?? this.memory.get(key) ?? null
   }
 
   setItem(key: string, value: string): void {
-    if (!this.overflow) return this.cookie.setItem(key, value)
-    if (fitsOneCookie(value)) {
+    this.memory.delete(key)
+    if (!this.overflow) return this.chunkedOrMemory(key, value)
+    const fits = fitsOneCookie(value)
+    if (fits) {
       this.cookie.setItem(key, value)
       if (this.cookie.getItem(key) === value) return this.overflowRemove(key)
-    } else {
-      this.warnOnce(value)
     }
     try {
       this.overflow.setItem(key, value)
     } catch {
       // localStorage is full: keep the jar in chunked cookies rather than lose it.
-      return this.cookie.setItem(key, value)
+      return this.chunkedOrMemory(key, value)
     }
+    if (!fits) this.warnOnce(value)
     this.cookie.removeItem(key)
   }
 
   removeItem(key: string): void {
     this.cookie.removeItem(key)
     this.overflowRemove(key)
+    this.memory.delete(key)
+  }
+
+  /** Whether a jar is held in memory, so it will not survive a page load. */
+  get inMemory(): boolean {
+    return this.memory.size > 0
+  }
+
+  /**
+   * The jar in chunked cookies, read back as `setItem` does, or in memory for this page when it
+   * is too large for them or the browser dropped them. Either way it is the only copy.
+   */
+  private chunkedOrMemory(key: string, value: string): void {
+    try {
+      this.cookie.setItem(key, value)
+      if (this.cookie.getItem(key) === value) return this.overflowRemove(key)
+    } catch {
+      // Too large for the cookie store: kept in memory below.
+    }
+    this.cookie.removeItem(key)
+    this.overflowRemove(key)
+    this.memory.set(key, value)
+    if (this.warnedMemory) return
+    this.warnedMemory = true
+    console.warn(
+      `[auth-js] The session (${stringToBase64URL(value).length} characters) could not be kept ` +
+        'in localStorage or the cookie store; keeping it in memory for this page. It will not ' +
+        'survive a reload.'
+    )
   }
 
   /**
@@ -394,11 +428,13 @@ export class SynchronousStore implements StorageLike {
 
 /**
  * Whether a resolved store keeps the session across a page load: not memory, whether chosen, a
- * fallback for an unavailable store, or a custom store that switched to memory mid-page.
+ * fallback for an unavailable store, a custom store that switched to memory mid-page, or the
+ * default store holding a jar neither localStorage nor the cookies kept.
  * Ask it at use time, since that switch can come after the store is resolved.
  */
 export function survivesLoad(store: StorageLike): boolean {
   if (store instanceof MemoryStorage) return false
+  if (store instanceof DefaultJarStore) return !store.inMemory
   return !(store instanceof SynchronousStore && store.inMemory)
 }
 
@@ -418,31 +454,14 @@ function synchronousStore(store: StorageLike): StorageLike {
 }
 
 /**
- * Move a jar an earlier default left in `localStorage` into the cookie store, so a user signed in
- * before the default became `cookie` stays signed in. A jar already in the cookie wins, and the
- * `localStorage` copy is removed once the cookie holds it, so it is moved once. A jar the cookie
- * store refuses (too large, or dropped by the browser) stays in `localStorage`: with no
- * `sessionStore` set it is still read from there; with `'cookie'` the client reads as signed out
- * until the next sign-in.
+ * Move a jar an earlier default left in `localStorage` into the cookie, so a user signed in
+ * before the default became the cookie stays signed in. Only the default store (no
+ * `sessionStore` set) does this, and a jar already in its cookie wins
+ * ({@link DefaultJarStore.adoptOverflow}). A chosen store reads only itself: `'cookie'` never
+ * reads `localStorage`, and `'localStorage'` never reads the cookie.
  */
 export function adoptLocalStorageJar(store: StorageLike, key: string): void {
-  if (store instanceof DefaultJarStore) return store.adoptOverflow(key)
-  if (!(store instanceof CookieStorage)) return
-  let legacy: Storage | undefined
-  let value: string | null
-  try {
-    legacy = (globalThis as Record<string, unknown>).localStorage as Storage | undefined
-    value = legacy?.getItem(key) ?? null
-  } catch {
-    return
-  }
-  if (!legacy || value === null) return
-  try {
-    if (store.getItem(key) === null) store.setItem(key, value)
-    if (store.getItem(key) !== null) legacy.removeItem(key)
-  } catch {
-    // Left in localStorage: the cookie store refused it.
-  }
+  if (store instanceof DefaultJarStore) store.adoptOverflow(key)
 }
 
 /** A stored cookie: its value and, when the backend gave one, when it expires (epoch ms). */

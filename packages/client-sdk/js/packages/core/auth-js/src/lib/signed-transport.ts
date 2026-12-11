@@ -32,11 +32,18 @@ const TRANSIENT_5XX_STATUS = new Set([502, 503, 504])
 const IDEMPOTENT_METHODS = new Set(['GET', 'HEAD'])
 
 /**
+ * The statuses on which `Retry-After` is the gateway's marker that the database refused the
+ * request, so nothing ran: a 503 (could not connect) and a 504 (timed out waiting for a pooled
+ * connection). The gateway never sets it on a 502.
+ */
+const NOT_COMMITTED_MARKER_STATUS = new Set([503, 504])
+
+/**
  * Whether a backend response may be re-sent, shared by signed and plain-fetch requests.
  * A 429 is a throttle the backend never served, so any method may re-send it. A 502/503/504
- * may have committed upstream, so only GET/HEAD re-send it, unless it is a 503 carrying
- * `Retry-After`: the gateway's marker for a request that did not commit. The gateway never
- * sets that marker on 502/504; a header from another hop cannot authorize a write retry.
+ * may have committed upstream, so only GET/HEAD re-send it, unless it is a 503 or 504 carrying
+ * `Retry-After`: the gateway's marker for a request that did not commit. A header on a 502
+ * comes from another hop and cannot authorize a write retry.
  */
 export function isTransientRetryable(
   status: number,
@@ -45,7 +52,10 @@ export function isTransientRetryable(
 ): boolean {
   if (status === 429) return true
   if (!TRANSIENT_5XX_STATUS.has(status)) return false
-  return IDEMPOTENT_METHODS.has(method) || (status === 503 && headers.get('retry-after') !== null)
+  return (
+    IDEMPOTENT_METHODS.has(method) ||
+    (NOT_COMMITTED_MARKER_STATUS.has(status) && headers.get('retry-after') !== null)
+  )
 }
 
 /**
