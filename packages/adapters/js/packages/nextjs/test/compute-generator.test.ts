@@ -192,7 +192,7 @@ describe("generateMiddlewareCompute", () => {
     expect(handlerContent).toContain('"locales": ["en", "fr"]');
   });
 
-  it("leaves the middleware handler unchanged for an app with only a basePath", async () => {
+  it("passes only the basePath to the middleware handler for an app with only a basePath", async () => {
     const chunksDir = path.join(distDir, "server", "chunks");
     const runtimeChunk = path.join(chunksDir, "[turbopack]_runtime.js");
     fs.writeFileSync(
@@ -228,7 +228,7 @@ describe("generateMiddlewareCompute", () => {
       "utf-8",
     );
     expect(handlerContent).toContain(
-      'createHandler(middleware, { contract: "adapter" })',
+      'createHandler(middleware, { contract: "adapter", basePath: "/docs" })',
     );
     expect(handlerContent).not.toContain("withNextConfig");
   });
@@ -504,12 +504,12 @@ describe("generateMiddlewareCompute", () => {
     expect(handlerContent).toContain('"locales": ["en", "fr"]');
   });
 
-  it("leaves the edge runtime middleware handler unchanged for an app with only a basePath", async () => {
+  it("passes only the basePath to the edge runtime middleware handler for an app with only a basePath", async () => {
     const handlerContent = await handlerFor(await edgeRuntimeMiddleware(), {
       basePath: "/docs",
     });
     expect(handlerContent).toContain(
-      'createHandler(middleware, { contract: "adapter" })',
+      'createHandler(middleware, { contract: "adapter", basePath: "/docs" })',
     );
     expect(handlerContent).not.toContain("withNextConfig");
   });
@@ -524,11 +524,13 @@ describe("generateMiddlewareCompute", () => {
     expect(handlerContent).toContain('"locales": ["en", "fr"]');
   });
 
-  it("leaves the ESM middleware handler unchanged for an app with only a basePath", async () => {
+  it("passes only the basePath to the ESM middleware handler for an app with only a basePath", async () => {
     const handlerContent = await handlerFor(await esmMiddleware(), {
       basePath: "/docs",
     });
-    expect(handlerContent).toContain("createHandler(middleware)");
+    expect(handlerContent).toContain(
+      'createHandler(middleware, { basePath: "/docs" })',
+    );
     expect(handlerContent).not.toContain("withNextConfig");
   });
 

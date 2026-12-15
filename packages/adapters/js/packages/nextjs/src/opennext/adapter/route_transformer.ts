@@ -11,7 +11,7 @@ import type {
 import logger from "@opennextjs/aws/logger.js";
 import { pathToRegexp } from "path-to-regexp";
 import { readMiddlewareManifest } from "./build_analyzer.js";
-import { MIDDLEWARE_COMPUTE_NAME, NEXT_DATA_PATTERN } from "./types.js";
+import { MIDDLEWARE_COMPUTE_NAME } from "./types.js";
 import { replaceAnyCharClass } from "../../route-regex.js";
 import {
   type LocalizeMatcherOptions,
@@ -186,11 +186,6 @@ export function generateMiddlewareSection(
     },
   );
   if (matcher.length === 0) return undefined;
-
-  // Always append _next/data matcher per Amplify Middleware-Adapter API spec.
-  // A redundant matcher is harmless (first match wins), while missing it when
-  // a negative lookahead excludes _next/data is a correctness issue.
-  matcher.push({ source: toFancyRegex(NEXT_DATA_PATTERN) });
 
   return {
     preCache: {
