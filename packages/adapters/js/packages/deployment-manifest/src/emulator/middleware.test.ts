@@ -1,10 +1,11 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { MiddlewareConfig } from "../types.js";
 import {
   applyRequestModifications,
   applyResponseHeaderOps,
   decodeOutcome,
+  isReservedRequestHeader,
   matchesMiddleware,
 } from "./middleware.js";
 
@@ -331,7 +332,7 @@ describe("applyRequestModifications", () => {
       method: "POST",
       requestHeaderOps: [
         { seq: 0, op: "append", name: "X-Auth", value: "injected" },
-        { seq: 1, op: "remove", name: "X-Old", value: "" },
+        { seq: 1, op: "remove", name: "X-Old", value: "1" },
       ],
       responseHeaderOps: [],
     });
@@ -370,6 +371,77 @@ describe("applyRequestModifications", () => {
       responseHeaderOps: [],
     });
     expect(req.headers["x-auth"]).toBe("from-mw");
+  });
+
+  it("removes only a value equal to the op's, as the router does", () => {
+    // The router's remove is remove-first-matching-value: `remove ""` alone leaves a
+    // client's non-empty value in place, which is why adapters send `set ""` first.
+    const req = fakeReq("/x", { "x-client": "forged" });
+    applyRequestModifications(req, {
+      kind: "modifiedRequest",
+      requestHeaderOps: [{ seq: 0, op: "remove", name: "x-client", value: "" }],
+      responseHeaderOps: [],
+    });
+    expect(req.headers["x-client"]).toBe("forged");
+  });
+
+  it("drops edits to router-reserved request headers and applies the rest", () => {
+    // The platform router refuses these edits and forwards the request without
+    // them; a middleware relying on one must fail here, not only once deployed.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const outcome = decodeOutcome(
+        {
+          statusCode: 200,
+          headers: {
+            "x-amplify-middleware-result": "modifiedRequest",
+            "x-amplify-middleware-req-0-header-set-x-amplify-astro-locals":
+              "payload.sig",
+            "x-amplify-middleware-req-1-header-set-X-Amplify-Route-Hint": "S3",
+            "x-amplify-middleware-req-2-header-set-x-deployment-id": "other",
+            "x-amplify-middleware-req-3-header-set-content-length": "0",
+            "x-amplify-middleware-req-4-header-set-amplify-astro-locals":
+              "payload.sig",
+            "x-amplify-middleware-req-5-header-set-x-custom": "added",
+          },
+        },
+        Buffer.from(""),
+      );
+      if (outcome.kind !== "modifiedRequest") {
+        throw new Error("expected modifiedRequest");
+      }
+      const req = fakeReq("/x", {
+        "x-deployment-id": "dep-1",
+        "content-length": "7",
+      });
+      applyRequestModifications(req, outcome);
+      expect(req.headers).toEqual({
+        "x-deployment-id": "dep-1",
+        "content-length": "7",
+        "amplify-astro-locals": "payload.sig",
+        "x-custom": "added",
+      });
+      expect(warn.mock.calls.map((c) => c.join(" ")).join("\n")).toContain(
+        '"x-amplify-astro-locals"',
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe("isReservedRequestHeader", () => {
+  it.each([
+    ["x-amplify-anything", true],
+    ["X-Amplify-Astro-Locals", true],
+    ["x-project-id", true],
+    ["Transfer-Encoding", true],
+    ["x-amplify", false],
+    ["amplify-astro-locals", false],
+    ["x-auth", false],
+    ["cookie", false],
+  ])("%s -> %s", (name, reserved) => {
+    expect(isReservedRequestHeader(name)).toBe(reserved);
   });
 });
 
