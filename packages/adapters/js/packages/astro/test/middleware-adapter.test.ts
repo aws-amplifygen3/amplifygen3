@@ -856,7 +856,7 @@ describe("request header overrides on the wire", () => {
     const result = translateNext(
       overrideResponse({
         "x-middleware-override-headers":
-          "host,content-length,x-forwarded-host,x-forwarded-proto,x-amplify-astro-locals,x-gone",
+          "host,content-length,x-forwarded-host,x-forwarded-proto,x-amplify-anything,x-gone",
       }),
     );
 

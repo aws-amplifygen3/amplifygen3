@@ -184,48 +184,42 @@ function localsOf(request: Request): Record<string, unknown> | undefined {
 }
 
 /**
- * Admits or refuses a request based on the locals it presents, exactly once.
+ * Attaches the locals a request presents, exactly once, and strips their transport.
  *
  * Runs before anything is matched or rendered, and is the ONLY place the forwarded
- * header is verified — verifying again downstream would repeat the HMAC work and log
- * the same complaint twice per request.
+ * header is verified: verifying again downstream would repeat the HMAC work.
  *
- * A forged header is refused with 403 rather than served without locals: it targets
- * exactly the trust a page places in middleware. A verified one is attached to the
- * request through Astro's own `astro.locals` symbol, MERGED over anything already
- * there, so an integration or a host that set locals keeps them.
+ * A verified value is MERGED over locals already attached through Astro's own
+ * `astro.locals` symbol, so an integration or host keeps its own. A value that does not
+ * verify is ignored (see ForwardedLocals) and the attached locals are kept as they are.
  *
- * The header is then STRIPPED. It is signed, not encrypted, so leaving it on the
- * request would hand the serialized locals — session and user context — to any page,
- * endpoint or logger that reads incoming headers, and to anything the app forwards
- * them to. It is transport between two computes and has no business past this point.
+ * The header is STRIPPED whenever present: it is signed, not encrypted, and must not
+ * reach pages, endpoints, loggers or anything the app forwards headers to.
  */
-async function admitLocals(
-  request: Request,
-): Promise<{ refuse: Response } | { request: Request }> {
+async function admitLocals(request: Request): Promise<Request> {
+  if (!request.headers.has(LOCALS_HEADER)) {
+    // Every request on a classic-mode deployment: nothing to attach or strip.
+    return request;
+  }
   const forwarded = await readForwardedLocals(request);
-  if (forwarded.outcome === "refuse") {
-    return { refuse: new Response("Forbidden", { status: 403 }) };
-  }
-  if (forwarded.locals === undefined) {
-    // No header at all, which is every request on a classic-mode deployment: nothing
-    // to attach and nothing to strip.
-    return { request };
-  }
-
-  const existing = localsOf(request);
-  const merged =
-    existing === undefined
-      ? forwarded.locals
-      : { ...existing, ...forwarded.locals };
 
   const headers = new Headers(request.headers);
   headers.delete(LOCALS_HEADER);
   // `new Request(request, …)` keeps the method, body and the rest; only the headers
   // are replaced.
   const sanitized = new Request(request, { headers });
-  Reflect.set(sanitized, LOCALS_SYMBOL, merged);
-  return { request: sanitized };
+
+  const existing = localsOf(request);
+  if (forwarded.outcome === "use" && forwarded.locals !== undefined) {
+    const merged =
+      existing === undefined
+        ? forwarded.locals
+        : { ...existing, ...forwarded.locals };
+    Reflect.set(sanitized, LOCALS_SYMBOL, merged);
+  } else if (existing !== undefined) {
+    Reflect.set(sanitized, LOCALS_SYMBOL, existing);
+  }
+  return sanitized;
 }
 
 /** Reads an error page once per process and remembers the answer, misses included. */
@@ -521,9 +515,7 @@ export function resetCookieWarningsForTests(): void {
 /** Fetch-style request handler over an Astro App. */
 export function createHandler(app: AstroApp) {
   async function handler(incoming: Request): Promise<Response> {
-    const admission = await admitLocals(incoming);
-    if ("refuse" in admission) return admission.refuse;
-    const request = admission.request;
+    const request = await admitLocals(incoming);
 
     const routeData = app.match(request);
     const response = await respond(request, routeData);

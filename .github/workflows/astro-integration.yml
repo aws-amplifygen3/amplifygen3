@@ -25,3 +25,16 @@ jobs:
       fixture-build-command: "build"
       fixture-install-flags: ""
       artifact-name: astro-amplify-output
+
+  # Edge middleware: `Astro.locals` must reach the render over HTTP, and a
+  # client-sent copy of the transport header must not.
+  edge-locals:
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: astro
+      package-name: "@aws-amplifygen3/adapter-astro"
+      fixture-dir: packages/astro/test/e2e/fixtures/edge-locals-e2e-app
+      output-test: astro-edge-locals.mjs
+      fixture-build-command: "build"
+      fixture-install-flags: ""
+      artifact-name: astro-edge-locals-amplify-output

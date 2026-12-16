@@ -24,8 +24,17 @@ import { REWRITE_METHOD_HEADER } from "./middleware-adapter.js";
  * side can carry a directive the other ignores.
  */
 
-/** Carries `Astro.locals` across to the render compute. See readForwardedLocals. */
-export const LOCALS_HEADER = "x-amplify-astro-locals";
+/**
+ * Carries `Astro.locals` across to the render compute. See readForwardedLocals.
+ *
+ * Not under `x-amplify-`, a prefix the hosting platform reserves: it refuses middleware
+ * edits to those names and strips them before compute. Not under Astro's own `x-astro-*` either.
+ * A client can send this name, so middleware always overwrites it and the render
+ * trusts only a value signed with this build's key. The signature binds no path or
+ * time: a value that leaked could be replayed for the life of the build on a path
+ * middleware does not cover. It never leaves the platform, so that is accepted.
+ */
+export const LOCALS_HEADER = "amplify-astro-locals";
 
 /** Methods a request body cannot accompany, per the Fetch spec's own restriction. */
 const BODILESS_METHODS = new Set(["GET", "HEAD"]);
@@ -510,23 +519,26 @@ export function createAstroMiddlewareFn(
       }
     }
 
+    // The locals header is ALWAYS overridden, even when there is nothing to send:
+    // its name is not reserved, so a client can supply one, and a replacement Request
+    // built from `context.request.headers` would carry that copy along. A removal here
+    // means the render only ever sees what this compute signed on covered paths.
+    let signedLocals: string | null = null;
     const locals = serializeLocals(context.locals);
     if (locals !== undefined && locals !== "{}") {
       const key = await signingKey();
       if (key === null) {
-        // Unsignable locals are dropped, not sent: the render would refuse them
+        // Unsignable locals are dropped, not sent: the render would ignore them
         // anyway, and shipping them unsigned would invite trusting them later.
         console.error(
           "[astro] middleware set Astro.locals but this bundle carries no signing " +
             "key; they will not reach the render",
         );
       } else {
-        overrides.set(
-          LOCALS_HEADER,
-          `${Buffer.from(locals).toString("base64url")}.${sign(locals, key)}`,
-        );
+        signedLocals = `${Buffer.from(locals).toString("base64url")}.${sign(locals, key)}`;
       }
     }
+    overrides.set(LOCALS_HEADER, signedLocals);
 
     if (overrides.size > 0) {
       headers.set(
@@ -652,17 +664,40 @@ function withCookies(response: Response, context: APIContext): Response {
 /**
  * What the render should do with the locals header on this request.
  *
- *   - `{ locals }` — verified, use them (absent header included: nothing to add).
- *   - `"refuse"` — the header is present and did NOT come from this deployment's
- *     middleware compute. The request is refused rather than served without locals,
- *     because a client that presents forged `Astro.locals` is attacking the trust the
- *     app places in middleware, and answering it at all invites probing. This is the
- *     same stance `@astrojs/vercel` takes, which rejects requests that did not
- *     originate from its edge middleware with a 403.
+ *   - `"use"`: verified (or absent), so hand `locals` to the render.
+ *   - `"ignore"`: present but NOT verifiable as this build's middleware output, so it
+ *     is dropped and the request renders without forwarded locals, exactly as if
+ *     middleware had set none. A forged value is therefore never trusted.
+ *
+ * Ignored rather than refused with a 403, because a mismatch is routine on the platform:
+ * the router runs the ACTIVE deployment's middleware but renders a skew-pinned or canary
+ * deployment, and every build signs with its own key. A tab opened before a deploy keeps
+ * fetching from the old render for as long as its pin lasts, carrying locals the new
+ * middleware signed. Refusing those requests would fail them outright; ignoring them
+ * degrades to what a page already handles when middleware sets no locals.
  */
 export type ForwardedLocals =
   | { outcome: "use"; locals: Record<string, unknown> | undefined }
-  | { outcome: "refuse" };
+  | { outcome: "ignore" };
+
+/** Each reason is logged once per process: a client can send this header at will. */
+const loggedLocalsProblems = new Set<string>();
+
+function ignoreLocals(reason: string): ForwardedLocals {
+  if (!loggedLocalsProblems.has(reason)) {
+    loggedLocalsProblems.add(reason);
+    console.warn(
+      `[astro] ignoring ${LOCALS_HEADER}: ${reason}. The request renders without ` +
+        "forwarded locals. Further occurrences are not logged.",
+    );
+  }
+  return { outcome: "ignore" };
+}
+
+/** @internal Test seam: forgets which problems were already logged. */
+export function resetLocalsWarningsForTests(): void {
+  loggedLocalsProblems.clear();
+}
 
 /**
  * Reads the locals the middleware compute forwarded, for the render to use.
@@ -671,7 +706,8 @@ export type ForwardedLocals =
  * headers. Unauthenticated, it would be a privilege escalation: an attacker could
  * present `Astro.locals` of their choosing — `{"user":{"admin":true}}` — to a page
  * that trusts what middleware put there. The middleware compute signs the payload
- * with a key generated for this build and written into both bundles.
+ * with a key generated for this build and written into both bundles, and anything
+ * that does not verify under that key is ignored (see ForwardedLocals).
  *
  * Astro defines no transport for locals across a middleware hop, so both ends are
  * ours: middleware serializes (see serializeLocals) and the render hands the result to
@@ -681,32 +717,26 @@ export async function readForwardedLocals(
   request: Request,
 ): Promise<ForwardedLocals> {
   const raw = request.headers.get(LOCALS_HEADER);
-  if (raw === null || raw === "") return { outcome: "use", locals: undefined };
+  if (raw === null) return { outcome: "use", locals: undefined };
+  if (raw === "") return { outcome: "ignore" };
 
   const key = await signingKey();
   if (key === null) {
     // This deployment runs middleware inside the render (classic mode) or has none,
-    // so nothing here ever trusts the header — ignoring it is enough, and refusing
-    // would fail requests that a stray proxy header would otherwise not affect.
-    console.error(
-      `[astro] ignoring ${LOCALS_HEADER}: this deployment has no middleware key`,
-    );
-    return { outcome: "use", locals: undefined };
+    // so nothing here ever trusts the header.
+    return ignoreLocals("this deployment has no middleware key");
   }
 
   const separator = raw.lastIndexOf(".");
-  if (separator <= 0) {
-    console.error(`[astro] refusing request: malformed ${LOCALS_HEADER}`);
-    return { outcome: "refuse" };
-  }
+  if (separator <= 0) return ignoreLocals("the value is malformed");
   const payload = Buffer.from(raw.slice(0, separator), "base64url").toString(
     "utf-8",
   );
   if (!signatureMatches(sign(payload, key), raw.slice(separator + 1))) {
-    console.error(
-      `[astro] refusing request: ${LOCALS_HEADER} signature does not verify`,
+    return ignoreLocals(
+      "its signature does not verify under this build's key (a request routed " +
+        "to an older or canary deployment, or a forged value)",
     );
-    return { outcome: "refuse" };
   }
 
   try {
@@ -716,14 +746,10 @@ export async function readForwardedLocals(
       parsed === null ||
       Array.isArray(parsed)
     ) {
-      console.error(
-        `[astro] refusing request: ${LOCALS_HEADER} is not an object`,
-      );
-      return { outcome: "refuse" };
+      return ignoreLocals("the value is not an object");
     }
     return { outcome: "use", locals: parsed as Record<string, unknown> };
   } catch {
-    console.error(`[astro] refusing request: unparseable ${LOCALS_HEADER}`);
-    return { outcome: "refuse" };
+    return ignoreLocals("the value is not valid JSON");
   }
 }

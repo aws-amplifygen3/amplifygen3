@@ -8,6 +8,7 @@ import {
   LOCALS_HEADER,
   createAstroMiddlewareFn,
   readForwardedLocals,
+  resetLocalsWarningsForTests,
   setSigningKeyForTests,
 } from "../src/runtime/astro-middleware";
 import {
@@ -16,6 +17,7 @@ import {
   translateRewrite,
 } from "../src/runtime/middleware-adapter";
 import { middlewareRouteTable } from "../src/integration";
+import { createHandler as createServerHandler } from "../src/runtime/server";
 import type { APIContext, MiddlewareNext } from "astro";
 
 /**
@@ -27,7 +29,10 @@ import type { APIContext, MiddlewareNext } from "astro";
  * exactly. These tests pin both halves.
  */
 /** The build writes a per-deployment key into both bundles; stand in for it here. */
-beforeEach(() => setSigningKeyForTests("test-key"));
+beforeEach(() => {
+  setSigningKeyForTests("test-key");
+  resetLocalsWarningsForTests();
+});
 afterEach(() => setSigningKeyForTests(undefined as unknown as null));
 
 function run(
@@ -191,16 +196,45 @@ describe("Astro middleware, run ahead of the render", () => {
     expect(rendered).toEqual({ outcome: "use", locals: { user: { id: 7 } } });
   });
 
-  it("sends no locals header when middleware set none", async () => {
+  it("clears the locals header when middleware set none", async () => {
+    // The name is not reserved by the platform, so a client can send one; naming it
+    // with no value is a removal, so only what this compute signed reaches the render.
     const response = await run((_context, next) => next());
 
-    expect(response.headers.get("x-middleware-override-headers")).toBeNull();
+    expect(response.headers.get("x-middleware-override-headers")).toBe(
+      LOCALS_HEADER,
+    );
+    expect(
+      response.headers.get(`x-middleware-request-${LOCALS_HEADER}`),
+    ).toBeNull();
+  });
+
+  it("overwrites a client's locals header carried by a replacement Request", async () => {
+    // `context.rewrite(new Request(url, { headers: context.request.headers }))` copies
+    // every incoming header, a forged locals header included.
+    const response = await run(
+      (context) =>
+        context.rewrite(
+          new Request(new URL("/target", context.url), {
+            headers: Object.fromEntries(context.request.headers),
+          }),
+        ),
+      "https://x.test/original",
+      { headers: { [LOCALS_HEADER]: "forged.value" } },
+    );
+
+    expect(
+      (response.headers.get("x-middleware-override-headers") ?? "").split(","),
+    ).toContain(LOCALS_HEADER);
+    expect(
+      response.headers.get(`x-middleware-request-${LOCALS_HEADER}`),
+    ).toBeNull();
   });
 
   it("ignores the header entirely when this deployment signs nothing", async () => {
     // Classic mode, or no middleware at all: nothing here trusts the header, so a
     // stray one from a proxy must not fail the request.
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
     setSigningKeyForTests(null);
     try {
       await expect(
@@ -209,7 +243,7 @@ describe("Astro middleware, run ahead of the render", () => {
             headers: { [LOCALS_HEADER]: "anything.atall" },
           }),
         ),
-      ).resolves.toEqual({ outcome: "use", locals: undefined });
+      ).resolves.toEqual({ outcome: "ignore" });
     } finally {
       spy.mockRestore();
     }
@@ -284,14 +318,27 @@ describe("the router protocol the middleware compute speaks", () => {
     ) => Promise<Response | void> | Response | void,
   ) => createHandler(createAstroMiddlewareFn(onRequest));
 
-  it("reports a plain continue as an unmodified request", async () => {
+  it("reports a plain continue as a request whose only edit clears locals", async () => {
+    // Not `unmodifiedRequest`: the router applies request edits only to a modified
+    // request, and the clear is what keeps a client's copy of the locals header from
+    // reaching the render. The router forwards both results the same way.
     const response = await handle((_c, next) => next())(
       new Request("https://x.test/page"),
     );
 
     expect(response.headers.get("x-amplify-middleware-result")).toBe(
-      "unmodifiedRequest",
+      "modifiedRequest",
     );
+    const requestOps = [...response.headers.keys()].filter((key) =>
+      key.startsWith("x-amplify-middleware-req-"),
+    );
+    expect(requestOps.sort()).toEqual(
+      [
+        `x-amplify-middleware-req-0-header-set-${LOCALS_HEADER}`,
+        `x-amplify-middleware-req-1-header-remove-${LOCALS_HEADER}`,
+      ].sort(),
+    );
+    expect(response.headers.get("x-amplify-middleware-req-uri")).toBeNull();
   });
 
   it("reports a rewrite as a modified request with the new URI", async () => {
@@ -401,7 +448,7 @@ describe("the router protocol the middleware compute speaks", () => {
  * presents the locals of their choosing to a page that trusts what middleware put
  * there — `{"user":{"admin":true}}` against a page that checks `locals.user`.
  */
-describe("forged locals are refused", () => {
+describe("forged locals are never trusted", () => {
   const forge = (value: string) =>
     readForwardedLocals(
       new Request("https://x.test/private", {
@@ -412,20 +459,20 @@ describe("forged locals are refused", () => {
   let errors: string[];
   beforeEach(() => {
     errors = [];
-    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+    vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
       errors.push(args.join(" "));
     });
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it("refuses a client-supplied payload with no signature", async () => {
+  it("ignores a client-supplied payload with no signature", async () => {
     await expect(
       forge(JSON.stringify({ user: { admin: true } })),
-    ).resolves.toEqual({ outcome: "refuse" });
+    ).resolves.toEqual({ outcome: "ignore" });
     expect(errors.join()).toContain("malformed");
   });
 
-  it("refuses a payload signed with the wrong key", async () => {
+  it("ignores a payload signed with the wrong key, such as another build's", async () => {
     const attacker = await createAstroMiddlewareFn((context, next) => {
       (context.locals as Record<string, unknown>).user = { admin: true };
       return next();
@@ -436,11 +483,11 @@ describe("forged locals are refused", () => {
 
     // Same payload, a different deployment's key: the signature cannot verify.
     setSigningKeyForTests("a-different-build-key");
-    await expect(forge(stolen)).resolves.toEqual({ outcome: "refuse" });
+    await expect(forge(stolen)).resolves.toEqual({ outcome: "ignore" });
     expect(errors.join()).toContain("signature does not verify");
   });
 
-  it("refuses a tampered payload under a valid signature", async () => {
+  it("ignores a tampered payload under a valid signature", async () => {
     const signed = await createAstroMiddlewareFn((context, next) => {
       (context.locals as Record<string, unknown>).user = { admin: false };
       return next();
@@ -452,26 +499,111 @@ describe("forged locals are refused", () => {
     const [, signature] = value.split(".");
     const swapped = `${Buffer.from(JSON.stringify({ user: { admin: true } })).toString("base64url")}.${signature}`;
 
-    await expect(forge(swapped)).resolves.toEqual({ outcome: "refuse" });
+    await expect(forge(swapped)).resolves.toEqual({ outcome: "ignore" });
     expect(errors.join()).toContain("signature does not verify");
   });
 
-  it("ignores rather than refuses when the deployment signs nothing", async () => {
+  it("ignores the header when the deployment signs nothing", async () => {
     // Classic mode: nothing trusts the header, so refusing would only break requests
     // that carry a stray one.
     setSigningKeyForTests(null);
 
-    await expect(forge("whatever.sig")).resolves.toEqual({
-      outcome: "use",
-      locals: undefined,
-    });
+    await expect(forge("whatever.sig")).resolves.toEqual({ outcome: "ignore" });
     expect(errors.join()).toContain("no middleware key");
   });
 
   it("does not leak the key through a signature comparison", async () => {
-    // timingSafeEqual requires equal lengths; a short signature must be refused
+    // timingSafeEqual requires equal lengths; a short signature must be ignored
     // rather than throwing out of the comparison.
-    await expect(forge("eyJhIjoxfQ.x")).resolves.toEqual({ outcome: "refuse" });
+    await expect(forge("eyJhIjoxfQ.x")).resolves.toEqual({ outcome: "ignore" });
+  });
+
+  it("logs each problem once, since a client can send the header at will", async () => {
+    await forge("no-signature");
+    await forge("still-no-signature");
+    expect(errors.filter((e) => e.includes("malformed"))).toHaveLength(1);
+  });
+
+  it("renders the request without locals instead of refusing it", async () => {
+    // A signature from another build is routine: the router runs the ACTIVE
+    // deployment's middleware but renders a skew-pinned or canary one. Answering 403
+    // would fail every such request; a page already handles "no locals".
+    const seen: Array<{ locals: unknown; header: string | null }> = [];
+    const app = {
+      match: () => ({ route: "/private" }),
+      render: (request: Request, options: { locals?: unknown }) => {
+        seen.push({
+          locals: options.locals,
+          header: request.headers.get(LOCALS_HEADER),
+        });
+        return Promise.resolve(new Response("OK"));
+      },
+    };
+    const handler = createServerHandler(
+      app as unknown as Parameters<typeof createServerHandler>[0],
+    );
+    const stolen = await createAstroMiddlewareFn((context, next) => {
+      (context.locals as Record<string, unknown>).user = { admin: true };
+      return next();
+    })(new Request("https://x.test/page"));
+    const signed = stolen.headers.get(
+      `x-middleware-request-${LOCALS_HEADER}`,
+    ) as string;
+    setSigningKeyForTests("the-render's-own-build-key");
+
+    const response = await handler(
+      new Request("https://x.test/private", {
+        headers: { [LOCALS_HEADER]: signed },
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(seen).toEqual([{ locals: undefined, header: null }]);
+  });
+
+  describe("locals a host already attached", () => {
+    // An integration or host can attach locals through Astro's own symbol before the
+    // handler runs; admission must never drop them, verified header or not.
+    const LOCALS_SYMBOL = Symbol.for("astro.locals");
+
+    async function renderWith(header: string): Promise<unknown> {
+      let rendered: unknown;
+      const handler = createServerHandler({
+        match: () => ({ route: "/page" }),
+        render: (_request: Request, options: { locals?: unknown }) => {
+          rendered = options.locals;
+          return Promise.resolve(new Response("OK"));
+        },
+      } as unknown as Parameters<typeof createServerHandler>[0]);
+      const incoming = new Request("https://x.test/page", {
+        headers: { [LOCALS_HEADER]: header },
+      });
+      Reflect.set(incoming, LOCALS_SYMBOL, { host: "kept", user: "host" });
+      await handler(incoming);
+      return rendered;
+    }
+
+    it("keeps them when the header does not verify", async () => {
+      expect(await renderWith("payload.not-a-signature")).toEqual({
+        host: "kept",
+        user: "host",
+      });
+    });
+
+    it("merges verified locals over them", async () => {
+      const signed = await createAstroMiddlewareFn((context, next) => {
+        (context.locals as Record<string, unknown>).user = "middleware";
+        return next();
+      })(new Request("https://x.test/page"));
+      const value = signed.headers.get(
+        `x-middleware-request-${LOCALS_HEADER}`,
+      ) as string;
+
+      expect(await renderWith(value)).toEqual({
+        host: "kept",
+        user: "middleware",
+      });
+    });
   });
 });
 
@@ -912,8 +1044,9 @@ describe("request bodies reach middleware", () => {
 
     expect(seen).toBe('{"event":"ping"}');
     expect(handled.headers.get("x-amplify-middleware-result")).toBe(
-      "unmodifiedRequest",
+      "modifiedRequest",
     );
+    expect(handled.headers.get("x-amplify-middleware-req-uri")).toBeNull();
   });
 
   it("parses it as JSON, the shape middleware actually uses", async () => {
@@ -961,8 +1094,9 @@ describe("request bodies reach middleware", () => {
     )(new Request("https://x.test/page"));
 
     expect(handled.headers.get("x-amplify-middleware-result")).toBe(
-      "unmodifiedRequest",
+      "modifiedRequest",
     );
+    expect(handled.headers.get("x-amplify-middleware-req-uri")).toBeNull();
   });
 });
 
@@ -1011,7 +1145,7 @@ describe("the locals transport header does not survive into the render", () => {
     );
     // The shared handler renders the admitted request, not the incoming one.
     const admissions =
-      source.match(/const request = admission\.request/g) ?? [];
+      source.match(/const request = await admitLocals\(incoming\)/g) ?? [];
     expect(admissions).toHaveLength(1);
   });
 
@@ -1023,16 +1157,16 @@ describe("the locals transport header does not survive into the render", () => {
       body: '{"a":1}',
       headers: {
         "content-type": "application/json",
-        "x-amplify-astro-locals": "x.y",
+        [LOCALS_HEADER]: "x.y",
       },
     });
     const headers = new Headers(original.headers);
-    headers.delete("x-amplify-astro-locals");
+    headers.delete(LOCALS_HEADER);
     const rebuilt = new Request(original, { headers });
 
     expect(rebuilt.method).toBe("POST");
     expect(await rebuilt.text()).toBe('{"a":1}');
-    expect(rebuilt.headers.get("x-amplify-astro-locals")).toBeNull();
+    expect(rebuilt.headers.get(LOCALS_HEADER)).toBeNull();
     expect(rebuilt.headers.get("content-type")).toBe("application/json");
   });
 });
