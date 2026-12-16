@@ -164,8 +164,8 @@ export function generateHostingManifest(ctx: BuildContext): HostingManifest {
       },
       lifecycle: "preCache",
       target: { kind: "compute", computeName },
-      // No fallback: a request without the cookie must fall through to the
-      // routes below, not be sent to a target of this route.
+      // A request without the cookie skips this route (an unmet condition
+      // skips a route; a fallback only serves when the target misses).
     });
   }
 
@@ -175,8 +175,8 @@ export function generateHostingManifest(ctx: BuildContext): HostingManifest {
   }
 
   // 5. Prerendered pages (fully static, served from static assets)
-  // Skip .rsc and .segments/ paths — they are static RSC payloads served
-  // by the catch-all static route and don't need individual routing rules.
+  // .rsc and .segments/ prerenders get no page routes of their own; step 5a
+  // routes RSC requests for their page to them.
   //
   // `outputs.*.pathname` carry basePath (e.g. `/docs/faq`); normalize to
   // basePath-relative (`/faq`) so the `prependBasePath` / `${basePath}/...`
@@ -193,6 +193,17 @@ export function generateHostingManifest(ctx: BuildContext): HostingManifest {
         p.fallback?.initialHeaders?.["content-type"],
       ) !== null,
   );
+  const rscPayloadsByPage = collectStaticRscPayloads(
+    ctx.outputs.prerenders,
+    ctx.distDir,
+    basePath,
+    ctx.routing.rsc,
+  );
+  const emittedRsc: EmittedRscRoutes = {
+    segment: new Set(),
+    navigation: new Set(),
+    htmlWithVary: [],
+  };
   for (const prerender of staticPrerenders) {
     const routePath = stripBasePath(prerender.pathname, basePath);
     if (routePath.startsWith("/_")) continue;
@@ -205,13 +216,29 @@ export function generateHostingManifest(ctx: BuildContext): HostingManifest {
       routePath,
       prerender.fallback?.initialHeaders?.["content-type"],
     ) as string;
-    const baseRegex = toRegex(routePath);
-    const prerenderSource = prependBasePath(
+    const prerenderSource = prerenderPageSource(
+      routePath,
       basePath,
-      toTrailingSlashRegex(baseRegex, trailingSlash),
+      trailingSlash,
     );
 
-    routes.push({
+    // 5a. App Router navigations and prefetches fetch the page URL itself with
+    // `RSC: 1`; these rules must precede the HTML rewrite (see buildRscRoutes).
+    const rscPayloads = rscPayloadsByPage.get(routePath);
+    if (rscPayloads) {
+      const { segment, navigation } = buildRscRoutes(
+        prerenderSource,
+        basePath,
+        rscPayloads,
+        ctx.routing.rsc,
+        computeName,
+      );
+      for (const route of segment) emittedRsc.segment.add(route);
+      emittedRsc.navigation.add(navigation);
+      routes.push(...segment, navigation);
+    }
+
+    const htmlRoute: RouteConfiguration = {
       source: prerenderSource,
       methods: ["GET", "HEAD"],
       target: {
@@ -219,8 +246,13 @@ export function generateHostingManifest(ctx: BuildContext): HostingManifest {
         targetUri: `${basePath}/${destPath}`,
         cacheControl: PRERENDERED_CACHE_CONTROL,
       },
+      ...(rscPayloads && {
+        headers: { vary: rscVaryHeader(ctx.routing.rsc) },
+      }),
       fallback: { kind: "compute", computeName },
-    });
+    };
+    if (rscPayloads) emittedRsc.htmlWithVary.push(htmlRoute);
+    routes.push(htmlRoute);
 
     routes.push({
       source: prerenderSource,
@@ -332,6 +364,14 @@ export function generateHostingManifest(ctx: BuildContext): HostingManifest {
     },
     fallback: { kind: "compute", computeName },
   });
+
+  fitRscRoutesToBudget(
+    routes,
+    emittedRsc,
+    basePath,
+    ctx.routing.rsc,
+    computeName,
+  );
 
   // Build compute entries
   const computeEntries: Record<string, ManagedCompute> = {
@@ -566,6 +606,300 @@ function isFullyStaticPrerender(
   return true;
 }
 
+/** A static flight payload: its static-output filename and the headers Next serves it with. */
+interface StaticRscPayload {
+  file: string;
+  initialHeaders: Record<string, string | string[]> | undefined;
+}
+
+interface StaticRscPayloads {
+  /** `<page>.rsc`, the full payload for a navigation. */
+  page: StaticRscPayload;
+  /** Segment key (the `Next-Router-Segment-Prefetch` value, e.g. `/_tree`) to its payload. */
+  segments: Map<string, StaticRscPayload>;
+}
+
+/**
+ * Next's own values for the `routing.rsc` fields this file reads, used when
+ * the running Next version does not report one.
+ */
+const RSC_DEFAULTS = {
+  header: "rsc",
+  prefetchHeader: "next-router-prefetch",
+  prefetchSegmentHeader: "next-router-segment-prefetch",
+  contentTypeHeader: "text/x-component",
+  varyHeader:
+    "rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch",
+  suffix: ".rsc",
+  prefetchSegmentSuffix: ".segment.rsc",
+  prefetchSegmentDirSuffix: ".segments",
+} as const;
+
+/**
+ * Viewer Cache-Control for flight payloads. The edge cache keys on the RSC
+ * request headers, but a cache in front of it may key on the URL alone and
+ * would then hand the payload to a document request for the same URL, so
+ * viewers are told not to store it. The edge cache's own lifetime comes from
+ * the rewrite target's cacheControl.
+ */
+const RSC_VIEWER_CACHE_CONTROL =
+  "private, no-cache, no-store, max-age=0, must-revalidate";
+
+/**
+ * Maps each page's basePath-relative pathname to the flight payloads Next
+ * prerendered for it, when the page's `.rsc` payload is fully static. Next
+ * names them `<page>.rsc` and `<page>.segments/<key>.segment.rsc`, with
+ * `/index` for the root page.
+ */
+function collectStaticRscPayloads(
+  prerenders: PrerenderOutput[],
+  distDir: string,
+  basePath: string,
+  rsc: Partial<Routing["rsc"]> | undefined,
+): Map<string, StaticRscPayloads> {
+  const suffix = rsc?.suffix ?? RSC_DEFAULTS.suffix;
+  const segmentDir =
+    rsc?.prefetchSegmentDirSuffix ?? RSC_DEFAULTS.prefetchSegmentDirSuffix;
+  const segmentSuffix =
+    rsc?.prefetchSegmentSuffix ?? RSC_DEFAULTS.prefetchSegmentSuffix;
+  const pageOf = (p: string): string => (p === "/index" ? "/" : p);
+
+  const pages = new Map<string, StaticRscPayload>();
+  const segments = new Map<string, Map<string, StaticRscPayload>>();
+  for (const p of prerenders) {
+    if (!p.fallback?.filePath || !isFullyStaticPrerender(p, distDir)) continue;
+    const rel = stripBasePath(p.pathname, basePath);
+    const initialHeaders = p.fallback.initialHeaders;
+    const file = prerenderDestFilename(rel, initialHeaders?.["content-type"]);
+    if (file === null) continue;
+    const payload = { file, initialHeaders };
+
+    const dirAt = rel.indexOf(`${segmentDir}/`);
+    if (dirAt > 0 && rel.endsWith(segmentSuffix)) {
+      const page = pageOf(rel.slice(0, dirAt));
+      const key = rel.slice(
+        dirAt + segmentDir.length,
+        rel.length - segmentSuffix.length,
+      );
+      if (!segments.has(page)) segments.set(page, new Map());
+      segments.get(page)!.set(key, payload);
+    } else if (rel.endsWith(suffix) && !rel.includes(`${segmentDir}/`)) {
+      pages.set(pageOf(rel.slice(0, -suffix.length)), payload);
+    }
+  }
+
+  const byPage = new Map<string, StaticRscPayloads>();
+  for (const [page, payload] of pages) {
+    byPage.set(page, {
+      page: payload,
+      segments: segments.get(page) ?? new Map(),
+    });
+  }
+  return byPage;
+}
+
+function rscVaryHeader(rsc: Partial<Routing["rsc"]> | undefined): string {
+  return rsc?.varyHeader ?? RSC_DEFAULTS.varyHeader;
+}
+
+/**
+ * Response headers for a static flight payload: the content type, `vary` and
+ * `x-nextjs-*` headers Next sends with it (the client rejects a segment
+ * without `x-nextjs-postponed: 2`), and a Cache-Control viewers do not store.
+ */
+function rscResponseHeaders(
+  payload: StaticRscPayload,
+  rsc: Partial<Routing["rsc"]> | undefined,
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    "content-type": rsc?.contentTypeHeader ?? RSC_DEFAULTS.contentTypeHeader,
+    vary: rscVaryHeader(rsc),
+  };
+  for (const [name, value] of Object.entries(payload.initialHeaders ?? {})) {
+    const key = name.toLowerCase();
+    if (!key.startsWith("x-nextjs-")) continue;
+    headers[key] = Array.isArray(value) ? value.join(", ") : String(value);
+  }
+  headers["cache-control"] = RSC_VIEWER_CACHE_CONTROL;
+  return headers;
+}
+
+/**
+ * Header-conditioned routes serving a page's static flight payloads. They go
+ * ahead of the page's HTML rewrite, which would otherwise answer them with HTML
+ * and make the client reload the page. In order (an unmet condition skips the
+ * route):
+ *
+ * 1. a segment prefetch for a segment Next prerendered: its segment file;
+ * 2. a segment prefetch for any other segment: the compute, which answers it
+ *    from its own cache or with a 404 the client handles;
+ * 3. any other RSC request (navigation, full prefetch): the page's `.rsc`.
+ *
+ * The segment rules also require `Next-Router-Prefetch: 1`, because Next only
+ * honours the segment header on a prefetch; any other RSC request gets the
+ * full payload, as from Next. Every rewrite falls back to the compute when its
+ * file is missing.
+ */
+function buildRscRoutes(
+  source: string,
+  basePath: string,
+  payloads: StaticRscPayloads,
+  rsc: Partial<Routing["rsc"]> | undefined,
+  computeName: string,
+): { segment: RouteConfiguration[]; navigation: RouteConfiguration } {
+  const { isRsc, segmentPrefetch } = rscConditions(rsc);
+  const rewriteTo = (
+    payload: StaticRscPayload,
+  ): Pick<RouteConfiguration, "target" | "headers" | "fallback"> => ({
+    target: {
+      kind: "rewrite",
+      targetUri: `${basePath}/${payload.file}`,
+      cacheControl: PRERENDERED_CACHE_CONTROL,
+    },
+    headers: rscResponseHeaders(payload, rsc),
+    fallback: { kind: "compute", computeName },
+  });
+
+  const segment: RouteConfiguration[] = [];
+  for (const [key, payload] of payloads.segments) {
+    segment.push({
+      source,
+      methods: ["GET", "HEAD"],
+      condition: segmentPrefetch(key, "Eq"),
+      ...rewriteTo(payload),
+    });
+  }
+  segment.push({
+    source,
+    methods: ["GET", "HEAD"],
+    condition: segmentPrefetch("/", "StartsWith"),
+    target: { kind: "compute", computeName },
+  });
+  return {
+    segment,
+    navigation: {
+      source,
+      methods: ["GET", "HEAD"],
+      condition: isRsc,
+      ...rewriteTo(payloads.page),
+    },
+  };
+}
+
+/** Header conditions for RSC requests, with the header names Next reports. */
+function rscConditions(rsc: Partial<Routing["rsc"]> | undefined): {
+  isRsc: RouteCondition;
+  segmentPrefetch: (
+    key: string,
+    operation: "Eq" | "StartsWith",
+  ) => LogicStatement;
+} {
+  const header = (key: string, value: string, operation: "Eq" | "StartsWith") =>
+    ({
+      operationType: "Header",
+      key: key.toLowerCase(),
+      value,
+      operation,
+    }) satisfies RouteCondition;
+  const isRsc = header(rsc?.header ?? RSC_DEFAULTS.header, "1", "Eq");
+  const isPrefetch = header(
+    rsc?.prefetchHeader ?? RSC_DEFAULTS.prefetchHeader,
+    "1",
+    "Eq",
+  );
+  const segmentHeader =
+    rsc?.prefetchSegmentHeader ?? RSC_DEFAULTS.prefetchSegmentHeader;
+  return {
+    isRsc,
+    // Use StartsWith "/" for "any segment", not NotEq "": NotEq is also true
+    // when the header is absent.
+    segmentPrefetch: (key, operation) => ({
+      and: [isRsc, isPrefetch, header(segmentHeader, key, operation)],
+    }),
+  };
+}
+
+/** Routes emitted by step 5a, which fitRscRoutesToBudget may replace. */
+interface EmittedRscRoutes {
+  segment: Set<RouteConfiguration>;
+  navigation: Set<RouteConfiguration>;
+  htmlWithVary: RouteConfiguration[];
+}
+
+/**
+ * Size budget for the manifest's routes, as JSON bytes. The hosting platform
+ * stores a deployment's routes in one record of at most 400 KiB and rejects the
+ * deployment above that; JSON is larger than the stored form, and the margin
+ * leaves room for the rest of that record.
+ */
+export const RSC_ROUTES_BUDGET_BYTES = 300 * 1024;
+
+/**
+ * Keeps step 5a's per-page RSC routes from pushing a large site's routes past
+ * the platform's limit. Within the budget nothing changes. Over it, the
+ * per-page segment rules give way to one rule sending every segment prefetch
+ * to the compute; if that is still too large, the per-page navigation rules
+ * give way to one rule sending every RSC request to the compute. The compute
+ * answers both as Next does, so only where the payloads are served from
+ * changes.
+ */
+function fitRscRoutesToBudget(
+  routes: RouteConfiguration[],
+  emitted: EmittedRscRoutes,
+  basePath: string,
+  rsc: Partial<Routing["rsc"]> | undefined,
+  computeName: string,
+): void {
+  if (emitted.navigation.size === 0) return;
+  const fits = () =>
+    Buffer.byteLength(JSON.stringify(routes)) <= RSC_ROUTES_BUDGET_BYTES;
+  if (fits()) return;
+
+  const { isRsc, segmentPrefetch } = rscConditions(rsc);
+  // Every page except hashed assets and image optimization, which come
+  // earlier in the table anyway.
+  const source = `^${basePath}(?:/(?!_next/(?:static|image)(?:/|$)).*)?$`;
+  const segmentRule: RouteConfiguration = {
+    source,
+    methods: ["GET", "HEAD"],
+    condition: segmentPrefetch("/", "StartsWith"),
+    target: { kind: "compute", computeName },
+  };
+  replaceRoutes(routes, emitted.segment, segmentRule);
+  if (fits()) {
+    console.warn(
+      `${MANIFEST_LOG_PREFIX} ${emitted.navigation.size} static pages: segment prefetches are served by the compute to keep the routes within the platform's size limit.`,
+    );
+    return;
+  }
+
+  replaceRoutes(routes, new Set([segmentRule, ...emitted.navigation]), {
+    source,
+    methods: ["GET", "HEAD"],
+    condition: isRsc,
+    target: { kind: "compute", computeName },
+  });
+  for (const route of emitted.htmlWithVary) delete route.headers;
+  console.warn(
+    fits()
+      ? `${MANIFEST_LOG_PREFIX} ${emitted.navigation.size} static pages: RSC requests are served by the compute to keep the routes within the platform's size limit.`
+      : `${MANIFEST_LOG_PREFIX} ${emitted.navigation.size} static pages: RSC requests are served by the compute, and the routes are still near or over the platform's size limit, so the deployment may be rejected.`,
+  );
+}
+
+/** Removes `remove` from `routes` and puts `replacement` where the first one was. */
+function replaceRoutes(
+  routes: RouteConfiguration[],
+  remove: Set<RouteConfiguration>,
+  replacement: RouteConfiguration,
+): void {
+  const at = routes.findIndex((route) => remove.has(route));
+  if (at < 0) return;
+  const kept = routes.filter((route) => !remove.has(route));
+  kept.splice(at, 0, replacement);
+  routes.splice(0, routes.length, ...kept);
+}
+
 function isRscOrSegmentPath(pathname: string): boolean {
   return pathname.endsWith(".rsc") || pathname.includes(".segments/");
 }
@@ -761,6 +1095,25 @@ function prependBasePath(basePath: string, regexSource: string): string {
   return `^${basePath}${regexSource.slice(1)}`;
 }
 
+/**
+ * Source regex for a prerendered page's own URL. The root page has exactly one
+ * URL: `/`, or the basePath itself (`/docs`, or `/docs/` with trailingSlash).
+ * The generic form would require `/docs/` or `//` there and never match.
+ */
+export function prerenderPageSource(
+  routePath: string,
+  basePath: string,
+  trailingSlash: boolean,
+): string {
+  if (routePath === "/") {
+    return basePath && !trailingSlash ? `^${basePath}$` : `^${basePath}\\/$`;
+  }
+  return prependBasePath(
+    basePath,
+    toTrailingSlashRegex(toRegex(routePath), trailingSlash),
+  );
+}
+
 export function buildComputeRoute(
   routePath: string,
   basePath: string,
@@ -907,9 +1260,9 @@ function transformRouteToRedirect(route: Route): RouteConfiguration {
 }
 
 /**
- * A conditioned route gets no fallback: when its condition fails the request
- * must fall through to the routes below, and a fallback would catch it
- * instead. An unconditioned route keeps the static fallback.
+ * A conditioned route gets no fallback, so it serves only its own target; when
+ * its condition fails the route is skipped and the routes below answer. An
+ * unconditioned route keeps the static fallback.
  */
 function withCondition(
   route: RouteConfiguration,

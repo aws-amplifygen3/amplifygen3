@@ -2048,9 +2048,12 @@ describe("generateHostingManifest - prerendered page routes", () => {
       prerenderedPages,
     );
 
+    // Not counting the site-wide `RSC: 1` rule, which applies only to RSC requests.
     const contactRoutes = result.routes.filter(
       (r) =>
-        new RegExp(r.source).test("/contact") && r.target?.kind === "compute",
+        new RegExp(r.source).test("/contact") &&
+        r.target?.kind === "compute" &&
+        !r.condition,
     );
     expect(contactRoutes).toHaveLength(1);
   });
