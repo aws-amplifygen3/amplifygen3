@@ -14,6 +14,29 @@ module.exports = {
     return [
       { source: "/old-home", destination: "/", permanent: true },
       { source: "/promo", destination: "/products/1", permanent: false },
+      // Path params: the router can only fill in $N capture references.
+      {
+        source: "/old-products/:id",
+        destination: "/products/:id",
+        permanent: true,
+      },
+      {
+        source: "/catalog/:path*",
+        destination: "/products/:path*",
+        permanent: false,
+      },
+      {
+        source: "/item/:id",
+        destination: "/products/:id?from=:id",
+        statusCode: 301,
+      },
+      // A param taken from `has`: Next.js applies it in the compute.
+      {
+        source: "/via",
+        destination: "/products/:ref",
+        has: [{ type: "query", key: "ref" }],
+        permanent: false,
+      },
     ];
   },
 

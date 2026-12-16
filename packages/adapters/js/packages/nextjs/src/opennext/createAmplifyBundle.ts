@@ -24,6 +24,7 @@ export {
   buildCondition,
   transformRewriteRule,
   transformRedirectRule,
+  transformRedirectRoutes,
   transformHeaderRule,
   isConditionalHeaderRule,
   flattenHeaders,

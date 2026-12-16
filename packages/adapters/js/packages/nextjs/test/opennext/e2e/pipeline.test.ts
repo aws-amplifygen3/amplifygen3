@@ -15,6 +15,9 @@ import {
   httpGet,
   httpPost,
   waitForServer,
+  startEmulator,
+  request,
+  type RunningEmulator,
 } from "../../../../../test-utils/e2e";
 import { opennextFrameworkConfig } from "../framework-config";
 
@@ -191,6 +194,39 @@ describe("HTTP Route Assertions", () => {
         const res = await httpGet(`http://localhost:${PORT}/actions`);
         expect(res.body).toMatch(/action="[^"]*"|formAction|__next_f/);
       });
+    });
+  }
+});
+
+describe("Redirects with path params (Next.js 15)", () => {
+  const fixture = fixtures.find(
+    (f) => path.basename(f) === "integration-test-fixture",
+  );
+
+  if (fixture) {
+    let emulator: RunningEmulator;
+
+    beforeAll(async () => {
+      emulator = await startEmulator({
+        emulatorPath,
+        outputDir: path.join(fixture, ".amplify"),
+        cwd: fixture,
+        logPrefix: "redirect-params",
+      });
+    }, 60_000);
+
+    afterAll(async () => {
+      await emulator?.stop();
+    });
+
+    it.each([
+      ["/old-products/42", 308, "/products/42"],
+      ["/catalog/7", 307, "/products/7"],
+      ["/item/9", 301, "/products/9?from=9"],
+    ])("%s answers %i with Location %s", async (url, status, location) => {
+      const res = await request(`${emulator.baseUrl}${url}`);
+      expect(res.statusCode).toBe(status);
+      expect(res.headers.location).toBe(location);
     });
   }
 });

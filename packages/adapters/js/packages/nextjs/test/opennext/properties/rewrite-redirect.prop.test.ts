@@ -325,12 +325,15 @@ describe("Property 1: Source regex passthrough", () => {
   });
 
   it.each(regexes)("redirect source equals regex: %s", (regex) => {
-    const result = transformRedirectRule({
-      source: "/x",
-      destination: "/y",
-      regex,
-      statusCode: 308,
-    });
+    const result = transformRedirectRule(
+      {
+        source: "/x",
+        destination: "/y",
+        regex,
+        statusCode: 308,
+      },
+      "default",
+    );
     expect(result.source).toBe(regex);
   });
 });
@@ -461,7 +464,7 @@ describe("Property 3: Redirect route structure", () => {
   ];
 
   it.each(cases)("$name", ({ rule, expectedStatus }) => {
-    const result = transformRedirectRule(rule);
+    const result = transformRedirectRule(rule, "default");
     expect(result.target).toEqual({
       kind: "redirect",
       statusCode: expectedStatus,
