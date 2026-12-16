@@ -1,0 +1,13 @@
+{
+  "name": "@aws-amplifygen3/amplify-e2e-cwd-relative",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "main": "lib/server.js",
+  "scripts": {
+    "build:amplify": "adapter-nodejs build --entrypoint lib/server.js"
+  },
+  "devDependencies": {
+    "@aws-amplifygen3/adapter-nodejs": "*"
+  }
+}

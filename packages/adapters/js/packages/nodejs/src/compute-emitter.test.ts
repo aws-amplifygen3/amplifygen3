@@ -538,6 +538,99 @@ server.listen(process.env.PORT, process.env.HOST);
     EMIT_TIMEOUT_MS,
   );
 
+  describe("working directory", () => {
+    // Reports cwd and the outcome of each read instead of throwing, so the
+    // readiness probe on "/" succeeds and a failure shows up as an ENOENT in
+    // the body rather than a launcher timeout.
+    const cwdServer = (reads: Record<string, string>): string => {
+      const cases = Object.entries(reads)
+        .map(([name, expr]) => `${JSON.stringify(name)}: () => ${expr}`)
+        .join(",\n  ");
+      return `import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+const reads = {
+  ${cases}
+};
+http.createServer((req, res) => {
+  const result = { cwd: process.cwd() };
+  for (const [name, read] of Object.entries(reads)) {
+    try { result[name] = read().trim(); } catch (err) { result[name] = err.code; }
+  }
+  res.writeHead(200, { "content-type": "application/json" });
+  res.end(JSON.stringify(result));
+}).listen(process.env.PORT, process.env.HOST);
+`;
+    };
+
+    it(
+      "runs a nested entry from the app root so traced cwd-relative reads resolve",
+      async () => {
+        writeProjectFile(
+          "dist/server.mjs",
+          cwdServer({
+            publicFile: `fs.readFileSync(path.join(path.resolve("public"), "hello.txt"), "utf8")`,
+            dataFile: `fs.readFileSync(path.resolve("data.txt"), "utf8")`,
+          }),
+        );
+        writeProjectFile("public/hello.txt", "hello from public\n");
+        writeProjectFile("data.txt", "data from project root\n");
+        // A space in the artifact path guards against decoding the module URL
+        // by hand: a percent-encoded `%20` would make the chdir fail.
+        const spacedOutputDir = join(projectRoot, "artifact out");
+
+        const compute = await emitCompute({
+          projectRoot,
+          outputDir: spacedOutputDir,
+          computeName: "api",
+          serverEntry: "dist/server.mjs",
+          moduleSystem: "esm",
+        });
+
+        const computeDir = join(spacedOutputDir, compute.directory);
+        const port = await freePort();
+        launcher = await startAndAwaitReady(computeDir, port);
+
+        expect(JSON.parse((await request(port)).body)).toEqual({
+          cwd: realpathSync(join(computeDir, "app")),
+          publicFile: "hello from public",
+          dataFile: "data from project root",
+        });
+      },
+      EMIT_TIMEOUT_MS,
+    );
+
+    it(
+      "resolves a bare relative read against the app root when tracing is off",
+      async () => {
+        writeProjectFile(
+          "server.mjs",
+          cwdServer({ dataFile: `fs.readFileSync("data.txt", "utf8")` }),
+        );
+        writeProjectFile("data.txt", "data from project root\n");
+
+        const compute = await emitCompute({
+          projectRoot,
+          outputDir,
+          computeName: "api",
+          serverEntry: "server.mjs",
+          moduleSystem: "esm",
+          trace: false,
+        });
+
+        const computeDir = join(outputDir, compute.directory);
+        const port = await freePort();
+        launcher = await startAndAwaitReady(computeDir, port);
+
+        expect(JSON.parse((await request(port)).body)).toEqual({
+          cwd: realpathSync(join(computeDir, "app")),
+          dataFile: "data from project root",
+        });
+      },
+      EMIT_TIMEOUT_MS,
+    );
+  });
+
   it(
     "does not recurse through a symlink that points at the artifact directory",
     async () => {
