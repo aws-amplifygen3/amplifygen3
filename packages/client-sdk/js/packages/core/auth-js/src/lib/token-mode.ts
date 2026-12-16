@@ -475,10 +475,20 @@ interface JarEntry {
  * signed by the backend); the client never reads or changes them.
  */
 export class SessionJar {
+  private clockAllowed = false
+
+  /** `checksExpiry: false` sends the session cookie as stored, and any other entry too until
+   * {@link allowClock}, so a jar read before a server request reads no clock. */
   constructor(
     private readonly storage: StorageLike,
-    private readonly key: string
+    private readonly key: string,
+    private readonly checksExpiry = true
   ) {}
+
+  /** Call once a request is answered: later reads drop expired entries but keep the session. */
+  allowClock(): void {
+    this.clockAllowed = true
+  }
 
   private read(): Record<string, JarEntry> {
     try {
@@ -496,9 +506,9 @@ export class SessionJar {
   }
 
   /** The `X-AmplifyGen3-Session` value: every unexpired cookie as `name=value; ...`. */
-  header(now = Date.now()): string {
+  header(now?: number): string {
     return Object.entries(this.read())
-      .filter(([, entry]) => entry.expires === undefined || entry.expires > now)
+      .filter(([name, entry]) => this.live(name, entry, now))
       .map(([name, entry]) => `${name}=${entry.value}`)
       .join('; ')
   }
@@ -532,25 +542,43 @@ export class SessionJar {
 
   /**
    * Whether the jar holds a session cookie this client would send: one past its expiry is
-   * ignored, as {@link header} ignores it. The session may still be expired or revoked
-   * server-side.
+   * ignored, as {@link header} ignores it (never, with `checksExpiry` false). The session may
+   * still be expired or revoked server-side.
    */
-  hasSession(now = Date.now()): boolean {
+  hasSession(now?: number): boolean {
     return this.sessionToken(now) !== null
   }
 
   /** The session cookie's value {@link hasSession} finds, or null. */
-  sessionToken(now = Date.now()): string | null {
-    const live = Object.entries(this.read()).filter(
-      ([, entry]) => entry.expires === undefined || entry.expires > now
+  sessionToken(now?: number): string | null {
+    const entries = Object.entries(this.read()).filter(([name, entry]) =>
+      this.live(name, entry, now)
     )
-    return sessionTokenOf(Object.fromEntries(live)) ?? null
+    return sessionTokenOf(Object.fromEntries(entries)) ?? null
+  }
+
+  /** When the session cookie {@link sessionToken} reads expires (epoch ms). Reads no clock. */
+  sessionExpires(): number | undefined {
+    const entries = this.read()
+    const name = SESSION_COOKIE_NAMES.find((n) => n in entries)
+    return name === undefined ? undefined : entries[name].expires
   }
 
   /** Forget every cookie. */
   clear(): void {
     this.storage.removeItem(this.key)
   }
+
+  /** Whether `entry` counts as unexpired. Reads the clock only for an entry with an expiry, and
+   * not at all for a session cookie or before {@link allowClock} when `checksExpiry` is false. */
+  private live(name: string, entry: JarEntry, now: number | undefined): boolean {
+    const exempt = !this.checksExpiry && (!this.clockAllowed || isSessionCookie(name))
+    return exempt || entry.expires === undefined || entry.expires > (now ?? Date.now())
+  }
+}
+
+function isSessionCookie(name: string): boolean {
+  return (SESSION_COOKIE_NAMES as readonly string[]).includes(name)
 }
 
 /** The jar's session token: the first of {@link SESSION_COOKIE_NAMES} it holds, the cookie the
