@@ -11,7 +11,7 @@ import { collectPublicAssetPaths } from "../src/adapter/static_asset_processor";
  * Manifest routes for files copied from the app's `static/` directory.
  *
  * SvelteKit's `writeClient` copies both the hashed `_app/` build output and the
- * app's `static/` files into the static root. `_app/` has an immutable route, but
+ * app's `static/` files into the static root. `_app/` has its own routes, but
  * the `static/` files had none: the catch-all is compute-first and SvelteKit's
  * server answers an unknown path with a 404 (not a miss), so `/robots.txt`,
  * `/favicon.png` and friends were unreachable in a deployment. They now get a
@@ -68,13 +68,32 @@ describe("configured app directory", () => {
             };
       Object.assign(builder, { config });
       const { routes } = new ManifestGenerator("default").generate(builder);
-      const target = (path: string) =>
-        routes.find((r) => new RegExp(r.source).test(path))?.target;
+      const route = (path: string) =>
+        routes.find((r) => new RegExp(r.source).test(path));
+      const target = (path: string) => route(path)?.target;
       expect(target(`/${appDir}/immutable/entry/app.js`)).toEqual({
         kind: "static",
         cacheControl: "public, max-age=31536000, immutable",
       });
-      expect(target(`/${appDir}/version.json`)?.kind).toBe("static");
+      expect(route(`/${appDir}/immutable/entry/app.js`)?.fallback).toEqual({
+        kind: "static",
+      });
+      // Everything else under the app directory is tried as a file first, and
+      // reaches SvelteKit's server on a miss: env.js and remote functions are
+      // answered there, not written to disk.
+      for (const path of [
+        `/${appDir}/version.json`,
+        `/${appDir}/env.js`,
+        `/${appDir}/remote/1x2y3z/greet`,
+      ]) {
+        expect(route(path), path).toMatchObject({
+          target: {
+            kind: "static",
+            cacheControl: "public, max-age=0, s-maxage=3600",
+          },
+          fallback: { kind: "compute", computeName: "default" },
+        });
+      }
       expect(target(`/${appDir}-other/immutable/app.js`)?.kind).toBe("compute");
       if (appDir === "assets.v1")
         expect(target("/assetsXv1/immutable/app.js")?.kind).toBe("compute");
@@ -163,7 +182,7 @@ describe("ManifestGenerator public asset routes", () => {
     ]);
     const sources = manifest.routes.map((r) => r.source);
 
-    expect(sources[0]).toBe("^/_app/.*$");
+    expect(sources.slice(0, 2)).toEqual(["^/_app/immutable/.*$", "^/_app/.*$"]);
     expect(sources[sources.length - 1]).toBe("^/.*$");
 
     const robots = manifest.routes.find((r) =>
@@ -188,6 +207,7 @@ describe("ManifestGenerator public asset routes", () => {
   it("does not add asset routes when there are no public assets", () => {
     const manifest = gen.generate(fakeBuilder(), []);
     expect(manifest.routes.map((r) => r.source)).toEqual([
+      "^/_app/immutable/.*$",
       "^/_app/.*$",
       "^/.*$",
     ]);
@@ -201,6 +221,37 @@ describe("ManifestGenerator public asset routes", () => {
     expect(firstMatch("/nope").target.kind).toBe("compute");
     expect(firstMatch("/_app/immutable/x.js").target.kind).toBe("static");
   });
+});
+
+describe("prerendered remote function results", () => {
+  it.each(["", "/app"])(
+    "leaves results under the app directory to its route (base %j)",
+    (base) => {
+      // SvelteKit lists a prerendered `prerender()` result in
+      // `prerendered.assets`; it is a file under <appDir>/remote/.
+      const result = `${base}/_app/remote/1x2y3z/buildInfo`;
+      const builder = fakeBuilder([], {}, [result, `${base}/sitemap.xml`]);
+      builder.config = {
+        kit: { appDir: "_app", paths: { base } },
+      } as Builder["config"];
+      const { routes } = new ManifestGenerator("default").generate(builder);
+      const matching = routes.filter((r) => new RegExp(r.source).test(result));
+      expect(matching.map((r) => r.source)).toEqual([
+        `^${base.replace("/", "\\/")}/_app/.*$`,
+        "^/.*$",
+      ]);
+      expect(matching[0].target).toEqual({
+        kind: "static",
+        cacheControl: "public, max-age=0, s-maxage=3600",
+      });
+      // Other prerendered assets keep their exact route.
+      expect(
+        routes.some(
+          (r) => r.source === exactPathPattern(`${base}/sitemap.xml`),
+        ),
+      ).toBe(true);
+    },
+  );
 });
 
 describe("prerendered redirects", () => {
@@ -351,6 +402,12 @@ describe("paths.base", () => {
         kind: "static",
         cacheControl: "public, max-age=31536000, immutable",
       });
+      for (const url of [`${base}/_app/env.js`, `${base}/_app/remote/h/q`]) {
+        expect(routeFor(url).fallback, url).toEqual({
+          kind: "compute",
+          computeName: "default",
+        });
+      }
       for (const file of ["/robots.txt", "/app/robots.txt"]) {
         expect(routeFor(`${base}${file}`).target).toEqual({
           kind: "static",

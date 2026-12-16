@@ -55,8 +55,8 @@ export class StaticAssetProcessor {
 
   /**
    * The files `writeClient` copied from the app's `static/` directory (and the
-   * service worker), as URL paths. The hashed `_app/` build output is excluded:
-   * the manifest already claims it with one immutable route.
+   * service worker), as URL paths. The `_app/` build output is excluded: the
+   * manifest claims the whole app directory with its own routes.
    */
   getPublicAssetPaths(): string[] {
     return [...this.publicAssetPaths];
