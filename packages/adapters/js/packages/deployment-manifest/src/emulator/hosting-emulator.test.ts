@@ -466,6 +466,45 @@ describe("hosting emulator headers target", () => {
     expect(await response.text()).toBe("<h1>static home</h1>");
   });
 
+  it("skips a conditioned route with a fallback when its condition is not met", async () => {
+    const manifest: HostingManifest = {
+      version: 1,
+      routes: [
+        {
+          source: "^/page$",
+          target: { kind: "rewrite", targetUri: "/page.rsc.html" },
+          headers: { "content-type": "text/x-component" },
+          condition: {
+            operationType: "Header",
+            key: "rsc",
+            value: "1",
+            operation: "Eq",
+          },
+          fallback: { kind: "static" },
+        },
+        {
+          source: "^/page$",
+          target: { kind: "rewrite", targetUri: "/page.html" },
+        },
+      ],
+      compute: {},
+      staticAssets: "static",
+    };
+    const baseUrl = await startEmulator(manifest);
+    await writeOutputFile("static/page.html", "<h1>page</h1>");
+    await writeOutputFile("static/page.rsc.html", "0:flight");
+
+    const document = await fetch(`${baseUrl}/page`);
+    expect(document.status).toBe(200);
+    expect(document.headers.get("content-type")).toMatch(/^text\/html/);
+    expect(await document.text()).toBe("<h1>page</h1>");
+
+    const flight = await fetch(`${baseUrl}/page`, { headers: { rsc: "1" } });
+    expect(flight.status).toBe(200);
+    expect(flight.headers.get("content-type")).toBe("text/x-component");
+    expect(await flight.text()).toBe("0:flight");
+  });
+
   it("uses target.cacheControl when no route header sets Cache-Control", async () => {
     const manifest: HostingManifest = {
       version: 1,
