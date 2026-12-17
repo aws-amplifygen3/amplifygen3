@@ -946,11 +946,13 @@ export async function middleware(request: NextRequest) {
   or out in the browser while that request is in flight, the response's cookie lands last and
   replaces the newer jar. Keep `setCookies` to the responses of navigations, not background
   fetches, so the window is one page load.
-- **The jar decides alone.** When a request carries the jar, the server reads only the jar, even if
-  the backend's own session cookie is there too. A jar the backend no longer honours reads as signed
-  out until the browser replaces it; a neighbour on the app's site cannot plant a backend cookie
-  that would be read in its place. `getSessionCookie` is an existence check, so it still returns
-  the jar's token.
+- **A live jar decides alone.** When a request carries a jar the server's clock does not call
+  expired, the server reads only that jar, even if the backend's own session cookie is there too. A
+  jar the backend no longer honours reads as signed out until the browser replaces it; a neighbour
+  on the app's site cannot plant a backend cookie that would be read in its place. A jar the clock
+  calls expired is sent once, as stored; if the backend refuses it, or a live jar exists, the server
+  reads that instead. `getSessionCookie` is an existence check: it returns the first live jar's
+  token, else the backend cookie, and reads an expired jar as no session.
 - **Plain `http:` in development.** On `http://localhost` Chrome and Firefox keep the `__Host-`
   cookie, so nothing changes. On another `http:` host, or in Safari, the cookie has no `__Host-`
   prefix and no `Secure`. The server reads the unprefixed cookie only with `secureCookies: false`, since any
