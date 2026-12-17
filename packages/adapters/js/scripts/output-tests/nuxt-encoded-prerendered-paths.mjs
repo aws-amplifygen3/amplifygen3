@@ -71,6 +71,25 @@ export async function observe(origin, dir, base = "/") {
         : undefined,
     });
   }
+  // Nitro cannot prerender this configured URI, but its recoverable error
+  // must not crash extraction or make the SSR fallback unreachable.
+  for (const spelling of ["/blog/100%-real", "/blog/100%25-real"]) {
+    const requested = prefix + spelling;
+    const response = await fetch(`${origin}${requested}`, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(10000),
+    });
+    rows.push({
+      malformed: true,
+      requested,
+      status: response.status,
+      headers: Object.fromEntries(response.headers),
+      body: await response.text(),
+      firstRoute: manifest.routes.find((route) =>
+        new RegExp(route.source).test(requested),
+      ),
+    });
+  }
   const head = await fetch(`${origin}${prefix}/cors/%5Btag%5D`, {
     method: "HEAD",
     signal: AbortSignal.timeout(10000),
@@ -91,6 +110,15 @@ export function verify(rows) {
       assertEqual(row.status, 200, "status");
       if (row.method === "HEAD") {
         assertEqual(row.body, "", "HEAD body");
+        return;
+      }
+      if (row.malformed) {
+        assert(row.body.includes('id="encoded-fixture"'), "SSR fallback body");
+        assertEqual(
+          row.firstRoute?.target.kind,
+          row.requested.includes("%25") ? "rewrite" : "static",
+          "configured percent route still matches",
+        );
         return;
       }
       if (!row.file) {

@@ -27,3 +27,9 @@ Nuxt fixture installation workaround.
 CI uses the root base. Local `/app/` comparisons also exercise the encoded
 aliases, but the checker's raw-path controls expose an existing base-prefix
 cache miss. Those unchanged raw-path results are reported separately in the PR.
+
+The configured `/blog/100%-real` route intentionally causes a recoverable
+Nitro prerender error (`failOnError: false`). The adapter must not turn that
+into a fatal extraction error after the server has built. The build succeeds,
+and raw and percent-encoded requests still reach the SSR fallback. This does
+not claim that Nitro emits a prerendered file for the malformed URI.

@@ -6,7 +6,11 @@ export default defineNuxtConfig({
     preset:
       process.env.REPRO_PRESET || "@aws-amplifygen3/adapter-nuxt/nitro.config",
     prerender: {
+      // A malformed URI cannot be prerendered, but its recoverable error must
+      // not become an adapter extraction failure after the server has built.
+      failOnError: false,
       routes: [
+        "/blog/100%-real",
         "/plain/[tag]",
         "/plain/café",
         "/config/caf%C3%A9",

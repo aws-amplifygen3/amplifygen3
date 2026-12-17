@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { ManifestGenerator } from "../src/manifest-generator.js";
 import { NitroBuildInfoExtractor } from "../src/nitro-build-info-extractor.js";
 
 function createNitro(
@@ -159,5 +160,33 @@ describe("NitroBuildInfoExtractor prerendered paths", () => {
   it("is empty when nothing was prerendered", async () => {
     const info = await new NitroBuildInfoExtractor(createNitro({})).extract();
     expect(info.prerenderedPaths).toEqual([]);
+  });
+});
+
+describe("configured prerender route decoding", () => {
+  it.each([
+    ["/blog/100%-real", "/blog/100%-real"],
+    ["/blog/%GG", "/blog/%GG"],
+    ["/blog/%E0%A4%A", "/blog/%E0%A4%A"],
+    ["/blog/caf%C3%A9%", "/blog/caf%C3%A9%"],
+    ["/blog/caf%C3%A9", "/blog/café"],
+    ["/blog/100%25-real", "/blog/100%-real"],
+    ["/blog/%255Btag%255D", "/blog/%5Btag%5D"],
+    ["/blog/a%2Fb", "/blog/a%2Fb"],
+  ])("preserves a usable route for %s", async (configured, expected) => {
+    const info = await new NitroBuildInfoExtractor(
+      createNitro({
+        prerender: { routes: [configured] },
+      }),
+    ).extract();
+    expect(info.prerenderedPages).toEqual([
+      { routePath: expected, htmlPath: `${expected.slice(1)}/index.html` },
+    ]);
+    expect(info.prerenderedPaths).toEqual([expected]);
+    const manifest = new ManifestGenerator(info).generate();
+    const route = manifest.routes.find((route) =>
+      new RegExp(route.source).test(expected),
+    );
+    expect(route?.target.kind).toBe("static");
   });
 });
