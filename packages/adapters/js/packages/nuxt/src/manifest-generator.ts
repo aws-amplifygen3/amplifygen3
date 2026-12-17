@@ -206,18 +206,10 @@ export class ManifestGenerator {
 
     return {
       source,
-      // Nitro writes client files under static/_nuxt, without the app base.
-      target:
-        !cdnURL && baseURL && baseURL !== "/"
-          ? {
-              kind: "rewrite",
-              targetUri: "/_nuxt$1",
-              cacheControl: IMMUTABLE_CACHE_CONTROL,
-            }
-          : {
-              kind: "static",
-              cacheControl: IMMUTABLE_CACHE_CONTROL,
-            },
+      target: {
+        kind: "static",
+        cacheControl: IMMUTABLE_CACHE_CONTROL,
+      },
       fallback: {
         kind: "static",
       },

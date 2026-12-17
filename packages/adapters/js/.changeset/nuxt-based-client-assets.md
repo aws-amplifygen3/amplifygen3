@@ -2,4 +2,4 @@
 "@aws-amplifygen3/adapter-nuxt": patch
 ---
 
-Serve base-prefixed client asset URLs from their emitted unbased static files, preserving immutable caching.
+Write Nitro public output under the app base so client assets, prerendered pages and public files use ordinary static routes, including generated sites.

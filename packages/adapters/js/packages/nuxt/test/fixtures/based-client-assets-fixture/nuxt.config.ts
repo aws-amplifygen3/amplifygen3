@@ -4,6 +4,6 @@ export default defineNuxtConfig({
   app: { baseURL: process.env.TEST_BASE || "/app/" },
   nitro: {
     preset: "@aws-amplifygen3/adapter-nuxt/nitro.config",
-    prerender: { crawlLinks: false, routes: ["/"] },
+    prerender: { crawlLinks: false, routes: ["/", "/prerendered"] },
   },
 });

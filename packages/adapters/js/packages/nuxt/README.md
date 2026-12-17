@@ -29,13 +29,13 @@ Then run `nuxt build`. Output lands in `.amplify/`:
 - `static/` — prerendered pages and client assets
 - `compute/default/` — the Nitro server
 
-### Client assets under an app base
+### Public output under an app base
 
-With `app.baseURL: "/app/"`, client URLs such as `/app/_nuxt/entry.js`
-rewrite to the emitted `static/_nuxt/entry.js`, retaining the immutable cache
-policy. The browser keeps the base-prefixed URL. This mapping covers the
-default `/_nuxt` client asset directory; it does not relocate other public or
-prerendered files or change CDN routing.
+With `app.baseURL: "/app/"`, Nitro writes public output under
+`static/app/`. Client URLs such as `/app/_nuxt/entry.js` use the existing
+static route and immutable cache policy. Prerendered pages, payloads and
+`public/` files share that base-prefixed layout for both `nuxt build` and
+`nuxt generate`. Root-base output stays under `static/`.
 
 ## Route rules
 

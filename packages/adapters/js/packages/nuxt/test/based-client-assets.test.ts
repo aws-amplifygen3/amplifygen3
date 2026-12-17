@@ -26,14 +26,13 @@ function generate(baseURL: string, cdnURL?: string, hasSSR = true) {
 const immutable = "public, max-age=31536000, immutable";
 
 describe("based client assets", () => {
-  it.each(["/app", "/app/", "/docs.v1/", "/docs+v1/"])(
-    "maps %s asset requests to the unbased static directory",
+  it.each(["/app", "/app/", "/a/b/", "/docs.v1/", "/docs+v1/"])(
+    "serves %s asset requests through their base-prefixed static files",
     (base) => {
       const route = generate(base).routes[0];
       const prefix = base.replace(/\/$/, "");
       expect(route.target).toEqual({
-        kind: "rewrite",
-        targetUri: "/_nuxt$1",
+        kind: "static",
         cacheControl: immutable,
       });
       expect(route.fallback).toEqual({ kind: "static" });
@@ -43,9 +42,7 @@ describe("based client assets", () => {
         "builds/meta/id.json",
       ]) {
         const request = `${prefix}/_nuxt/${file}`;
-        expect(request.replace(new RegExp(route.source), "/_nuxt$1")).toBe(
-          `/_nuxt/${file}`,
-        );
+        expect(new RegExp(route.source).test(request)).toBe(true);
       }
     },
   );
@@ -75,7 +72,7 @@ describe("based client assets", () => {
 
   it("keeps static-only output free of compute references", () => {
     const manifest = generate("/app/", undefined, false);
-    expect(manifest.routes[0].target.kind).toBe("rewrite");
+    expect(manifest.routes[0].target.kind).toBe("static");
     expect(manifest.routes[0].fallback).toEqual({ kind: "static" });
     expect(manifest.compute).toEqual({});
   });
