@@ -126,6 +126,15 @@ describe('the header transport', () => {
     expect(localStorage.getItem(JAR_KEY)).toBeNull()
   })
 
+  test("sessionStore: 'cookie' reads only the cookie: a jar in localStorage is neither read nor moved", async () => {
+    localStorage.setItem(JAR_KEY, JSON.stringify({ 'amplifygen3.session_token': { value: 'in-local-storage' } }))
+    const s = server(sessionRoutes)
+    await makeClient(s.fetch, { sessionStore: 'cookie' }).getSession()
+    expect(s.calls.every((c) => !c.headers.get('x-amplifygen3-session'))).toBe(true)
+    expect(cookieJar(JAR_KEY)).toBeNull()
+    expect(localStorage.getItem(JAR_KEY)).not.toBeNull()
+  })
+
   test('a jar already in the cookie wins over a stale localStorage copy, which is removed', async () => {
     const s = server({ '/sign-in/email': () => withSetSession({}, 'amplifygen3.session_token=current'), ...sessionRoutes })
     await makeClient(s.fetch).signInWithPassword({ email: 'a@example.com', password: 'pw' })

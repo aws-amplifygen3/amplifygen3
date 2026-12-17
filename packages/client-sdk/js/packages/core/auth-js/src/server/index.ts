@@ -259,35 +259,27 @@ function cookieLookup(
   return (name) => primary(name) ?? fallback(name)
 }
 
+/** A jar read from the request, and the call that lets its held-back writes reach `setCookies`. */
+interface RequestJar {
+  jar: SessionJar
+  release: () => void
+}
+
 /**
- * The browser's `sessionStore: 'cookie'` jar (`lib/session-cookie.ts`) in the incoming request,
- * when it holds a live session. Writes go to `setCookies` and are read back by later requests of
- * the same reader.
+ * The browser's `sessionStore: 'cookie'` jars (`lib/session-cookie.ts`) in the incoming request
+ * that hold a live session (any session when `checksExpiry` is false), host key first. Writes go
+ * to `setCookies` (held until `release` when `holdWrites`) and are read back by later requests.
  */
-function requestJar(
+function requestJars(
   options: Pick<
     ServerAuthOptions,
     'cookies' | 'headers' | 'storageKey' | 'secureCookies' | 'setCookies'
   >,
-  baseUrl: string | undefined
-): SessionJar | null {
+  baseUrl: string | undefined,
+  checksExpiry = true,
+  holdWrites = false
+): RequestJar[] {
   const lookup = cookieLookup(options.cookies, options.headers)
-  const written = new Map<string, string>()
-  const io: CookieIO = {
-    get: (name) => (written.has(name) ? written.get(name) || undefined : lookup(name)),
-    set: (cookies) => {
-      for (const cookie of cookies)
-        written.set(cookie.name, cookie.options.maxAge > 0 ? cookie.value : '')
-      try {
-        options.setCookies?.(cookies)
-      } catch {
-        // The read already succeeded; a caller that cannot set cookies here (a React Server
-        // Component's cookies().set throws) still gets it, and later reads of this reader see the
-        // write through `written`.
-      }
-    },
-  }
-  const store = new CookieStorage(io, options.secureCookies ?? true)
   let hostKey: string[] = []
   try {
     hostKey = baseUrl ? [defaultStorageKey(new URL(baseUrl).hostname)] : []
@@ -295,11 +287,36 @@ function requestJar(
     // A base URL the parser rejects names no default key; createServerAuth reports it on use.
   }
   const keys = options.storageKey ? [options.storageKey] : [...hostKey, 'backend-auth-token']
-  for (const key of keys) {
-    const jar = new SessionJar(store, `${key}:session`)
-    if (jar.hasSession()) return jar
-  }
-  return null
+  return keys
+    .map((key) => {
+      const written = new Map<string, string>()
+      const held: SessionCookie[][] = []
+      let open = !holdWrites
+      const emit = (cookies: SessionCookie[]) => {
+        try {
+          options.setCookies?.(cookies)
+        } catch {
+          // The read already succeeded; a caller that cannot set cookies here (a React Server
+          // Component's cookies().set throws) still gets it, and later reads see `written`.
+        }
+      }
+      const io: CookieIO = {
+        get: (name) => (written.has(name) ? written.get(name) || undefined : lookup(name)),
+        set: (cookies) => {
+          for (const cookie of cookies)
+            written.set(cookie.name, cookie.options.maxAge > 0 ? cookie.value : '')
+          if (open) emit(cookies)
+          else held.push(cookies)
+        },
+      }
+      const store = new CookieStorage(io, options.secureCookies ?? true)
+      const release = () => {
+        open = true
+        held.splice(0).forEach(emit)
+      }
+      return { jar: new SessionJar(store, `${key}:session`, checksExpiry), release }
+    })
+    .filter(({ jar }) => jar.hasSession())
 }
 
 /**
@@ -315,10 +332,11 @@ function requestJar(
  * from it either.
  *
  * A browser client with `sessionStore: 'cookie'` keeps the session in its own cookie on the app's
- * host instead; when the request carries one with a session that has not expired, this returns
- * that session's token. Pass the same `storageKey` (or the backend's `baseUrl`, from which
- * `createClient`'s default key comes) and `secureCookies` as {@link createServerAuth}: without
- * `storageKey` or `baseUrl` it finds only a jar stored under the bare `backend-auth-token` key.
+ * host instead; when the request carries one with a session this server's clock does not call
+ * expired, this returns that session's token. Pass the same `storageKey` (or the backend's
+ * `baseUrl`, from which `createClient`'s default key comes) and `secureCookies` as
+ * {@link createServerAuth}: without `storageKey` or `baseUrl` it finds only a jar stored under
+ * the bare `backend-auth-token` key.
  *
  * @param source The incoming request's cookies (see {@link CookieSource}).
  * @param options Which `sessionStore: 'cookie'` cookie to read (see {@link ServerAuthOptions}).
@@ -337,8 +355,8 @@ export function getSessionCookie(
   source: CookieSource,
   options: Pick<ServerAuthOptions, 'storageKey' | 'secureCookies' | 'baseUrl' | 'url'> = {}
 ): string | null {
-  const jar = requestJar({ cookies: source, ...options }, options.baseUrl ?? options.url)
-  if (jar) return jar.sessionToken()
+  const [first] = requestJars({ cookies: source, ...options }, options.baseUrl ?? options.url)
+  if (first) return first.jar.sessionToken()
   const header = resolveCookieHeader({ cookies: source })
   if (!header) {
     return null
@@ -417,22 +435,6 @@ export function createServerAuth(options: ServerAuthOptions): ServerAuth {
 
   const baseFetch = resolveFetch(options.fetch)
 
-  // A browser client with sessionStore: 'cookie' sends its token-mode jar in its own cookie: forward
-  // it as X-AmplifyGen3-Session, as the browser does, and persist what the backend sends back.
-  const jar = requestJar(options, baseUrl)
-  if (jar) {
-    const client = new BackendAuthClient({
-      url: baseUrl,
-      headers: { apikey: options.publishableKey },
-      fetch: tokenModeFetch(baseFetch, jar, baseUrl.replace(/\/$/, '')),
-      crossTabSync: false,
-    })
-    return {
-      getSession: () => client.getSession(),
-      getUser: () => client.getUser(),
-    }
-  }
-
   const cookieHeader = resolveCookieHeader(options)
 
   // Wrap fetch to forward the incoming Cookie header. `credentials: 'include'`
@@ -449,19 +451,132 @@ export function createServerAuth(options: ServerAuthOptions): ServerAuth {
     return baseFetch(input, { ...init, headers })
   }
 
-  const client = new BackendAuthClient({
-    url: baseUrl,
-    // The browser client sends the same header; it is what admits the request to the
-    // branch, while the forwarded cookie says which user it is.
-    headers: { apikey: options.publishableKey },
-    fetch: forwardingFetch,
-    // One request's sign-out must never reach another user's client.
-    crossTabSync: false,
-  })
+  const authUrl = baseUrl.replace(/\/$/, '')
+  const clientFor = (transport: typeof fetch) =>
+    new BackendAuthClient({
+      url: baseUrl,
+      // The browser client sends the same header; it is what admits the request to the
+      // branch, while the forwarded cookie says which user it is.
+      headers: { apikey: options.publishableKey },
+      fetch: transport,
+      // One request's sign-out must never reach another user's client.
+      crossTabSync: false,
+    })
+
+  // Jars (as X-AmplifyGen3-Session, as stored), then the forwarded cookie. The first request reads
+  // no clock (Next.js prerenders); once it is answered, live jars rank ahead of expired ones.
+  type Source = {
+    fetch: typeof fetch
+    jar?: SessionJar
+    release?: () => void
+    expiresBefore?: number
+  }
+  const jarSource = ({ jar, release }: RequestJar): Source => {
+    const send = tokenModeFetch(baseFetch, jar, authUrl)
+    return {
+      jar,
+      release,
+      expiresBefore: jar.sessionExpires(),
+      fetch: async (input, init) => {
+        try {
+          return await send(input, init)
+        } finally {
+          jar.allowClock()
+        }
+      },
+    }
+  }
+  // A jar the backend cleared keeps the expiry it had before the request, so a live one still
+  // decides alone and an expired one gives way.
+  const liveHere = ({ jar, expiresBefore }: Source) => {
+    const expires = jar?.sessionToken() === null ? expiresBefore : jar?.sessionExpires()
+    return expires === undefined || expires > Date.now()
+  }
+  const clients = new Map<Source, BackendAuthClient>()
+  const clientOf = (source: Source) => {
+    let client = clients.get(source)
+    if (!client) clients.set(source, (client = clientFor(source.fetch)))
+    return client
+  }
+  type Read<R> = {
+    call: (client: BackendAuthClient) => Promise<R>
+    found: (result: R) => boolean
+    answered: (result: R) => boolean
+  }
+
+  // Walks the sources in rank order after the first answer: a live jar decides alone, the
+  // forwarded cookie and an expired jar are kept only when they find a session.
+  async function settle<R>(
+    sources: Source[],
+    first: Source,
+    firstResult: R,
+    { call, found }: Read<R>
+  ): Promise<{ source: Source; result: R }> {
+    const jars = sources.filter((source) => source.jar)
+    const order = [
+      ...jars.filter(liveHere),
+      ...sources.filter((source) => !source.jar),
+      ...jars.filter((source) => !liveHere(source)),
+    ]
+    let last = { source: first, result: firstResult }
+    for (const source of order) {
+      if (!source.jar && !cookieHeader && source !== first) continue
+      const result = source === first ? firstResult : await call(clientOf(source))
+      last = { source, result }
+      if (found(result) || (source.jar && liveHere(source))) break
+    }
+    return last
+  }
+
+  const sources: Source[] = [
+    ...requestJars(options, baseUrl, false, true).map(jarSource),
+    { fetch: forwardingFetch },
+  ]
+  let choosing: Promise<{ source: Source; result: unknown }> | undefined
+  let chosen: Source | undefined
+  async function read<R>(request: Read<R>): Promise<R> {
+    if (chosen) return request.call(clientOf(chosen))
+    const first = sources[0]
+    const firstResult = await request.call(clientOf(first))
+    // The first answer ends the prerender window, so every jar may now read the clock.
+    sources.forEach((source) => source.jar?.allowClock())
+    const mine = !choosing
+    // Only the picked source's cookie writes reach `setCookies`; a failed pick can be retried.
+    choosing ??= settle(sources, first, firstResult, request).then(
+      (picked) => {
+        if (request.answered(picked.result as R)) {
+          picked.source.release?.()
+          chosen = picked.source
+        } else {
+          choosing = undefined
+        }
+        return picked
+      },
+      (error: unknown) => {
+        choosing = undefined
+        throw error
+      }
+    )
+    if (mine) return (await choosing).result as R
+    // A pick that failed for another read leaves this read's own answer standing.
+    const picked = await choosing.catch(() => undefined)
+    if (!picked || picked.source === first) return firstResult
+    return request.call(clientOf(picked.source))
+  }
 
   return {
-    getSession: () => client.getSession(),
-    getUser: () => client.getUser(),
+    getSession: () =>
+      read({
+        call: (c) => c.getSession(),
+        found: (r) => r.data.session !== null,
+        answered: (r) => r.error === null,
+      }),
+    getUser: () =>
+      read({
+        call: (c) => c.getUser(),
+        found: (r) => r.data.user !== null,
+        answered: (r) => r.error === null,
+      }),
   }
 }
 

@@ -33,9 +33,9 @@ dynamic imports, so the AWS signing deps stay out of bundles that never sign.
 - **Retry/backoff** — `StandardRetryStrategy` (token bucket + exponential backoff + jitter,
   `Retry-After` honored), gated by the method-aware rule `isTransientRetryable` /
   `isRetryableSendError` share with the bearer path: a 429 on any method; a 502/503/504 on a
-  GET/HEAD, or on any method when it is a 503 carrying `Retry-After` (the gateway's marker
-  that the request did not commit, irrespective of whether the hint can be parsed);
-  a header on 502/504 does not authorize a write retry; a network error only on a GET/HEAD;
+  GET/HEAD, or on any method when it is a 503 or 504 carrying `Retry-After` (the gateway's
+  marker that the request did not commit, irrespective of whether the hint can be parsed);
+  a header on a 502 does not authorize a write retry; a network error only on a GET/HEAD;
   never a request the caller cancelled.
 - **Send via the caller's `fetch`** — a fetch adapter sends the signed request through the
   resolved `fetch`, forwarding `init` (and a `Request` input's `signal`/`credentials`/…) and
