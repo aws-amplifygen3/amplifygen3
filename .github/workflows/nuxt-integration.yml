@@ -37,3 +37,16 @@ jobs:
       fixture-build-command: "build"
       fixture-install-flags: "--legacy-peer-deps"
       artifact-name: nuxt-header-inheritance-amplify-output
+
+  literal-prerendered-paths:
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: nuxt
+      package-name: "@aws-amplifygen3/adapter-nuxt"
+      fixture-dir: packages/nuxt/test/fixtures/literal-prerendered-paths-fixture
+      output-test: nuxt-literal-prerendered-paths.mjs
+      fixture-build-command: "build"
+      fixture-install-flags: "--legacy-peer-deps"
+      # The prerendered file names contain `*`, which artifact uploads reject.
+      tar-output: true
+      artifact-name: nuxt-literal-prerendered-paths-amplify-output

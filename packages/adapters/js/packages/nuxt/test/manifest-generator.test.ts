@@ -984,4 +984,192 @@ describe("ManifestGenerator", () => {
       expect(withEmpty.routes).toEqual(withoutField.routes);
     });
   });
+
+  describe("glob characters in concrete prerendered paths", () => {
+    const compute = { kind: "compute", computeName: "default" };
+    const prerendered = {
+      kind: "static",
+      cacheControl: "public, max-age=3600",
+    };
+
+    function page(routePath: string): PrerenderedPage {
+      return { routePath, htmlPath: `${routePath.slice(1)}/index.html` };
+    }
+
+    function generate(
+      overrides: Partial<NuxtBuildInfo>,
+      routeRules: NitroConfig["routeRules"] = {},
+      baseURL = "/",
+    ) {
+      const info = createBuildInfo(overrides);
+      info.nitroConfig.routeRules = routeRules;
+      info.nitroConfig.baseURL = baseURL;
+      const manifest = new ManifestGenerator(info).generate();
+      expect(() => validateHostingManifest(manifest)).not.toThrow();
+      return manifest;
+    }
+
+    function routeFor(manifest: { routes: RouteConfiguration[] }, p: string) {
+      const route = manifest.routes.find((r) => new RegExp(r.source).test(p));
+      expect(route, `no route matches ${p}`).toBeDefined();
+      return route!;
+    }
+
+    it.each(["/", "/app/"])(
+      "matches a prerendered page with a literal * only at that path under %s",
+      (baseURL) => {
+        const manifest = generate(
+          { prerenderedPages: [page("/stars/file*.html")] },
+          {},
+          baseURL,
+        );
+        const prefix = baseURL === "/" ? "" : "/app";
+        expect(routeFor(manifest, `${prefix}/stars/file*.html`).target).toEqual(
+          prerendered,
+        );
+        // Neighbours keep the catch-all, which sets no cache policy.
+        const catchAll = manifest.routes.at(-1)!;
+        for (const path of [
+          "/stars/file-extra.html",
+          "/stars/file.html",
+          "/stars/file-anything-at-all.html",
+          "/stars/control.html",
+        ]) {
+          expect(routeFor(manifest, prefix + path), path).toBe(catchAll);
+        }
+        expect(catchAll.target).toEqual({ kind: "static" });
+      },
+    );
+
+    it.each([
+      ["cors", { cors: true }],
+      ["isr", { isr: 60 }],
+      ["swr", { swr: 30 }],
+    ] as const)(
+      "keeps the static route under a %s rule on the prerendered path only",
+      (_name, rule) => {
+        for (const baseURL of ["/", "/app/"]) {
+          const manifest = generate(
+            {
+              prerenderedPaths: [
+                "/area/file*.html",
+                "/area/page*",
+                "/area/page*/_payload.json",
+              ],
+            },
+            { "/area/**": rule },
+            baseURL,
+          );
+          const prefix = baseURL === "/" ? "" : "/app";
+          const ruleRoute = manifest.routes.find(
+            (r) => r.source === `^${prefix}/area(/.*)?$`,
+          )!;
+          expect(ruleRoute.target).toEqual(compute);
+
+          // The prerendered files, in both trailing-slash spellings.
+          for (const path of [
+            "/area/file*.html",
+            "/area/file*.html/",
+            "/area/page*",
+            "/area/page*/",
+            "/area/page*/_payload.json",
+          ]) {
+            const route = routeFor(manifest, prefix + path);
+            expect(route.target.kind, path).toBe("static");
+            expect(route.headers, path).toEqual(ruleRoute.headers);
+          }
+          // Everything else under the rule still goes to the compute.
+          for (const path of [
+            "/area/file-extra.html",
+            "/area/file.html",
+            "/area/page-two",
+            "/area/page-two/",
+            "/area/page-two/_payload.json",
+            "/area/pages/_payload.json",
+          ]) {
+            expect(routeFor(manifest, prefix + path), path).toBe(ruleRoute);
+          }
+        }
+      },
+    );
+
+    it("matches a prerendered path containing ** only at that path", () => {
+      const manifest = generate(
+        {
+          prerenderedPages: [page("/docs/**")],
+          prerenderedPaths: ["/docs/**", "/wild/**"],
+        },
+        { "/wild/**": { isr: 60 } },
+      );
+      const catchAll = manifest.routes.at(-1)!;
+      expect(routeFor(manifest, "/docs/**").target).toEqual(prerendered);
+      for (const path of ["/docs", "/docs/", "/docs/a", "/docs/a/b"]) {
+        expect(routeFor(manifest, path), path).toBe(catchAll);
+      }
+
+      expect(routeFor(manifest, "/wild/**").target).toEqual({ kind: "static" });
+      expect(routeFor(manifest, "/wild/**/").target).toEqual({
+        kind: "static",
+      });
+      for (const path of ["/wild", "/wild/a", "/wild/a/b"]) {
+        expect(routeFor(manifest, path).target, path).toEqual(compute);
+      }
+    });
+
+    it("keeps the 404 and 500 routes reachable next to a prerendered * path", () => {
+      const manifest = generate({
+        prerenderedPages: [
+          page("/*.html"),
+          { routePath: "/404", htmlPath: "404.html" },
+          { routePath: "/500", htmlPath: "500.html" },
+        ],
+      });
+      expect(routeFor(manifest, "/404.html").statusCode).toBe(404);
+      expect(routeFor(manifest, "/500.html").statusCode).toBe(500);
+      expect(routeFor(manifest, "/*.html").target).toEqual(prerendered);
+    });
+
+    it("still reads a route-rule key as a glob", () => {
+      // The rule key and the prerendered URL are the same string. The key is
+      // a pattern, so the rule is kept next to the exact file route instead
+      // of being collapsed into it.
+      const manifest = generate(
+        { prerenderedPaths: ["/stars/file*.html"] },
+        { "/stars/file*.html": { isr: 60 } },
+      );
+      const file = routeFor(manifest, "/stars/file*.html");
+      expect(file.source).toBe("^/stars/file\\*\\.html$");
+      expect(file.target).toEqual({ kind: "static" });
+      const rule = routeFor(manifest, "/stars/file-extra.html");
+      expect(rule.source).toBe("^/stars/file[^/]*\\.html$");
+      expect(rule.target).toEqual(compute);
+      expect(rule.headers).toEqual(file.headers);
+    });
+
+    it.each([
+      "/a.b+c(d)[e]{f}|g^h$i/:name",
+      "/a.b+c(d)[e]{f}|g^h$i/:name/*x**",
+    ])("keeps the other regex characters literal in %s", (path) => {
+      const manifest = generate({
+        prerenderedPages: [page(path)],
+        prerenderedPaths: [path],
+      });
+      const catchAll = manifest.routes.at(-1)!;
+      expect(routeFor(manifest, path).target).toEqual(prerendered);
+      for (const [from, to] of [
+        [".", "X"],
+        ["+", "b"],
+        ["(d)", "d"],
+        ["[e]", "e"],
+        ["{f}", "f"],
+        ["|g", ""],
+        ["^h", "h"],
+        ["$i", "i"],
+        [":name", "other"],
+      ]) {
+        const other = path.replace(from, to);
+        expect(routeFor(manifest, other), other).toBe(catchAll);
+      }
+    });
+  });
 });

@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { globToRegex } from "../src/glob-to-regex.js";
+import { assertValidRegex } from "@aws-amplifygen3/deployment-manifest/regex";
+import {
+  globToRegex,
+  literalPathToRegex,
+  routePatternToRegex,
+} from "../src/glob-to-regex.js";
 
 describe("globToRegex", () => {
   describe("anchoring", () => {
@@ -128,5 +133,58 @@ describe("globToRegex", () => {
       expect(new RegExp(result).test("/assets/style.css")).toBe(true);
       expect(new RegExp(result).test("/assets/deep/style.css")).toBe(false);
     });
+  });
+});
+
+describe("literalPathToRegex", () => {
+  it.each([
+    ["/stars/file*.html", "^/stars/file\\*\\.html$"],
+    ["/blog/*", "^/blog/\\*$"],
+    ["/docs/**", "^/docs/\\*\\*$"],
+    ["/wiki/M*A*S*H", "^/wiki/M\\*A\\*S\\*H$"],
+    ["/reports/:name", "^/reports/:name$"],
+    ["/", "^/$"],
+  ])("escapes %s to %s", (path, expected) => {
+    expect(literalPathToRegex(path)).toBe(expected);
+  });
+
+  it.each([
+    ["/stars/file*.html", ["/stars/file-extra.html", "/stars/file.html"]],
+    ["/blog/c*", ["/blog/c", "/blog/cats"]],
+    ["/blog/*", ["/blog/", "/blog/post"]],
+    ["/wiki/M*A*S*H", ["/wiki/MASH", "/wiki/MxAyySzH"]],
+    ["/docs/**", ["/docs", "/docs/", "/docs/a", "/docs/a/b"]],
+    ["/**", ["/", "/a", "/a/b"]],
+    ["/a.b", ["/aXb"]],
+    ["/a+b", ["/ab", "/aab"]],
+    ["/a?b", ["/b", "/ab"]],
+    ["/a(b)c", ["/abc"]],
+    ["/a[b]c", ["/abc"]],
+    ["/a{2}", ["/aa"]],
+    ["/a|b", ["/a", "/b"]],
+    ["/a^b$c", ["/abc"]],
+    ["/a\\d", ["/a1"]],
+    ["/reports/:name", ["/reports/other"]],
+    ["/caf\u00e9/\u{1F600}", ["/cafe/\u{1F600}"]],
+  ])("matches %s and nothing next to it", (path, neighbours) => {
+    const source = literalPathToRegex(path);
+    expect(() => assertValidRegex(source)).not.toThrow();
+    expect(new RegExp(source).test(path)).toBe(true);
+    for (const neighbour of neighbours) {
+      expect(new RegExp(source).test(neighbour), neighbour).toBe(false);
+    }
+  });
+
+  // The manifest generator compares these strings to drop an exact rule that
+  // its prerendered file route replaces.
+  it.each([
+    "/",
+    "/news",
+    "/feed/_payload.json",
+    "/a.b+c(d)[e]{f}|g^h$i",
+    "/release:2026/notes",
+  ])("equals the pattern compilers for %s, which has no glob", (path) => {
+    expect(literalPathToRegex(path)).toBe(globToRegex(path));
+    expect(literalPathToRegex(path)).toBe(routePatternToRegex(path));
   });
 });
