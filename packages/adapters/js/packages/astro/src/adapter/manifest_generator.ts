@@ -6,6 +6,7 @@ import {
   AstroRedirectRule,
   AstroRewriteRule,
 } from "./astro_build_analyzer.js";
+import { supportsTrailingSlashRedirect } from "./astro_version.js";
 import { isStaticBuildOutput } from "./build_output.js";
 import {
   basedIndexPattern,
@@ -762,7 +763,8 @@ export class ManifestGenerator {
               ? routeInfo.patternRegex
               : this.convertRoutePattern(routePath);
 
-            // For non-catch-all SSR page routes, emit trailing slash redirect
+            // Let Astro normalize SSR URLs with the original query and method.
+            // A fixed manifest redirect loses the query before rendering.
             if (
               routeInfo.type === "page" &&
               routePath !== "/*" &&
@@ -774,7 +776,23 @@ export class ManifestGenerator {
                 basePath,
               );
               if (slashRedirect) {
-                ssrRoutes.push(slashRedirect);
+                // Astro 5.0/5.1 cannot normalize in App: keep their existing
+                // hosting redirect, including its query-dropping behavior.
+                ssrRoutes.push(
+                  supportsTrailingSlashRedirect(buildOutput.astroVersion)
+                    ? {
+                        source: slashRedirect.source,
+                        target: {
+                          kind: "compute",
+                          computeName: this.computeName,
+                        },
+                        fallback: {
+                          kind: "compute",
+                          computeName: this.computeName,
+                        },
+                      }
+                    : slashRedirect,
+                );
               }
             }
 

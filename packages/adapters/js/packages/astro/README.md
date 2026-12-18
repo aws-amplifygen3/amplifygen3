@@ -60,6 +60,24 @@ adapter: amplify({
 - On Astro 7+, a cache provider so `Astro.cache.set()` emits edge cache
   headers and `cache.invalidate()` purges the edge cache
 
+### Trailing slashes
+
+On stable Astro 5.2 and later, SSR pages delegate trailing-slash normalization
+to Astro, preserving the query and HTTP method. When the alternate slash
+spelling reaches Astro, it chooses the redirect status (301 for GET, 308 for
+other methods). Prerendered pages and configured redirects retain their
+hosting routes. Astro 5.0/5.1 (or an undetected/prerelease version) retain
+the existing hosting 308 redirect, which does not preserve the query.
+
+On AWS, hosting can remove the trailing slash before passing the request to
+compute. With `trailingSlash: "never"`, both `/search` and `/search/` can then
+return 200 with the query values preserved, rather than redirecting the
+alternate spelling. If your pages need a canonical URL, include an explicit
+`<link rel="canonical">` pointing to the preferred page URL; do not rely on
+this redirect alone to establish it.
+
+This change does not resolve host-level trailing-slash loops with `always`.
+
 ## Package contents
 
 The published package is compiled JavaScript with type declarations. The
