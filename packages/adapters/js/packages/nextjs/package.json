@@ -83,7 +83,7 @@
     "@aws-amplifygen3/nodejs-server-runtime": "^1.0.0",
     "@opennextjs/aws": "^4.2.1",
     "@types/fs-extra": "^11.0.4",
-    "@types/node": "^20.0.0",
+    "@types/node": "^26.6.12",
     "@vercel/nft": "^1.11.2",
     "fs-extra": "^11.2.0",
     "path-to-regexp": "~8.4.0",
