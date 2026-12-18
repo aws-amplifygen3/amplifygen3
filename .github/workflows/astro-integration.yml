@@ -25,3 +25,17 @@ jobs:
       fixture-build-command: "build"
       fixture-install-flags: ""
       artifact-name: astro-amplify-output
+
+  stream-disconnect:
+    strategy:
+      fail-fast: false
+      matrix:
+        astro: ["5.18.2", "6.4.8", "7.4.14"]
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: astro
+      package-name: "@aws-amplifygen3/adapter-astro"
+      fixture-dir: packages/astro/test/fixtures/stream-disconnect
+      output-test: astro-stream-disconnect.mjs
+      fixture-install-flags: "astro@${{ matrix.astro }}"
+      artifact-name: astro-stream-disconnect-${{ matrix.astro }}
