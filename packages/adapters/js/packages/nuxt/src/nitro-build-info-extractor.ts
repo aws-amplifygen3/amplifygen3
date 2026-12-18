@@ -26,6 +26,15 @@ function stripBaseURL(routePath: string, baseURL: string): string {
     : routePath;
 }
 
+/** Preserve literal percent signs when a configured route is not a valid URI. */
+function decodePrerenderRoute(route: string): string {
+  try {
+    return decodeURI(route);
+  } catch {
+    return route;
+  }
+}
+
 export class NitroBuildInfoExtractor {
   constructor(private nitro: Nitro) {}
 
@@ -92,7 +101,9 @@ export class NitroBuildInfoExtractor {
 
   private detectPrerenderedPages(): PrerenderedPage[] {
     const routes = this.nitro.options.prerender?.routes ?? [];
-    return routes.map((routePath) => {
+    // Nitro decodes configured routes once before choosing their output files.
+    return routes.map((route) => {
+      const routePath = decodePrerenderRoute(route);
       const htmlPath =
         routePath === "/" ? "index.html" : `${routePath.slice(1)}/index.html`;
       return { routePath, htmlPath };
@@ -106,7 +117,9 @@ export class NitroBuildInfoExtractor {
    * prerenderer skipped or failed on have no file and are left out.
    */
   private detectPrerenderedPaths(baseURL: string): string[] {
-    const paths = new Set<string>(this.nitro.options.prerender?.routes ?? []);
+    const paths = new Set<string>(
+      (this.nitro.options.prerender?.routes ?? []).map(decodePrerenderRoute),
+    );
     for (const route of this.nitro._prerenderedRoutes ?? []) {
       if (!route.route || route.skip || route.error) continue;
       paths.add(stripBaseURL(route.route, baseURL));
