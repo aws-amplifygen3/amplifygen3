@@ -1,3 +1,9 @@
+import {
+  incomingAddress,
+  attachClientAddress,
+  clientAddressOf,
+  copyClientAddress,
+} from "./client-address.js";
 import type { SSRManifest } from "astro";
 import { App } from "astro/app";
 
@@ -165,6 +171,7 @@ function renderOptions(request: Request) {
     addCookieHeader: true,
     prerenderedErrorPageFetch: fetchPrerenderedErrorPage,
     locals: localsOf(request),
+    clientAddress: clientAddressOf(request),
   };
 }
 
@@ -224,6 +231,7 @@ async function admitLocals(
   // `new Request(request, …)` keeps the method, body and the rest; only the headers
   // are replaced.
   const sanitized = new Request(request, { headers });
+  copyClientAddress(request, sanitized);
   Reflect.set(sanitized, LOCALS_SYMBOL, merged);
   return { request: sanitized };
 }
@@ -597,6 +605,7 @@ export function startServer(app: AstroApp) {
         }
       }
 
+      const clientAddress = incomingAddress(req);
       let body: Buffer | null = null;
       if (req.method !== "GET" && req.method !== "HEAD") {
         const chunks: Buffer[] = [];
@@ -607,11 +616,14 @@ export function startServer(app: AstroApp) {
       }
 
       const response = await handler(
-        new Request(url.toString(), {
-          method: req.method ?? "GET",
-          headers,
-          body,
-        }),
+        attachClientAddress(
+          new Request(url.toString(), {
+            method: req.method ?? "GET",
+            headers,
+            body,
+          }),
+          clientAddress,
+        ),
       );
 
       // Preserve multiple Set-Cookie values.

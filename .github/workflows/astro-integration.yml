@@ -25,3 +25,19 @@ jobs:
       fixture-build-command: "build"
       fixture-install-flags: ""
       artifact-name: astro-amplify-output
+
+  client-address:
+    strategy:
+      fail-fast: false
+      matrix:
+        astro: ["5.18.2", "6.4.8", "7.4.14"]
+        middleware: [classic, edge]
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: astro
+      package-name: "@aws-amplifygen3/adapter-astro"
+      fixture-dir: packages/astro/test/fixtures/client-address
+      output-test: astro-client-address.mjs
+      fixture-install-flags: "astro@${{ matrix.astro }}"
+      fixture-env: '{"TEST_MIDDLEWARE_MODE":"${{ matrix.middleware }}"}'
+      artifact-name: astro-client-address-${{ matrix.astro }}-${{ matrix.middleware }}
