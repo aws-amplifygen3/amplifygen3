@@ -7,7 +7,11 @@ import type {
 import { assertValidRegex } from "@aws-amplifygen3/deployment-manifest/regex";
 import type { NuxtBuildInfo } from "./types.js";
 import { RouteRuleParser } from "./route-rule-parser.js";
-import { globToRegex, routePatternToRegex } from "./glob-to-regex.js";
+import {
+  globToRegex,
+  routePatternToRegex,
+  withoutCatchAllName,
+} from "./glob-to-regex.js";
 import { prependBaseURL } from "./fs-utils.js";
 
 const COMPUTE_NAME = "default";
@@ -66,7 +70,10 @@ export class ManifestGenerator {
     // would otherwise reach them through the fallback, which the platform
     // serves without the query string.
     if (hasSSR) {
-      for (const route of this.buildInfo.serverRoutes ?? []) {
+      const handlerRoutes = new Set(
+        (this.buildInfo.serverRoutes ?? []).map(withoutCatchAllName),
+      );
+      for (const route of handlerRoutes) {
         if (route === "/**" || route === "/") continue;
         routes.push({
           source: routePatternToRegex(route, baseURL),
