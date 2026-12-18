@@ -21,7 +21,7 @@ export default () => ({
   output: {
     dir: "{{ rootDir }}/.amplify",
     serverDir: "{{ output.dir }}/compute/default",
-    publicDir: "{{ output.dir }}/static",
+    publicDir: "{{ output.dir }}/static{{ baseURL }}",
   },
   esbuild: {
     options: {
