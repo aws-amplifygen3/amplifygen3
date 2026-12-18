@@ -5,9 +5,9 @@
 //
 // The fixture (packages/nextjs/test/opennext/fixtures/integration-test-fixture)
 // exercises immutable /_next/static assets, image optimization, config
-// redirects (308 /old-home, 307 /promo), static 404/500 error pages, and
-// SSR/ISR/dynamic/API routes served by compute. OpenNext also emits a separate
-// `middleware` compute alongside `default`.
+// redirects (308 /old-home, 307 /promo, and redirects with path params), static
+// 404/500 error pages, and SSR/ISR/dynamic/API routes served by compute.
+// OpenNext also emits a separate `middleware` compute alongside `default`.
 
 import {
   resolveAmplifyDir,
@@ -15,7 +15,9 @@ import {
   runSharedManifestChecks,
   redirectTargets,
   findRoute,
+  serve,
   test,
+  testAsync,
   assert,
   finish,
 } from "./lib.mjs";
@@ -73,6 +75,37 @@ test("emits the config redirects (308 /old-home, 307 /promo)", () => {
   );
 });
 
+// The router substitutes only $N capture references in a redirect target, so a
+// `:param` left in a target reaches the client as written.
+test("writes redirect path params as capture references", () => {
+  const redirects = redirectTargets(manifest);
+  assert(
+    redirects.some((r) => r.code === 308 && r.uri === "/products/$1"),
+    "missing 308 redirect to /products/$1 (/old-products/:id)",
+  );
+  assert(
+    redirects.some((r) => r.code === 301 && r.uri === "/products/$1?from=$1"),
+    "missing 301 redirect to /products/$1?from=$1 (/item/:id)",
+  );
+  const raw = redirects.filter((r) =>
+    /:[A-Za-z_]/.test(r.uri.replace(/^[a-z]+:/i, "")),
+  );
+  assert(
+    raw.length === 0,
+    `redirect targets keep :params: ${JSON.stringify(raw)}`,
+  );
+});
+
+test("sends a redirect that uses a has value to the compute", () => {
+  const via = findRoute(manifest, (r) => /\/via/.test(r.source));
+  assert(via?.target?.kind === "compute", "/via should target the compute");
+  assert(
+    via.condition?.key === "ref",
+    "/via should keep its has query condition",
+  );
+  assert(via.fallback === undefined, "/via must have no fallback");
+});
+
 test("serves error pages as static with their status codes", () => {
   const notFound = findRoute(
     manifest,
@@ -100,6 +133,35 @@ test("routes SSR/ISR/dynamic pages + API to compute", () => {
     );
     assert(route, `no compute route for /${segment}`);
   }
+});
+
+await serve(amplifyDir, async (base, log) => {
+  const location = async (path) => {
+    const res = await fetch(`${base}${path}`, { redirect: "manual" });
+    return { status: res.status, location: res.headers.get("location") };
+  };
+  for (const [path, status, target] of [
+    ["/old-products/42", 308, "/products/42"],
+    ["/catalog/7/a", 307, "/products/7/a"],
+    // No optional segment: the compute answers, as Next.js does.
+    ["/catalog", 307, "/products"],
+    ["/item/9", 301, "/products/9?from=9"],
+  ]) {
+    await testAsync(`${path} redirects ${status} to ${target}`, async () => {
+      const res = await location(path);
+      assert(
+        res.status === status && res.location === target,
+        `${path} -> ${res.status} ${res.location}\n${log()}`,
+      );
+    });
+  }
+  await testAsync("/via?ref=5 is redirected by the compute", async () => {
+    const res = await location("/via?ref=5");
+    assert(
+      res.status === 307 && /\/products\/5(\?|$)/.test(res.location ?? ""),
+      `/via?ref=5 -> ${res.status} ${res.location}\n${log()}`,
+    );
+  });
 });
 
 finish("opennext");

@@ -36,3 +36,14 @@ jobs:
       fixture-build-command: "build build:amplify"
       fixture-install-flags: ""
       artifact-name: nextjs-opennext-trailing-slash-amplify-output
+
+  redirect-params:
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: nextjs
+      package-name: "@aws-amplifygen3/adapter-nextjs"
+      fixture-dir: packages/nextjs/test/opennext/fixtures/redirect-params-fixture
+      output-test: nextjs-opennext-redirect-params.mjs
+      fixture-build-command: "build build:amplify"
+      fixture-install-flags: ""
+      artifact-name: nextjs-opennext-redirect-params-amplify-output
