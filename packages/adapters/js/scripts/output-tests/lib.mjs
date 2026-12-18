@@ -102,7 +102,11 @@ export function isManagedCompute(compute) {
 // The checks every adapter's `.amplify` output must satisfy, factored out so each
 // framework test starts from the same baseline (manifest + static + compute)
 // before layering on its fixture-specific assertions.
-export function runSharedManifestChecks(manifest, amplifyDir) {
+export function runSharedManifestChecks(
+  manifest,
+  amplifyDir,
+  { requireCompute = true } = {},
+) {
   test("manifest is version 1", () => {
     assertEqual(manifest.version, 1, "manifest version");
   });
@@ -196,12 +200,15 @@ export function runSharedManifestChecks(manifest, amplifyDir) {
   });
 
   // Framework adapters name their compute `default`; the Node.js adapter names
-  // it after the declared server. Require at least one managed compute here and
-  // leave the name to each adapter's own test.
-  test("declares at least one managed compute", () => {
+  // it after the declared server. Require a managed compute unless a fixture
+  // explicitly tests static output; leave naming to each adapter's own test.
+  test("declares a managed compute when required", () => {
     assert(manifest.compute, "manifest.compute missing");
     const managed = Object.values(manifest.compute).filter(isManagedCompute);
-    assert(managed.length > 0, "no managed compute entry in manifest.compute");
+    assert(
+      !requireCompute || managed.length > 0,
+      "no managed compute entry in manifest.compute",
+    );
   });
 
   test("every managed compute entrypoint exists on disk", () => {
