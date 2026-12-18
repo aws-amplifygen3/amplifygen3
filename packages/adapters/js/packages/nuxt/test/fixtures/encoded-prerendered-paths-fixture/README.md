@@ -24,9 +24,17 @@ These are local hosting-emulator checks, not an AWS deployment test. The CI
 job uses tar output to preserve literal `*` filenames, retaining the existing
 Nuxt fixture installation workaround.
 
-CI uses the root base. Local `/app/` comparisons also exercise the encoded
-aliases, but the checker's raw-path controls expose an existing base-prefix
-cache miss. Those unchanged raw-path results are reported separately in the PR.
+Set `TEST_PUBLIC_LAYOUT=legacy` or `based` at both build and check time.
+The fixture explicitly writes to `static/` or `static<base>/`, respectively.
+CI covers legacy root and based root, `/app/`, `/a/b/` on both majors.
+The checker reads expected files from the matching physical layout; it does
+not fall back to another directory when a file is missing.
+
+Local legacy `/app/` and `/a/b/` comparisons also exercise every alias, but
+three raw-path controls retain a known cache miss. The full checker keeps
+reporting those failures; these configurations are measured separately rather
+than weakening that assertion to make CI green. Based-layout configurations
+pass all controls.
 
 The configured `/blog/100%-real` route intentionally causes a recoverable
 Nitro prerender error (`failOnError: false`). The adapter must not turn that

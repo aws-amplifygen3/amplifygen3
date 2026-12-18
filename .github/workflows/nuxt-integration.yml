@@ -56,8 +56,49 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { label: nuxt3-root, nuxt: "3.21.11", base: "/" }
-          - { label: nuxt4-root, nuxt: "4.7.1", base: "/" }
+          - {
+              label: nuxt3-legacy-root,
+              nuxt: "3.21.11",
+              base: "/",
+              layout: legacy,
+            }
+          - {
+              label: nuxt3-based-root,
+              nuxt: "3.21.11",
+              base: "/",
+              layout: based,
+            }
+          - {
+              label: nuxt3-based-app,
+              nuxt: "3.21.11",
+              base: "/app/",
+              layout: based,
+            }
+          - {
+              label: nuxt3-based-nested,
+              nuxt: "3.21.11",
+              base: "/a/b/",
+              layout: based,
+            }
+          - {
+              label: nuxt4-legacy-root,
+              nuxt: "4.7.1",
+              base: "/",
+              layout: legacy,
+            }
+          - { label: nuxt4-based-root, nuxt: "4.7.1", base: "/", layout: based }
+          - {
+              label: nuxt4-based-app,
+              nuxt: "4.7.1",
+              base: "/app/",
+              layout: based,
+            }
+          - {
+              label: nuxt4-based-nested,
+              nuxt: "4.7.1",
+              base: "/a/b/",
+              layout: based,
+            }
     uses: ./.github/workflows/_adapter-integration.yml
     with:
       adapter: nuxt
@@ -65,6 +106,6 @@ jobs:
       fixture-dir: packages/nuxt/test/fixtures/encoded-prerendered-paths-fixture
       output-test: nuxt-encoded-prerendered-paths.mjs
       fixture-install-flags: "--legacy-peer-deps nuxt@${{ matrix.nuxt }}"
-      fixture-env: '{"TEST_BASE":"${{ matrix.base }}"}'
+      fixture-env: '{"TEST_BASE":"${{ matrix.base }}","TEST_PUBLIC_LAYOUT":"${{ matrix.layout }}"}'
       tar-output: true
       artifact-name: nuxt-encoded-prerendered-paths-${{ matrix.label }}

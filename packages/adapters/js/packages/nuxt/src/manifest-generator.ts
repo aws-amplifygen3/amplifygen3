@@ -1,3 +1,4 @@
+import path from "node:path";
 import type {
   HostingManifest,
   RouteConfiguration,
@@ -16,6 +17,7 @@ import {
 import { prependBaseURL } from "./fs-utils.js";
 
 const COMPUTE_NAME = "default";
+const STATIC_ASSETS_DIR = "static";
 const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const PRERENDER_CACHE_CONTROL = "public, max-age=3600";
 
@@ -43,7 +45,7 @@ export class ManifestGenerator {
       version: 1,
       routes,
       compute,
-      staticAssets: "static",
+      staticAssets: STATIC_ASSETS_DIR,
     };
 
     if (imageSettings) {
@@ -340,6 +342,26 @@ export class ManifestGenerator {
     };
   }
 
+  /** Map a Nitro-relative path into the manifest's static asset directory. */
+  private prerenderedStaticPath(routePath: string): string {
+    const staticDir = path.resolve(this.buildInfo.outputDir, STATIC_ASSETS_DIR);
+    const relative = path.relative(
+      staticDir,
+      path.resolve(this.buildInfo.publicDir),
+    );
+    if (
+      relative === ".." ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative)
+    ) {
+      throw new Error(
+        "Nuxt publicDir must be within the manifest static directory",
+      );
+    }
+    const prefix = relative.split(path.sep).join("/");
+    return prependBaseURL(routePath, prefix ? `/${prefix}` : "/");
+  }
+
   private generateEncodedPrerenderedRoutes(
     ruleRoutes: RouteConfiguration[],
     baseURL: string,
@@ -376,7 +398,7 @@ export class ManifestGenerator {
         routes.push(
           this.prerenderedFileRoute(
             decodedPath,
-            filePath,
+            this.prerenderedStaticPath(filePath),
             rule,
             trailingSlash,
             trailingSlash ? encodedPathToRegex(bare) : source,
@@ -389,7 +411,7 @@ export class ManifestGenerator {
           target: {
             ...(rule?.target ?? { cacheControl: PRERENDER_CACHE_CONTROL }),
             kind: "rewrite",
-            targetUri: filePath,
+            targetUri: this.prerenderedStaticPath(filePath),
           },
           fallback:
             rule?.fallback ??

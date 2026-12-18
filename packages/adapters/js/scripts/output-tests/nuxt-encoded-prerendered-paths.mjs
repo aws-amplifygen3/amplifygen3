@@ -39,9 +39,10 @@ export const cases = [
   ["/custom/%5Btag%5D", "custom/[tag]/index.html"],
 ];
 
-export async function observe(origin, dir, base = "/") {
+export async function observe(origin, dir, base = "/", layout = "legacy") {
   const manifest = loadManifest(dir);
   const prefix = base === "/" ? "" : base.replace(/\/$/, "");
+  const publicPrefix = layout === "based" ? prefix.slice(1) : "";
   const rows = [];
   for (const [urlPath, file] of [
     ...cases,
@@ -67,7 +68,10 @@ export async function observe(origin, dir, base = "/") {
       body,
       matchesFile: file
         ? body ===
-          fs.readFileSync(path.join(dir, manifest.staticAssets, file), "utf8")
+          fs.readFileSync(
+            path.join(dir, manifest.staticAssets, publicPrefix, file),
+            "utf8",
+          )
         : undefined,
     });
   }
@@ -181,7 +185,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const dir = resolveAmplifyDir();
   runSharedManifestChecks(loadManifest(dir), dir);
   await serve(dir, async (origin) => {
-    const rows = await observe(origin, dir, process.env.TEST_BASE || "/");
+    const rows = await observe(
+      origin,
+      dir,
+      process.env.TEST_BASE || "/",
+      process.env.TEST_PUBLIC_LAYOUT || "legacy",
+    );
     console.log(
       JSON.stringify(
         rows.map(({ body, ...row }) => row),

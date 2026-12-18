@@ -11,7 +11,7 @@ function createNitro(
     options: {
       output: {
         dir: "/app/.output",
-        publicDir: "/app/.output/public",
+        publicDir: "/app/.output/static",
         serverDir: "/app/.output/server-does-not-exist",
       },
       baseURL: "/",

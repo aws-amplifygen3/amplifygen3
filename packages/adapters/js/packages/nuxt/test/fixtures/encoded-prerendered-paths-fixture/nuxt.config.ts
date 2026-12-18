@@ -5,6 +5,16 @@ export default defineNuxtConfig({
   nitro: {
     preset:
       process.env.REPRO_PRESET || "@aws-amplifygen3/adapter-nuxt/nitro.config",
+    ...(process.env.TEST_PUBLIC_LAYOUT
+      ? {
+          output: {
+            publicDir:
+              process.env.TEST_PUBLIC_LAYOUT === "based"
+                ? "{{ output.dir }}/static{{ baseURL }}"
+                : "{{ output.dir }}/static",
+          },
+        }
+      : {}),
     prerender: {
       // A malformed URI cannot be prerendered, but its recoverable error must
       // not become an adapter extraction failure after the server has built.

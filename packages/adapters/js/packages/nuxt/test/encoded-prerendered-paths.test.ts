@@ -10,10 +10,11 @@ function generate(
   baseURL = "/",
   htmlPath = `${path.slice(1)}/index.html`,
   hasSSR = true,
+  publicDir = "/app/.amplify/static",
 ) {
   return new ManifestGenerator({
     outputDir: "/app/.amplify",
-    publicDir: "/app/.amplify/static",
+    publicDir,
     serverDir: "/app/.amplify/compute/default",
     hasSSR,
     nuxtVersion: "4.7.1",
@@ -161,4 +162,48 @@ describe("encoded prerendered paths", () => {
       "/area/literal%20",
     ]);
   });
+});
+
+describe("encoded alias physical output layout", () => {
+  it.each([
+    ["/app/.amplify/static", "/app/", ""],
+    ["/app/.amplify/static/", "/a/b/", ""],
+    ["/app/.amplify/static/app/", "/app/", "/app"],
+    ["/app/.amplify/static/a/b", "/a/b/", "/a/b"],
+    ["/app/.amplify/static/storage", "/app/", "/storage"],
+    ["/app/.amplify/static/..cache", "/app/", "/..cache"],
+  ])("uses physical output %s for URL base %s", (publicDir, base, physical) => {
+    const ruleSets: NuxtBuildInfo["nitroConfig"]["routeRules"][] = [
+      {},
+      { "/area/**": { cors: true } },
+      { "/area/**": { headers: { "x-test": "kept" } } },
+    ];
+    for (const rules of ruleSets) {
+      const manifest = generate(
+        "/area/[tag]",
+        rules,
+        base,
+        undefined,
+        true,
+        publicDir,
+      );
+      for (const spelling of ["/area/%5Btag%5D", "/area/%5btag%5d"]) {
+        const route = first(manifest, base.replace(/\/$/, "") + spelling);
+        expect(route?.target).toMatchObject({
+          kind: "rewrite",
+          targetUri: physical + "/area/[tag]",
+        });
+        if (rules["/area/**"]?.headers)
+          expect(route?.headers?.["x-test"]).toBe("kept");
+      }
+    }
+  });
+  it.each(["/app/.amplify/public", "/app/.amplify/static-other", "/outside"])(
+    "rejects a public directory outside manifest static assets: %s",
+    (publicDir) => {
+      expect(() =>
+        generate("/area/[tag]", {}, "/app/", undefined, true, publicDir),
+      ).toThrow(/publicDir.*static/);
+    },
+  );
 });

@@ -15,7 +15,7 @@ function createBuildInfo(
 ): NuxtBuildInfo {
   return {
     outputDir: "/app/.output",
-    publicDir: "/app/.output/public",
+    publicDir: "/app/.output/static",
     serverDir: "/app/.output/server",
     hasSSR: true,
     nuxtVersion: "3.14.0",
