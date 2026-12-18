@@ -427,6 +427,31 @@ describe("generateMiddlewareSection", () => {
     expect(generateMiddlewareSection("/app")).toBeUndefined();
   });
 
+  it("keeps the data-route variant Next puts in its own matcher regex", () => {
+    setupManifestMocks({
+      middlewareManifest: makeManifest(["/"], {
+        "/": {
+          files: [],
+          name: "middleware",
+          page: "/",
+          matchers: [
+            {
+              regexp:
+                "^(?:\\/(_next\\/data\\/[^/]{1,}))?\\/mw(?:\\/((?:[^\\/#\\?]+?)(?:\\/(?:[^\\/#\\?]+?))*))?(\\.json)?[\\/#\\?]?$",
+            },
+          ],
+        },
+      }),
+    });
+    const section = generateMiddlewareSection("/app")!;
+    const matchers = section.preCache.matcher.map((m) => new RegExp(m.source));
+    const matches = (path: string) => matchers.some((m) => m.test(path));
+
+    expect(matches("/mw/x")).toBe(true);
+    expect(matches("/_next/data/build/mw/x.json")).toBe(true);
+    expect(matches("/_next/data/build/other.json")).toBe(false);
+  });
+
   it("returns section with correct defaults", () => {
     setupManifestMocks({
       middlewareManifest: makeManifest(["/"], {
@@ -441,10 +466,7 @@ describe("generateMiddlewareSection", () => {
     const section = generateMiddlewareSection("/app")!;
     expect(section.preCache.computeName).toBe("middleware");
     expect(section.preCache.includeBody).toBe(true);
-    // Original matcher + auto-appended _next/data matcher
-    expect(section.preCache.matcher).toHaveLength(2);
-    expect(section.preCache.matcher[0].source).toBe("^/.*$");
-    expect(section.preCache.matcher[1].source).toBe("^/_next/data/.*$");
+    expect(section.preCache.matcher).toEqual([{ source: "^/.*$" }]);
   });
 
   it("throws descriptive error when middleware manifest is malformed", () => {
@@ -455,7 +477,7 @@ describe("generateMiddlewareSection", () => {
     );
   });
 
-  it("appends _next/data matcher when not already present", () => {
+  it("does not append a catch-all _next/data matcher", () => {
     setupManifestMocks({
       middlewareManifest: makeManifest(["/"], {
         "/": {
@@ -467,29 +489,10 @@ describe("generateMiddlewareSection", () => {
       }),
     });
     const section = generateMiddlewareSection("/app")!;
-    const sources = section.preCache.matcher.map((m) => m.source);
-    expect(sources).toContain("^/_next/data/.*$");
+    expect(section.preCache.matcher.map((m) => m.source)).toEqual(["^/about$"]);
   });
 
-  it("always appends _next/data matcher even when already present", () => {
-    setupManifestMocks({
-      middlewareManifest: makeManifest(["/"], {
-        "/": {
-          files: [],
-          name: "middleware",
-          page: "/",
-          matchers: [{ regexp: "^/about$" }, { regexp: "^/_next/data/.*$" }],
-        },
-      }),
-    });
-    const section = generateMiddlewareSection("/app")!;
-    const dataMatchers = section.preCache.matcher.filter((m) =>
-      m.source.includes("_next/data"),
-    );
-    expect(dataMatchers).toHaveLength(2);
-  });
-
-  it("appends _next/data matcher even when negative lookahead excludes it", () => {
+  it("does not add a _next/data matcher when a negative lookahead excludes it", () => {
     setupManifestMocks({
       middlewareManifest: makeManifest(["/"], {
         "/": {
@@ -501,8 +504,9 @@ describe("generateMiddlewareSection", () => {
       }),
     });
     const section = generateMiddlewareSection("/app")!;
-    const sources = section.preCache.matcher.map((m) => m.source);
-    expect(sources).toContain("^/_next/data/.*$");
+    expect(section.preCache.matcher.map((m) => m.source)).toEqual([
+      "^(?!/_next/data).*$",
+    ]);
   });
 });
 

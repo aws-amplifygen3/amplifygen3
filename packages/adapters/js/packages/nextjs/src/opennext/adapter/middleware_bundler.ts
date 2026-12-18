@@ -11,6 +11,7 @@ import {
   readRequiredServerConfig,
 } from "./build_analyzer.js";
 import {
+  pickBasePath,
   pickMiddlewareNextConfig,
   renderAdapterImport,
   renderCreateHandlerCall,
@@ -104,13 +105,13 @@ export async function bundleMiddleware(
     __dirname,
     "middleware-adapter.ts",
   );
-  const middlewareNextConfig = pickMiddlewareNextConfig(
-    readRequiredServerConfig(options.appBuildOutputPath),
-  );
+  const serverConfig = readRequiredServerConfig(options.appBuildOutputPath);
+  const middlewareNextConfig = pickMiddlewareNextConfig(serverConfig);
+  const middlewareBasePath = pickBasePath(serverConfig);
   const handlerEntrypointCode = [
     `import middleware from "./middleware.mjs";`,
     renderAdapterImport(adapterSourcePath, middlewareNextConfig),
-    `export default ${renderCreateHandlerCall(undefined, middlewareNextConfig)};`,
+    `export default ${renderCreateHandlerCall(undefined, middlewareNextConfig, middlewareBasePath)};`,
   ].join("\n");
   const handlerEntrypointPath = path.join(middlewareDest, "_handler_entry.mjs");
   fs.writeFileSync(handlerEntrypointPath, handlerEntrypointCode);

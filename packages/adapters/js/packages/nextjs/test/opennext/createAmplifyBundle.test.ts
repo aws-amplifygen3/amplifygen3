@@ -1264,7 +1264,7 @@ describe("bundleMiddleware via createAmplifyBundle", () => {
         String(call[0]).endsWith("_handler_entry.mjs"),
       );
     expect(String(entry![1])).toContain(
-      'createHandler(withNextConfig(middleware, {"basePath":"/docs","i18n":{"locales":["en","fr"],"defaultLocale":"en"}}))',
+      'createHandler(withNextConfig(middleware, {"basePath":"/docs","i18n":{"locales":["en","fr"],"defaultLocale":"en"}}), { basePath: "/docs" })',
     );
   });
 
@@ -1348,7 +1348,7 @@ describe("bundleMiddleware via createAmplifyBundle", () => {
       preCache: {
         computeName: "middleware",
         includeBody: true,
-        matcher: [{ source: "^/.*$" }, { source: "^/_next/data/.*$" }],
+        matcher: [{ source: "^/.*$" }],
       },
     });
   });

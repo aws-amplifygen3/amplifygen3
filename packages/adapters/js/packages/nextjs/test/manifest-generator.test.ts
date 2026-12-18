@@ -460,11 +460,56 @@ describe("generateHostingManifest", () => {
 
     expect(manifest.middleware).toBeDefined();
     expect(manifest.middleware!.preCache.computeName).toBe("middleware");
+    expect(manifest.middleware!.preCache.matcher).toEqual([
+      { source: "^/dashboard(?:/.*)?$" },
+    ]);
     expect(manifest.compute["middleware"]).toEqual({
       runtime: "NodeJs-24.x",
       directory: "compute/middleware",
       entrypoint: "index.js",
     });
+  });
+
+  it("keeps the data-route variant Next puts in its own matcher regex", () => {
+    const ctx = createMinimalBuildContext({
+      outputs: {
+        pages: [],
+        appPages: [],
+        pagesApi: [],
+        appRoutes: [],
+        prerenders: [],
+        staticFiles: [],
+        middleware: {
+          type: "MIDDLEWARE",
+          id: "middleware",
+          filePath: "/project/.next/server/middleware.js",
+          pathname: "/",
+          sourcePage: "/middleware",
+          runtime: "edge",
+          assets: {},
+          config: {
+            matchers: [
+              {
+                source: "/mw/:path*",
+                sourceRegex:
+                  "^(?:\\/(_next\\/data\\/[^/]{1,}))?\\/mw(?:\\/((?:[^\\/#\\?]+?)(?:\\/(?:[^\\/#\\?]+?))*))?(\\.json|\\.rsc|\\.segments\\/.+\\.segment\\.rsc)?[\\/#\\?]?$",
+                has: undefined,
+                missing: undefined,
+              },
+            ],
+          },
+        },
+      },
+    });
+    const manifest = generateHostingManifest(ctx);
+    const matchers = manifest.middleware!.preCache.matcher.map(
+      (m) => new RegExp(m.source),
+    );
+    const matches = (path: string) => matchers.some((m) => m.test(path));
+
+    expect(matches("/mw/x")).toBe(true);
+    expect(matches("/_next/data/build/mw/x.json")).toBe(true);
+    expect(matches("/_next/data/build/other.json")).toBe(false);
   });
 
   it("emits one missing entry per condition so each cookie is negated on its own", () => {

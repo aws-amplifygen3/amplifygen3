@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createHandler } from "../src/runtime/middleware-adapter.js";
+import {
+  nextDataPathToPagePath,
+  createHandler,
+  isNextDataUrl,
+  sanitizeRequestHeaders,
+} from "../src/runtime/middleware-adapter.js";
 
 describe("createHandler — web contract", () => {
   it("invokes middleware with a Request and translates a rewrite", async () => {
@@ -533,5 +538,298 @@ describe("response headers set by middleware", () => {
       ["x-amplify-middleware-res-0-header-append-set-cookie", "a=1; Path=/"],
       ["x-amplify-middleware-res-1-header-append-set-cookie", "b=2; Path=/"],
     ]);
+  });
+});
+
+describe("nextDataPathToPagePath", () => {
+  it.each([
+    ["/_next/data/build/landing.json", "/landing"],
+    ["/_next/data/build/index.json", "/"],
+    ["/_next/data/build/fr/landing.json?a=1", "/fr/landing?a=1"],
+    ["/landing", "/landing"],
+    ["/_next/static/chunks/a.json", "/_next/static/chunks/a.json"],
+    ["https://example.com/other", "https://example.com/other"],
+    [
+      "https://other.example.com/_next/data/build/p.json",
+      "https://other.example.com/_next/data/build/p.json",
+    ],
+    ["/blog/_next/data/build/p.json", "/blog/_next/data/build/p.json"],
+  ])("maps %s to %s", (target, expected) => {
+    expect(nextDataPathToPagePath(target)).toBe(expected);
+  });
+
+  it.each([
+    ["/docs/_next/data/build/landing.json", "/docs/landing"],
+    ["/docs/_next/data/build/index.json", "/docs"],
+    ["/_next/data/build/index.json", "/"],
+    ["/_next/data/build/en/landing.json", "/en/landing"],
+    [
+      "/other/_next/data/build/landing.json",
+      "/other/_next/data/build/landing.json",
+    ],
+  ])("maps %s to %s under basePath /docs", (target, expected) => {
+    expect(nextDataPathToPagePath(target, "/docs")).toBe(expected);
+  });
+});
+
+describe("createHandler — Next data requests", () => {
+  const redirectMiddleware = vi.fn((request: Request) => {
+    const isData = request.headers.get("x-nextjs-data") !== null;
+    const headers = new Headers({ "x-seen-data": String(isData) });
+    if (isData) {
+      headers.set("x-nextjs-redirect", "/landing");
+    } else {
+      headers.set("Location", "https://example.com/landing");
+    }
+    return new Response(null, { status: 307, headers });
+  });
+
+  beforeEach(() => {
+    redirectMiddleware.mockClear();
+  });
+
+  it("ignores a client-sent x-nextjs-data header on a page url", async () => {
+    const handler = createHandler(redirectMiddleware, { contract: "web" });
+
+    const res = await handler(
+      new Request("https://example.com/mw/redirect-307", {
+        headers: { "x-nextjs-data": "1" },
+      }),
+    );
+
+    expect(res.status).toBe(307);
+    expect(res.headers.get("x-seen-data")).toBe("false");
+    expect(res.headers.get("x-nextjs-redirect")).toBeNull();
+    expect(res.headers.get("location")).toBe("https://example.com/landing");
+  });
+
+  it("does not treat repeated _next/data segments without a .json suffix as a data request", () => {
+    const hostile = `https://example.com${"/_next/data/a".repeat(300)}/x`;
+
+    expect(isNextDataUrl(hostile)).toBe(false);
+    expect(
+      isNextDataUrl(`https://example.com${"/_next/data/a/".repeat(290)}x`),
+    ).toBe(false);
+  });
+
+  it("does not classify a data path longer than the length cap", () => {
+    const longPage = "a".repeat(5000);
+
+    expect(
+      isNextDataUrl(`https://example.com/_next/data/build/${longPage}.json`),
+    ).toBe(false);
+    expect(isNextDataUrl("https://example.com/_next/data/build/a.json")).toBe(
+      true,
+    );
+  });
+
+  it("drops client-sent x-middleware- headers except the prefetch header the Next client sends", () => {
+    const headers = sanitizeRequestHeaders(
+      "https://example.com/mw/x",
+      new Headers({
+        "x-middleware-prefetch": "1",
+        "x-middleware-invoke": "1",
+        "x-keep": "yes",
+      }),
+    );
+
+    expect(headers.get("x-middleware-prefetch")).toBe("1");
+    expect(headers.get("x-middleware-invoke")).toBeNull();
+    expect(headers.get("x-keep")).toBe("yes");
+  });
+
+  it("derives x-nextjs-data from the _next/data url so the redirect becomes x-nextjs-redirect", async () => {
+    const handler = createHandler(redirectMiddleware, { contract: "web" });
+
+    const res = await handler(
+      new Request("https://example.com/_next/data/build/mw/redirect-307.json"),
+    );
+
+    expect(res.status).toBe(307);
+    expect(res.headers.get("x-nextjs-redirect")).toBe("/landing");
+    expect(res.headers.get("location")).toBeNull();
+  });
+
+  it("sends the page path in x-nextjs-redirect when Next adds the data path back", async () => {
+    const handler = createHandler(
+      () =>
+        new Response(null, {
+          status: 307,
+          headers: { "x-nextjs-redirect": "/_next/data/build/landing.json" },
+        }),
+      { contract: "web" },
+    );
+
+    const res = await handler(
+      new Request("https://example.com/_next/data/build/mw/redirect-307.json"),
+    );
+
+    expect(res.headers.get("x-nextjs-redirect")).toBe("/landing");
+  });
+
+  it("sends the page path for a data redirect that Next prefixed without the basePath", async () => {
+    const handler = createHandler(
+      () =>
+        new Response(null, {
+          status: 307,
+          headers: {
+            "x-nextjs-redirect": "/_next/data/build/en/landing.json",
+          },
+        }),
+      { contract: "web", basePath: "/docs" },
+    );
+
+    const res = await handler(
+      new Request("https://example.com/docs/_next/data/build/en/mw/x.json"),
+    );
+
+    expect(res.headers.get("x-nextjs-redirect")).toBe("/en/landing");
+  });
+
+  it("leaves x-nextjs-redirect alone on a page request", async () => {
+    const handler = createHandler(
+      () =>
+        new Response(null, {
+          status: 307,
+          headers: { "x-nextjs-redirect": "/_next/data/build/landing.json" },
+        }),
+      { contract: "web" },
+    );
+
+    const res = await handler(new Request("https://example.com/mw/x"));
+
+    expect(res.headers.get("x-nextjs-redirect")).toBe(
+      "/_next/data/build/landing.json",
+    );
+  });
+
+  it.each(["/_next/data/build/index.json", "/_next/data/build/fr/mw/x.json"])(
+    "treats %s as a data request",
+    async (path) => {
+      const handler = createHandler(redirectMiddleware, { contract: "web" });
+
+      const res = await handler(new Request(`https://example.com${path}`));
+
+      expect(res.headers.get("x-seen-data")).toBe("true");
+    },
+  );
+
+  it("anchors the data url to the configured basePath", async () => {
+    const handler = createHandler(redirectMiddleware, {
+      contract: "web",
+      basePath: "/docs",
+    });
+
+    const data = await handler(
+      new Request("https://example.com/docs/_next/data/build/fr/mw/x.json"),
+    );
+    const bare = await handler(
+      new Request("https://example.com/_next/data/build/fr/mw/x.json"),
+    );
+
+    expect(data.headers.get("x-seen-data")).toBe("true");
+    expect(bare.headers.get("x-seen-data")).toBe("false");
+  });
+
+  it("returns the page path for a data redirect that carries Location", async () => {
+    const handler = createHandler(
+      () =>
+        new Response(null, {
+          status: 307,
+          headers: {
+            Location: "https://example.com/landing",
+            "x-nextjs-redirect": "/_next/data/build/landing.json",
+          },
+        }),
+      { contract: "web" },
+    );
+
+    const res = await handler(
+      new Request("https://example.com/_next/data/build/mw/x.json"),
+    );
+
+    expect(res.headers.get("x-nextjs-redirect")).toBe("/landing");
+  });
+
+  it.each([
+    "/_next/data/build/mw/x",
+    "/_next/static/chunks/a.json",
+    "/mw/x.json",
+    "/blog/_next/data/build/mw/x.json",
+  ])("does not treat %s as a data request", async (path) => {
+    const handler = createHandler(redirectMiddleware, { contract: "web" });
+
+    const res = await handler(new Request(`https://example.com${path}`));
+
+    expect(res.headers.get("x-seen-data")).toBe("false");
+  });
+
+  it.each([
+    "x-middleware-subrequest",
+    "x-middleware-rewrite",
+    "x-middleware-redirect",
+    "x-middleware-set-cookie",
+    "x-middleware-next",
+    "x-middleware-override-headers",
+    "x-matched-path",
+    "x-now-route-matches",
+    "x-next-resume-state-length",
+    "next-resume",
+  ])("strips client-sent %s", async (name) => {
+    const seen: Array<string | null> = [];
+    const handler = createHandler(
+      (request: Request) => {
+        seen.push(request.headers.get(name));
+        return null;
+      },
+      { contract: "web" },
+    );
+
+    await handler(
+      new Request("https://example.com/mw/x", { headers: { [name]: "1" } }),
+    );
+
+    expect(seen).toEqual([null]);
+  });
+
+  it("does not emit an operation for the x-nextjs-data header derived from a data url", async () => {
+    const handler = createHandler(
+      () =>
+        new Response(null, {
+          status: 200,
+          headers: {
+            "x-middleware-next": "1",
+            "x-middleware-override-headers": "x-nextjs-data",
+            "x-middleware-request-x-nextjs-data": "1",
+          },
+        }),
+      { contract: "web" },
+    );
+
+    const res = await handler(
+      new Request("https://example.com/_next/data/build/mw/x.json"),
+    );
+
+    const ops = Array.from(res.headers.keys()).filter((k) =>
+      k.startsWith("x-amplify-middleware-req-"),
+    );
+    expect(ops).toEqual([]);
+  });
+
+  it("keeps ordinary request headers", async () => {
+    const seen: Array<string | null> = [];
+    const handler = createHandler(
+      (request: Request) => {
+        seen.push(request.headers.get("x-keep"));
+        return null;
+      },
+      { contract: "web" },
+    );
+
+    await handler(
+      new Request("https://example.com/mw/x", { headers: { "x-keep": "yes" } }),
+    );
+
+    expect(seen).toEqual(["yes"]);
   });
 });

@@ -12,6 +12,7 @@ import {
 } from "./external-conditions.js";
 import type { CopiedManifest } from "./external-conditions.js";
 import {
+  pickBasePath,
   pickMiddlewareNextConfig,
   renderAdapterImport,
   renderCreateHandlerCall,
@@ -738,6 +739,7 @@ export async function generateMiddlewareCompute(
   // Bundle middleware adapter handler
   const adapterSourcePath = resolveRuntimeFile("middleware-adapter.ts");
   const middlewareNextConfig = pickMiddlewareNextConfig(ctx.config);
+  const middlewareBasePath = pickBasePath(ctx.config);
 
   // The registry key the middleware registers itself under; the edge chunks
   // (loaded in server.mjs) populate globalThis._ENTRIES[entryKey].
@@ -751,7 +753,7 @@ export async function generateMiddlewareCompute(
       renderAdapterImport(adapterSourcePath, middlewareNextConfig),
       `const entry = await globalThis._ENTRIES["${entryKey}"];`,
       `const middleware = entry.default || entry;`,
-      `export default ${renderCreateHandlerCall("adapter", middlewareNextConfig)};`,
+      `export default ${renderCreateHandlerCall("adapter", middlewareNextConfig, middlewareBasePath)};`,
     ].join("\n");
     const handlerEntrypointPath = path.join(
       middlewareDest,
@@ -802,7 +804,7 @@ export async function generateMiddlewareCompute(
       // returns `{ response, waitUntil }` (it reads `arg.request.url`
       // directly). Pass the contract explicitly so the adapter does not rely
       // on the throw-and-retry auto-detection.
-      `export default ${renderCreateHandlerCall("adapter", middlewareNextConfig)};`,
+      `export default ${renderCreateHandlerCall("adapter", middlewareNextConfig, middlewareBasePath)};`,
     ].join("\n");
     const handlerEntrypointPath = path.join(
       middlewareDest,
@@ -829,7 +831,7 @@ export async function generateMiddlewareCompute(
     const handlerEntrypointCode = [
       `import middleware from "./middleware.mjs";`,
       renderAdapterImport(adapterSourcePath, middlewareNextConfig),
-      `export default ${renderCreateHandlerCall(undefined, middlewareNextConfig)};`,
+      `export default ${renderCreateHandlerCall(undefined, middlewareNextConfig, middlewareBasePath)};`,
     ].join("\n");
     const handlerEntrypointPath = path.join(
       middlewareDest,

@@ -49,7 +49,6 @@ const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const PRERENDERED_CACHE_CONTROL = "public, max-age=3600";
 const PUBLIC_ASSET_CACHE_CONTROL = "public, max-age=0, s-maxage=3600";
 const MIDDLEWARE_COMPUTE_NAME = "middleware";
-const NEXT_DATA_PATTERN = "^/_next/data/.*$";
 const MANIFEST_LOG_PREFIX = "[nextjs]";
 
 /**
@@ -658,8 +657,6 @@ function generateMiddlewareSection(
     }
     statements.push(statement);
   }
-
-  statements.push({ source: toFancyRegex(NEXT_DATA_PATTERN) });
 
   return {
     preCache: {

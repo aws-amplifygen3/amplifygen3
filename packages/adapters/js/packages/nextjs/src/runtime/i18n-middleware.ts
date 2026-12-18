@@ -543,18 +543,35 @@ export function withNextConfig<Args extends unknown[], Result>(
   };
 }
 
+export function pickBasePath(config: unknown): string | undefined {
+  return isRecord(config) &&
+    typeof config.basePath === "string" &&
+    config.basePath !== ""
+    ? config.basePath
+    : undefined;
+}
+
 export function renderCreateHandlerCall(
   contract: "adapter" | undefined,
   nextConfig: MiddlewareNextConfig | undefined,
+  basePath?: string,
 ): string {
   const middleware =
     nextConfig === undefined
       ? "middleware"
       : `withNextConfig(middleware, ${JSON.stringify(nextConfig)})`;
-  if (contract === undefined) {
+  const options = [
+    ...(contract !== undefined
+      ? [`contract: ${JSON.stringify(contract)}`]
+      : []),
+    ...(basePath !== undefined
+      ? [`basePath: ${JSON.stringify(basePath)}`]
+      : []),
+  ];
+  if (options.length === 0) {
     return `createHandler(${middleware})`;
   }
-  return `createHandler(${middleware}, { contract: ${JSON.stringify(contract)} })`;
+  return `createHandler(${middleware}, { ${options.join(", ")} })`;
 }
 
 export function renderAdapterImport(

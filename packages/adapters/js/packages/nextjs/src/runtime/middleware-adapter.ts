@@ -47,6 +47,8 @@ export function detectResponseType(response: Response): ResponseType {
 
 export function translateRedirect(
   response: Response,
+  isDataRequest = false,
+  basePath = "",
 ): AmplifyMiddlewareResponse {
   const headers = new Headers();
   headers.set("x-amplify-middleware-result", "earlyResponse");
@@ -62,7 +64,12 @@ export function translateRedirect(
     // repeat, and `headers.set` would keep only the last value.
     if (lower === "location" || lower === "set-cookie") return;
     if (lower.startsWith("x-middleware-")) return;
-    headers.set(key, value);
+    headers.set(
+      key,
+      isDataRequest && lower === "x-nextjs-redirect"
+        ? nextDataPathToPagePath(value, basePath)
+        : value,
+    );
   });
 
   for (const cookie of getSetCookies(response)) {
@@ -500,20 +507,133 @@ async function invokeMiddleware(
 
 export type MiddlewareContract = "web" | "adapter" | "auto";
 
+const INTERNAL_REQUEST_HEADERS = [
+  "x-now-route-matches",
+  "x-matched-path",
+  "x-nextjs-data",
+  "x-next-resume-state-length",
+  "next-resume",
+];
+
+const CLIENT_PREFETCH_HEADER = "x-middleware-prefetch";
+
+const NEXT_DATA_MARKER = "/_next/data/";
+const NEXT_DATA_SUFFIX = ".json";
+const MAX_NEXT_DATA_PATH_LENGTH = 4096;
+
+function isNextDataPathAt(pathname: string, markerIndex: number): boolean {
+  const buildStart = markerIndex + NEXT_DATA_MARKER.length;
+  const buildEnd = pathname.indexOf("/", buildStart);
+  if (buildEnd <= buildStart) {
+    return false;
+  }
+  const pageLength = pathname.length - (buildEnd + 1);
+  return (
+    pageLength > NEXT_DATA_SUFFIX.length && pathname.endsWith(NEXT_DATA_SUFFIX)
+  );
+}
+
+export function isNextDataUrl(url: string, basePath = ""): boolean {
+  const pathname = new URL(url).pathname;
+  if (
+    pathname.length > MAX_NEXT_DATA_PATH_LENGTH ||
+    !pathname.startsWith(`${basePath}${NEXT_DATA_MARKER}`)
+  ) {
+    return false;
+  }
+  return isNextDataPathAt(pathname, basePath.length);
+}
+
+/**
+ * Next adds the build id and `.json` back onto a redirect target when the
+ * request was a data URL. `next start` hands middleware the page URL instead,
+ * so `x-nextjs-redirect` there is the page path the client navigates to.
+ */
+export function nextDataPathToPagePath(target: string, basePath = ""): string {
+  if (!target.startsWith("/")) {
+    return target;
+  }
+  const queryStart = target.search(/[?#]/);
+  const pathname = queryStart === -1 ? target : target.slice(0, queryStart);
+  const suffix = queryStart === -1 ? "" : target.slice(queryStart);
+  for (const prefix of [basePath, ""]) {
+    if (
+      !pathname.startsWith(`${prefix}${NEXT_DATA_MARKER}`) ||
+      !isNextDataPathAt(pathname, prefix.length)
+    ) {
+      continue;
+    }
+    const buildEnd = pathname.indexOf(
+      "/",
+      prefix.length + NEXT_DATA_MARKER.length,
+    );
+    const page = pathname.slice(
+      buildEnd,
+      pathname.length - NEXT_DATA_SUFFIX.length,
+    );
+    if (page === "/index") {
+      return `${prefix === "" ? "/" : prefix}${suffix}`;
+    }
+    return `${prefix}${page}${suffix}`;
+  }
+  return target;
+}
+
+function withPageRedirectTarget(
+  source: Headers,
+  isDataRequest: boolean,
+  basePath: string,
+): Headers {
+  const target = source.get("x-nextjs-redirect");
+  if (!isDataRequest || target === null) {
+    return source;
+  }
+  const headers = new Headers(source);
+  headers.set("x-nextjs-redirect", nextDataPathToPagePath(target, basePath));
+  return headers;
+}
+
+export function sanitizeRequestHeaders(
+  url: string,
+  source: Headers,
+  basePath = "",
+): Headers {
+  const headers = new Headers(source);
+  for (const name of Array.from(headers.keys())) {
+    if (name.startsWith("x-middleware-") && name !== CLIENT_PREFETCH_HEADER) {
+      headers.delete(name);
+    }
+  }
+  for (const name of INTERNAL_REQUEST_HEADERS) {
+    headers.delete(name);
+  }
+  if (isNextDataUrl(url, basePath)) {
+    headers.set("x-nextjs-data", "1");
+  }
+  return headers;
+}
+
 export function createHandler(
   middleware: MiddlewareFn,
-  options: { contract?: MiddlewareContract } = {},
+  options: { contract?: MiddlewareContract; basePath?: string } = {},
 ): (request: Request) => Promise<Response> {
   const contract = options.contract ?? "auto";
+  const basePath = options.basePath ?? "";
   return async (request: Request): Promise<Response> => {
     try {
+      const requestHeaders = sanitizeRequestHeaders(
+        request.url,
+        request.headers,
+        basePath,
+      );
       const nextRequest = createSpreadableRequest(
         request.url,
         request.method,
-        request.headers,
+        requestHeaders,
         request.body,
       );
 
+      const isDataRequest = isNextDataUrl(request.url, basePath);
       const response = await invokeMiddleware(
         middleware,
         nextRequest,
@@ -531,21 +651,21 @@ export function createHandler(
 
       switch (responseType) {
         case "redirect": {
-          const result = translateRedirect(response);
+          const result = translateRedirect(response, isDataRequest, basePath);
           return new Response(null, result);
         }
         case "rewrite": {
-          const result = translateRewrite(response, request.headers);
+          const result = translateRewrite(response, requestHeaders);
           return new Response(null, result);
         }
         case "next": {
-          const result = translateNext(response, request.headers);
+          const result = translateNext(response, requestHeaders);
           return new Response(null, result);
         }
         case "earlyResponse": {
           return buildEarlyResponse(
             response.status,
-            response.headers,
+            withPageRedirectTarget(response.headers, isDataRequest, basePath),
             response.body,
           );
         }
