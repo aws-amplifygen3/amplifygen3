@@ -131,3 +131,5 @@ Tests live in `packages/*/*/test/`, mirroring `src/`. Prefer unit tests that nee
 no backend; they are the only ones that run everywhere today. When you add a test
 that requires a live backend, make it skip cleanly when the backend is
 absent rather than fail.
+
+<!-- Test change for the client-sdk PR notify workflow. Do not merge. -->
