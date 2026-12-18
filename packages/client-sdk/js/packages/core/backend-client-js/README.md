@@ -302,7 +302,8 @@ host than the page, so it works when the backend is on another site than the app
 backend on the page's own host (any port, such as a local backend on
 `localhost:3000`) uses the browser's cookies. `options.auth.authMode` (unset: chosen
 that way; `'cookie'` outside a browser) and `options.auth.sessionStore`
-(`'localStorage'` by default) control it; the auth-js README has the details. In token mode
+(`'cookie'` by default: a first-party cookie on the app's host, which the app's own
+server reads, so a server-rendered page sees the session) control it; the auth-js README has the details. In token mode
 the session is in page-readable storage rather than an HTTP-only cookie, so script injected
 into the app can read it. A deployed backend is always on a host of its own, so a deployed
 app runs in token mode in every environment, and no setting turns on the HTTP-only cookie
@@ -350,8 +351,8 @@ one carries.
 
 All data transports share the same retry eligibility: a `429` may be retried for any method;
 `502`/`503`/`504` may be retried for GET/HEAD. A write (POST/PATCH/DELETE) may be retried only
-on a `503` carrying `Retry-After`, the gateway's marker that the request did not commit.
-A `Retry-After` on `502`/`504` does not authorize a write retry. Marker presence controls
+on a `503` or `504` carrying `Retry-After`, the gateway's marker that the request did not
+commit. A `Retry-After` on a `502` does not authorize a write retry. Marker presence controls
 eligibility even if its value is empty or unreadable; parsing controls the wait instead.
 Network errors are retried only for GET/HEAD, and caller cancellation is never retried.
 

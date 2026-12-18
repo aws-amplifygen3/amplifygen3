@@ -699,7 +699,7 @@ describe('fetch module', () => {
             undefined,
             mode === 'bearer' ? bearer() : undefined
           )('https://b.example.com/rest/widgets', { method, body: '{}' })
-          const shouldRetry = status === 503 && hint !== null
+          const shouldRetry = status !== 502 && hint !== null
           await vi.advanceTimersByTimeAsync(2000)
           expect((await pending).status).toBe(shouldRetry ? 200 : status)
           expect(impl).toHaveBeenCalledTimes(shouldRetry ? 2 : 1)
@@ -812,6 +812,27 @@ describe('fetch module', () => {
           expect(await final.text()).toBe('final')
         }
       )
+
+      // A custom fetch may return a body that is not a WHATWG stream: a Node stream has no
+      // `cancel`, and another may return no promise or throw. None of them stops the retry.
+      test.each([
+        ['has no cancel', {}],
+        ['cancel returns no promise', { cancel: (): undefined => undefined }],
+        [
+          'cancel throws',
+          {
+            cancel: (): never => {
+              throw new Error('not a web stream')
+            },
+          },
+        ],
+      ] as const)('retries when a superseded body %s', async (_, body) => {
+        const impl = setupSeqFetch([]).mockResolvedValueOnce({ ...mockResponse(503), body })
+        const pending = fetchWithAuth('hpk_v1.AAAB')('https://b.example.com/rest/widgets')
+        await vi.advanceTimersByTimeAsync(500)
+        expect((await pending).status).toBe(200)
+        expect(impl).toHaveBeenCalledTimes(2)
+      })
 
       test.each(['nonretryable', 'ceiling', 'disabled', 'exhausted'] as const)(
         'keeps the returned body readable (%s)',

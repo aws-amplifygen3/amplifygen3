@@ -344,6 +344,84 @@ describe('createServerAuth', () => {
       `${SECURE_SESSION}=tossed; ${SECURE_SESSION}=mine`
     )
   })
+
+  // Next.js refuses a Date.now() read while it prerenders, which ends at the request's first fetch.
+  const expiringJar = Buffer.from(
+    JSON.stringify({ [SESSION]: { value: 't1.sig', expires: Date.now() + 600_000 } })
+  ).toString('base64url')
+  const expiredJar = Buffer.from(
+    JSON.stringify({ [SESSION]: { value: 't1.sig', expires: Date.now() - 1 } })
+  ).toString('base64url')
+  describe.each([
+    ['a backend session cookie', { [SESSION]: 'abc123' }],
+    ['no cookies', {}],
+    [
+      'an expiring sessionStore: cookie jar',
+      { '__Host-backend-backend-auth-token.session': expiringJar },
+    ],
+    [
+      'a live jar with an expiring companion cookie',
+      {
+        '__Host-backend-backend-auth-token.session': Buffer.from(
+          JSON.stringify({
+            [SESSION]: { value: 't1.sig' },
+            dont_remember: { value: 'true', expires: Date.now() + 600_000 },
+          })
+        ).toString('base64url'),
+      },
+    ],
+    [
+      'an expired jar and a backend session cookie',
+      { '__Host-backend-backend-auth-token.session': expiredJar, [SESSION]: 'abc123' },
+    ],
+    [
+      'an expired jar before a live jar',
+      {
+        '__Host-backend-backend-auth-token.session': expiredJar,
+        '__Host-backend-auth-token.session': expiringJar,
+      },
+    ],
+    [
+      'expiring jars under both storage keys',
+      {
+        '__Host-backend-backend-auth-token.session': expiringJar,
+        '__Host-backend-auth-token.session': expiringJar,
+      },
+    ],
+  ])('reads no clock before its first request, with %s', (_, cookies: Record<string, string>) => {
+    test.each(['getSession', 'getUser'] as const)('%s', async (method) => {
+      const token = makeJwt({ sub: 'u1', exp: FUTURE_EXP })
+      const server = mockAuthServer({
+        '/token': () => jsonResponse({ token }),
+        '/get-session': () => jsonResponse({ session: { id: 's1' }, user: { id: 'u1' } }),
+      })
+      let fetched = false
+      const fetchImpl = vi.fn((input: unknown, init?: RequestInit) => {
+        fetched = true
+        return server(input, init)
+      })
+      const realNow = Date.now.bind(Date)
+      const now = vi.spyOn(Date, 'now').mockImplementation(() => {
+        if (!fetched) throw new Error('Date.now() read before the first request')
+        return realNow()
+      })
+      try {
+        const auth = createServerAuth({
+          baseUrl: AUTH_URL,
+          publishableKey: PUBLISHABLE_KEY,
+          cookies: {
+            get: (name: string) => (name in cookies ? { value: cookies[name] } : undefined),
+          },
+          fetch: fetchImpl as unknown as typeof fetch,
+        })
+        const { error } = await auth[method]()
+        expect(error).toBeNull()
+        expect(fetchImpl).toHaveBeenCalled()
+      } finally {
+        now.mockRestore()
+      }
+    })
+  })
 })
 
 describe('getSessionCookie', () => {
@@ -1220,13 +1298,14 @@ describe('the sessionStore: cookie session', () => {
     expect((await auth.getUser()).data.user?.id).toBe('u1')
   })
 
-  test('falls back to the backend cookie when the jar holds no live session', async () => {
+  test('falls back to the backend cookie once the backend refuses an expired jar', async () => {
     const expired = jarCookie({ [SESSION]: { value: 't1.sig', expires: Date.now() - 1 } })
     const s = backend({
       '/get-session': (headers) =>
         headers.get('cookie') === `${SESSION}=abc`
           ? jsonResponse({ session: { id: 's1' }, user: { id: 'u2' } })
           : jsonResponse(null),
+      '/token': () => jsonResponse({ token }),
     })
 
     const auth = createServerAuth({
@@ -1237,7 +1316,338 @@ describe('the sessionStore: cookie session', () => {
     })
 
     expect((await auth.getUser()).data.user?.id).toBe('u2')
-    expect(s.calls[0].headers.get('x-amplifygen3-session')).toBeNull()
+    expect(s.calls[0].headers.get('x-amplifygen3-session')).toBe(`${SESSION}=t1.sig`)
+    expect(s.calls[0].headers.get('cookie')).toBeNull()
+    expect(s.calls[1].headers.get('x-amplifygen3-session')).toBeNull()
+    expect((await auth.getSession()).error).toBeNull()
+    expect(s.calls.slice(1).every((call) => call.headers.get('cookie') === `${SESSION}=abc`)).toBe(
+      true
+    )
+  })
+
+  test('prefers a live jar under the bare key over an expired one under the host key', async () => {
+    const expired = jarCookie({ [SESSION]: { value: 'old.sig', expires: Date.now() - 1 } })
+    const s = backend({ '/get-session': signedIn, '/token': () => jsonResponse({ token }) })
+
+    const auth = createServerAuth({
+      baseUrl: AUTH_URL,
+      publishableKey: PUBLISHABLE_KEY,
+      cookies: `${COOKIE}=${expired}; __Host-backend-auth-token.session=${LIVE_JAR}`,
+      fetch: s.fetch,
+    })
+
+    expect((await auth.getUser()).data.user?.id).toBe('u1')
+    expect(s.calls[0].headers.get('x-amplifygen3-session')).toBe(`${SESSION}=old.sig`)
+    expect(s.calls[1].headers.get('x-amplifygen3-session')).toBe(`${SESSION}=t1.sig`)
+  })
+
+  test('a live backend cookie wins over an expired jar the backend still accepts', async () => {
+    const expired = jarCookie({ [SESSION]: { value: 'old.sig', expires: Date.now() - 1 } })
+    const s = backend({
+      '/get-session': (headers) =>
+        headers.get('x-amplifygen3-session') === `${SESSION}=old.sig`
+          ? jsonResponse({ session: { id: 's1' }, user: { id: 'jar-user' } })
+          : headers.get('cookie') === `${SESSION}=abc`
+            ? jsonResponse({ session: { id: 's2' }, user: { id: 'cookie-user' } })
+            : jsonResponse(null),
+    })
+
+    const auth = createServerAuth({
+      baseUrl: AUTH_URL,
+      publishableKey: PUBLISHABLE_KEY,
+      cookies: `${COOKIE}=${expired}; ${SESSION}=abc`,
+      fetch: s.fetch,
+    })
+
+    expect((await auth.getUser()).data.user?.id).toBe('cookie-user')
+    expect((await auth.getUser()).data.user?.id).toBe('cookie-user')
+  })
+
+  test('a live jar wins over an expired jar the backend still accepts', async () => {
+    const expired = jarCookie({ [SESSION]: { value: 'old.sig', expires: Date.now() - 1 } })
+    const s = backend({
+      '/get-session': (headers) =>
+        headers.get('x-amplifygen3-session') === `${SESSION}=old.sig`
+          ? jsonResponse({ session: { id: 's1' }, user: { id: 'old-user' } })
+          : signedIn(headers),
+    })
+
+    const auth = createServerAuth({
+      baseUrl: AUTH_URL,
+      publishableKey: PUBLISHABLE_KEY,
+      cookies: `${COOKIE}=${expired}; __Host-backend-auth-token.session=${LIVE_JAR}`,
+      fetch: s.fetch,
+    })
+
+    expect((await auth.getUser()).data.user?.id).toBe('u1')
+  })
+
+  test('an expired jar the backend accepts is used when nothing else holds a session', async () => {
+    const expired = jarCookie({ [SESSION]: { value: 't1.sig', expires: Date.now() - 1 } })
+    const s = backend({ '/get-session': signedIn })
+
+    const auth = createServerAuth({
+      baseUrl: AUTH_URL,
+      publishableKey: PUBLISHABLE_KEY,
+      cookies: `${COOKIE}=${expired}`,
+      fetch: s.fetch,
+    })
+
+    expect((await auth.getUser()).data.user?.id).toBe('u1')
+    expect(s.calls).toHaveLength(1)
+  })
+
+  test('a jar the backend clears falls through to the backend cookie and keeps its cookie', async () => {
+    const expired = jarCookie({ [SESSION]: { value: 't1.sig', expires: Date.now() - 1 } })
+    const setCookies = vi.fn()
+    const s = backend({
+      '/get-session': (headers) => {
+        if (headers.get('x-amplifygen3-session')) {
+          const response = jsonResponse(null)
+          response.headers.set(
+            'x-amplifygen3-set-session',
+            JSON.stringify([`${SESSION}=; Max-Age=0; Path=/`])
+          )
+          return response
+        }
+        return headers.get('cookie') === `${SESSION}=abc`
+          ? jsonResponse({ session: { id: 's2' }, user: { id: 'u2' } })
+          : jsonResponse(null)
+      },
+    })
+
+    const auth = createServerAuth({
+      baseUrl: AUTH_URL,
+      publishableKey: PUBLISHABLE_KEY,
+      cookies: `${COOKIE}=${expired}; ${SESSION}=abc`,
+      setCookies,
+      fetch: s.fetch,
+    })
+
+    expect((await auth.getUser()).data.user?.id).toBe('u2')
+    expect(setCookies).not.toHaveBeenCalled()
+  })
+
+  test('a live jar the backend clears still decides alone, beside a planted backend cookie', async () => {
+    const setCookies = vi.fn()
+    const s = backend({
+      '/get-session': (headers) => {
+        if (!headers.get('x-amplifygen3-session')) {
+          return jsonResponse({ session: { id: 's9' }, user: { id: 'planted' } })
+        }
+        const response = jsonResponse(null)
+        response.headers.set(
+          'x-amplifygen3-set-session',
+          JSON.stringify([`${SESSION}=; Max-Age=0; Path=/`])
+        )
+        return response
+      },
+    })
+
+    const auth = createServerAuth({
+      baseUrl: AUTH_URL,
+      publishableKey: PUBLISHABLE_KEY,
+      cookies: `${COOKIE}=${LIVE_JAR}; ${SESSION}=planted`,
+      setCookies,
+      fetch: s.fetch,
+    })
+
+    expect((await auth.getUser()).data.user).toBeNull()
+    expect(s.calls.every((call) => call.headers.get('cookie') === null)).toBe(true)
+    expect(setCookies).toHaveBeenCalled()
+  })
+
+  test('a network failure while picking is not kept as the pick', async () => {
+    const expired = jarCookie({ [SESSION]: { value: 't1.sig', expires: Date.now() - 1 } })
+    let calls = 0
+    const fetchImpl = vi.fn(async (_url: unknown, init: RequestInit = {}) => {
+      calls += 1
+      if (calls <= 2) throw new TypeError('fetch failed')
+      const headers = new Headers(init.headers)
+      return headers.get('cookie') === `${SESSION}=abc`
+        ? jsonResponse({ session: { id: 's2' }, user: { id: 'u2' } })
+        : jsonResponse(null)
+    })
+
+    const auth = createServerAuth({
+      baseUrl: AUTH_URL,
+      publishableKey: PUBLISHABLE_KEY,
+      cookies: `${COOKIE}=${expired}; ${SESSION}=abc`,
+      fetch: fetchImpl as unknown as typeof fetch,
+    })
+
+    expect((await auth.getUser()).error).not.toBeNull()
+    expect((await auth.getUser()).data.user?.id).toBe('u2')
+  })
+
+  test('concurrent reads settle on the same source', async () => {
+    const expired = jarCookie({ [SESSION]: { value: 't1.sig', expires: Date.now() - 1 } })
+    const s = backend({
+      '/get-session': (headers) =>
+        headers.get('cookie') === `${SESSION}=abc`
+          ? jsonResponse({ session: { id: 's2' }, user: { id: 'u2' } })
+          : jsonResponse(null),
+      '/token': () => jsonResponse({ token }),
+    })
+
+    const auth = createServerAuth({
+      baseUrl: AUTH_URL,
+      publishableKey: PUBLISHABLE_KEY,
+      cookies: `${COOKIE}=${expired}; ${SESSION}=abc`,
+      fetch: s.fetch,
+    })
+    const [user, session] = await Promise.all([auth.getUser(), auth.getSession()])
+
+    expect(user.data.user?.id).toBe('u2')
+    expect(session.data.session).not.toBeNull()
+    const before = s.calls.length
+    expect((await auth.getUser()).data.user?.id).toBe('u2')
+    expect(s.calls).toHaveLength(before + 1)
+    expect(s.calls[before].headers.get('cookie')).toBe(`${SESSION}=abc`)
+  })
+
+  test('a second jar read after the first answer drops its expired companion cookie', async () => {
+    const hostJar = jarCookie({ [SESSION]: { value: 'old.sig', expires: Date.now() - 1 } })
+    const bareJar = jarCookie({
+      [SESSION]: { value: 't1.sig', expires: Date.now() + 600_000 },
+      dont_remember: { value: 'true', expires: Date.now() - 1 },
+    })
+    const s = backend({
+      '/get-session': (headers) =>
+        headers.get('x-amplifygen3-session')?.startsWith(`${SESSION}=t1.sig`)
+          ? jsonResponse({ session: { id: 's1' }, user: { id: 'u1' } })
+          : jsonResponse(null),
+    })
+
+    const auth = createServerAuth({
+      baseUrl: AUTH_URL,
+      publishableKey: PUBLISHABLE_KEY,
+      cookies: `${COOKIE}=${hostJar}; __Host-backend-auth-token.session=${bareJar}`,
+      fetch: s.fetch,
+    })
+
+    expect((await auth.getUser()).data.user?.id).toBe('u1')
+    expect(s.calls[1].headers.get('x-amplifygen3-session')).toBe(`${SESSION}=t1.sig`)
+  })
+
+  test('writes held for a failed pick are not released to a jar that loses later', async () => {
+    const expired = jarCookie({ [SESSION]: { value: 't1.sig', expires: Date.now() - 1 } })
+    const setCookies = vi.fn()
+    let reads = 0
+    const s = backend({
+      '/get-session': (headers) => {
+        reads += 1
+        const clear = JSON.stringify([`${SESSION}=; Max-Age=0; Path=/`])
+        if (reads <= 2) {
+          const down = jsonResponse({ error: 'down' }, 503)
+          if (reads === 1) down.headers.set('x-amplifygen3-set-session', clear)
+          return down
+        }
+        if (headers.get('x-amplifygen3-session')) {
+          const response = jsonResponse(null)
+          response.headers.set('x-amplifygen3-set-session', clear)
+          return response
+        }
+        return headers.get('cookie') === `${SESSION}=abc`
+          ? jsonResponse({ session: { id: 's2' }, user: { id: 'u2' } })
+          : jsonResponse(null)
+      },
+    })
+
+    const auth = createServerAuth({
+      baseUrl: AUTH_URL,
+      publishableKey: PUBLISHABLE_KEY,
+      cookies: `${COOKIE}=${expired}; ${SESSION}=abc`,
+      setCookies,
+      fetch: s.fetch,
+    })
+
+    expect((await auth.getUser()).error).not.toBeNull()
+    expect((await auth.getUser()).data.user?.id).toBe('u2')
+    expect(setCookies).not.toHaveBeenCalled()
+  })
+
+  test('a failed first pick is retried by the next read', async () => {
+    const expired = jarCookie({ [SESSION]: { value: 't1.sig', expires: Date.now() - 1 } })
+    let calls = 0
+    const fetchImpl = vi.fn(async (_url: unknown, init: RequestInit = {}) => {
+      calls += 1
+      if (calls === 2) throw new Error('boom')
+      const headers = new Headers(init.headers)
+      return headers.get('cookie') === `${SESSION}=abc`
+        ? jsonResponse({ session: { id: 's2' }, user: { id: 'u2' } })
+        : jsonResponse(null)
+    })
+
+    const auth = createServerAuth({
+      baseUrl: AUTH_URL,
+      publishableKey: PUBLISHABLE_KEY,
+      cookies: `${COOKIE}=${expired}; ${SESSION}=abc`,
+      fetch: fetchImpl as unknown as typeof fetch,
+    })
+
+    await expect(auth.getUser()).rejects.toThrow('boom')
+    expect((await auth.getUser()).data.user?.id).toBe('u2')
+  })
+
+  test('a jar renewed by the first reply stays chosen after a later refusal', async () => {
+    const expired = jarCookie({ [SESSION]: { value: 't1.sig', expires: Date.now() - 1 } })
+    const setCookies = vi.fn()
+    let reads = 0
+    const s = backend({
+      '/get-session': () => {
+        reads += 1
+        if (reads > 1) return jsonResponse(null)
+        const response = jsonResponse({ session: { id: 's1' }, user: { id: 'u1' } })
+        response.headers.set(
+          'x-amplifygen3-set-session',
+          JSON.stringify([`${SESSION}=t1.sig; Max-Age=600; Path=/`])
+        )
+        return response
+      },
+    })
+
+    const auth = createServerAuth({
+      baseUrl: AUTH_URL,
+      publishableKey: PUBLISHABLE_KEY,
+      cookies: `${COOKIE}=${expired}; ${SESSION}=abc`,
+      setCookies,
+      fetch: s.fetch,
+    })
+
+    expect((await auth.getUser()).data.user?.id).toBe('u1')
+    expect((await auth.getUser()).data.user).toBeNull()
+    expect(s.calls.every((call) => call.headers.get('cookie') === null)).toBe(true)
+    expect(setCookies).toHaveBeenCalled()
+  })
+
+  test('sends an expired companion cookie once, then drops it with the clock allowed', async () => {
+    const jar = jarCookie({
+      [SESSION]: { value: 't1.sig', expires: Date.now() + 600_000 },
+      dont_remember: { value: 'true', expires: Date.now() - 1 },
+    })
+    const s = backend({ '/get-session': signedIn })
+
+    const auth = createServerAuth({
+      baseUrl: AUTH_URL,
+      publishableKey: PUBLISHABLE_KEY,
+      cookies: `${COOKIE}=${jar}`,
+      fetch: s.fetch,
+    })
+    await auth.getUser()
+    await auth.getUser()
+
+    expect(s.calls[0].headers.get('x-amplifygen3-session')).toBe(
+      `${SESSION}=t1.sig; dont_remember=true`
+    )
+    expect(s.calls[1].headers.get('x-amplifygen3-session')).toBe(`${SESSION}=t1.sig`)
+  })
+
+  test('getSessionCookie reads the backend cookie behind an expired jar, as createServerAuth prefers it', () => {
+    const expired = jarCookie({ [SESSION]: { value: 't1.sig', expires: Date.now() - 1 } })
+    expect(getSessionCookie(`${COOKIE}=${expired}; ${SESSION}=abc`, { baseUrl: AUTH_URL })).toBe(
+      'abc'
+    )
   })
 
   test('a jar the backend no longer honours reads as signed out, even beside a backend cookie', async () => {

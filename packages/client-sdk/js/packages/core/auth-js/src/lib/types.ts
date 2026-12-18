@@ -137,11 +137,18 @@ export type BackendAuthClientOptions = {
    */
   authMode?: 'token' | 'cookie'
   /**
-   * Where token mode keeps the session: `'localStorage'` (the default, shared by the app's tabs
-   * and kept across reloads), `'sessionStorage'` (one tab), `'memory'` (this page only), `'cookie'`
-   * (a first-party cookie on the app's host, `__Host-<storageKey>.session` on an `https:` page, so
-   * the app's own server can read the session: see `createServerAuth` in `/server`), or an object
-   * with `getItem`/`setItem`/`removeItem`. Its `getItem` must be synchronous (an `async` one
+   * Where token mode keeps the session: `'cookie'` (the default: a first-party cookie on the app's
+   * host, `__Host-<storageKey>.session` on an `https:` page, shared by the app's tabs and kept
+   * across reloads, which the app's own server can read, so a server-rendered page sees the
+   * session: see `createServerAuth` in `/server`), `'localStorage'` (shared by the app's tabs and
+   * kept across reloads, but never sent to the app's server), `'sessionStorage'` (one tab),
+   * `'memory'` (this page only), or an object with `getItem`/`setItem`/`removeItem`. Left unset,
+   * the cookie holds at most one cookie's worth (about 3 KB, since it rides every request to the
+   * app's host); a larger session is kept in `localStorage` instead, with a console warning, and
+   * the app's server does not see it. Set `'cookie'` to split a large session across several
+   * cookies. Left unset on a page whose cookies are blocked, it is `'localStorage'`; a session an
+   * earlier version kept in `localStorage` moves into the cookie when the client is created.
+   * A chosen store reads only itself: with `'cookie'` a session in `localStorage` is not read. Its `getItem` must be synchronous (an `async` one
    * cannot be read in time: the client warns and keeps the session in memory); `setItem` and
    * `removeItem` may return a Promise, which is not awaited. When the chosen store is unavailable (private browsing,
    * blocked site data or cookies) the client falls back to memory and warns. Anything
@@ -313,8 +320,10 @@ export interface UserMetadata {
  * ISO-8601 strings. When that read fails but the JWT exchange succeeds, the user is built from
  * the JWT's claims instead, and only `id`, `email` and `name` carry the user's own values.
  *
- * The last five fields hold fixed or derived values, kept for code written against that session
- * shape: `role` and `aud` (`'authenticated'`), two empty metadata objects, and
+ * The timestamps are `createdAt` and `updatedAt`, as on the backend's user record and every other
+ * auth type. `created_at` and `updated_at` hold the same values under the legacy names and are
+ * deprecated. The last five fields hold fixed or derived values, kept for code written against
+ * that session shape: `role` and `aud` (`'authenticated'`), two empty metadata objects, and
  * `email_confirmed_at`. Read `name`, `image` and `emailVerified` instead.
  */
 export interface User {
@@ -330,12 +339,23 @@ export interface User {
   emailVerified?: boolean
   /** Whether two-factor is on for this user (a backend with `plugins.twoFactor`). */
   twoFactorEnabled?: boolean
-  /** When the account was created; the empty string when the user was built from the JWT claims. */
+  /**
+   * When the account was created; the empty string when the user was built from the JWT claims.
+   * The SDK always sets it.
+   *
+   * It is optional only so that a `User` literal setting just `created_at`, such as a test mock,
+   * still type-checks. Building a `User` that way is deprecated: set `createdAt`. It becomes
+   * required when `created_at` and `updated_at` are removed.
+   */
+  createdAt?: string
+  /** When the user's record last changed; absent when the user was built from the JWT claims. */
+  updatedAt?: string
+  /** @deprecated The same value as {@link User.createdAt}, under the legacy name. Read `createdAt`. */
   created_at: string
-  /** When the user's record last changed. */
+  /** @deprecated The same value as {@link User.updatedAt}, under the legacy name. Read `updatedAt`. */
   updated_at?: string
   /**
-   * `updated_at` (or `created_at`) when `emailVerified` is true, else absent. The backend does
+   * `updatedAt` (or `createdAt`) when `emailVerified` is true, else absent. The backend does
    * not record when the address was confirmed, so this is not that time: read `emailVerified`.
    */
   email_confirmed_at?: string

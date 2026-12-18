@@ -4,6 +4,7 @@ import { expect } from 'vitest'
 import { test } from 'vitest'
 import { vi } from 'vitest'
 
+import { createClient } from '../../src/index'
 import { REQUEST_BLOCKED_ERROR_CODE } from '../../src/lib/error-body'
 import { THROTTLED_ERROR_CODE } from '../../src/lib/error-body'
 import { withReadableErrors } from '../../src/lib/error-body'
@@ -52,6 +53,125 @@ async function errorFor(response: Response) {
 }
 
 describe('withReadableErrors', () => {
+  test.each([null, false, 0, '', true, 42, 'upstream failure'])(
+    'a scalar JSON error body %j becomes an error object, not a success or primitive error',
+    async (body) => {
+      const error = await errorFor(
+        new Response(JSON.stringify(body), {
+          status: 500,
+          headers: { 'content-type': 'application/json', 'x-request-id': 'req-scalar' },
+        })
+      )
+      expect(error).toMatchObject({
+        message: 'The backend returned HTTP 500 with no error details. Request ID: req-scalar.',
+        code: '',
+        details: JSON.stringify(body),
+        hint: null,
+        requestId: 'req-scalar',
+      })
+    }
+  )
+
+  test.each([null, false, 0, ''])(
+    'createClient does not swallow scalar %j errors, including with throwOnError',
+    async (body) => {
+      const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+        if (String(input).includes('/auth/')) {
+          return new Response('null', { headers: { 'content-type': 'application/json' } })
+        }
+        return new Response(JSON.stringify(body), {
+          status: 500,
+          headers: { 'content-type': 'application/json' },
+        })
+      })
+      const client = createClient('http://localhost:3000', 'hpk_v1.local', {
+        auth: { crossTabSync: false },
+        db: { retry: false },
+        global: { fetch },
+      })
+      const result = await client.from('widgets').select('*')
+      expect(result.success).toBe(false)
+      expect(result.status).toBe(500)
+      expect(result.error?.message).toContain('HTTP 500')
+      await expect(client.from('widgets').select('*').throwOnError()).rejects.toMatchObject({
+        name: 'PostgrestError',
+      })
+    }
+  )
+
+  test.each([null, false, 0, '', true, 42, 'valid data'])(
+    'a successful scalar JSON body %j is still returned unchanged',
+    async (body) => {
+      const response = new Response(JSON.stringify(body))
+      expect(
+        await withReadableErrors(fetchReturning(response))('https://b.example.com/rest/widgets')
+      ).toBe(response)
+    }
+  )
+
+  test('a 304 is returned untouched without reading its body or rewriting headers', async () => {
+    const response = new Response(null, {
+      status: 304,
+      statusText: 'Not Modified',
+      headers: {
+        etag: '"v1"',
+        'x-request-id': 'req-304',
+        'cache-control': 'private, max-age=0',
+      },
+    })
+    const text = vi.spyOn(response, 'text')
+    expect(
+      await withReadableErrors(fetchReturning(response))('https://b.example.com/rest/widgets')
+    ).toBe(response)
+    expect(text).not.toHaveBeenCalled()
+    expect(response.bodyUsed).toBe(false)
+    expect(response.headers.get('etag')).toBe('"v1"')
+    expect(response.headers.get('x-request-id')).toBe('req-304')
+    expect(response.headers.get('cache-control')).toBe('private, max-age=0')
+    expect(response.headers.has('content-type')).toBe(false)
+  })
+
+  test.each(['GET', 'HEAD'] as const)(
+    'createClient preserves an HTTP 304 for a conditional %s instead of reporting status 0',
+    async (method) => {
+      const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+        if (String(input).includes('/auth/')) {
+          return new Response('null', { headers: { 'content-type': 'application/json' } })
+        }
+        return new Response(null, { status: 304 })
+      })
+      const client = createClient('http://localhost:3000', 'hpk_v1.local', {
+        auth: { crossTabSync: false },
+        db: { retry: false },
+        global: { fetch, headers: { 'If-None-Match': '"v1"' } },
+      })
+      const result = await client.from('widgets').select('*', { head: method === 'HEAD' })
+      expect(result.status).toBe(304)
+      expect(result.data).toBeNull()
+      expect(result.error?.message).not.toContain('TypeError')
+      const dataCall = fetch.mock.calls.find(([input]) => String(input).includes('/rest/widgets'))
+      expect(dataCall).toBeDefined()
+      expect(dataCall?.[1]?.method).toBe(method)
+      expect(new Headers(dataCall?.[1]?.headers).get('if-none-match')).toBe('"v1"')
+    }
+  )
+
+  test('throwOnError keeps the PostgREST error contract for a 304', async () => {
+    const rest = new PostgrestClient('https://b.example.com/rest', {
+      fetch: withReadableErrors(fetchReturning(new Response(null, { status: 304 }))),
+    })
+    await expect(rest.from('widgets').select('*').throwOnError()).rejects.toMatchObject({
+      name: 'PostgrestError',
+    })
+  })
+
+  test.each([204, 205])('a bodyless success %s is still returned as is', async (status) => {
+    const response = new Response(null, { status })
+    expect(
+      await withReadableErrors(fetchReturning(response))('https://b.example.com/rest/widgets')
+    ).toBe(response)
+  })
+
   test('an empty-bodied 429 becomes a THROTTLED error naming the request id', async () => {
     const error = await errorFor(
       new Response('', {

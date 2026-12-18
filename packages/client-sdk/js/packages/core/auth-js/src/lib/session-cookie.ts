@@ -1,8 +1,9 @@
 /**
- * The token-mode jar in a first-party cookie on the app's own host (`sessionStore: 'cookie'`).
+ * The token-mode jar in a first-party cookie on the app's own host (`sessionStore: 'cookie'`, the
+ * default).
  *
- * In token mode the jar normally lives in `localStorage`, which the app's server never sees, so a
- * server render reads no session. Kept in a cookie on the app's host instead, the jar reaches the
+ * A jar in `localStorage` is never seen by the app's server, so a server render reads no session.
+ * Kept in a cookie on the app's host, the jar reaches the
  * app's server on every request, and `createServerAuth` (`/server`) forwards it to the backend in
  * `X-AmplifyGen3-Session`, the same header the browser sends. The cookie is written by script, so
  * it is not HTTP-only: page script can read it, exactly as it can read the `localStorage` jar.
@@ -208,7 +209,7 @@ const documentCookies: CookieIO = {
  * host-locked cookie: every `https:` page, and `http://localhost` where the browser keeps a
  * `Secure` cookie from it (Chrome, Firefox). Elsewhere on `http:` it is the unprefixed one.
  */
-export function browserCookieStorage(): StorageLike | null {
+export function browserCookieStorage(): CookieStorage | null {
   if (typeof document === 'undefined' || typeof location === 'undefined') return null
   const https = location.protocol === 'https:'
   const secure = https || globalThis.isSecureContext === true

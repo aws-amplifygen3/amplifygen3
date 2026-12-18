@@ -210,12 +210,12 @@ Pass options as the third argument, as in
 | Option                   | What it does                                                                                                                                                                                                                                    |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `auth.authMode`          | `'cookie'` uses the backend's cookie; `'token'` keeps the session in the client and sends it in a header. Unset: `'cookie'` in a browser for a backend on the page's own host, `'token'` for one on another host, `'cookie'` outside a browser. |
-| `auth.sessionStore`      | Where token mode keeps the session: `'localStorage'` (default), `'sessionStorage'`, `'memory'`, `'cookie'`, or a custom store.                                                                                                                  |
+| `auth.sessionStore`      | Where token mode keeps the session: `'cookie'` (default: one cookie on the app's host, so server-rendered pages see it), `'localStorage'`, `'sessionStorage'`, `'memory'`, or a custom store.                                                   |
 | `auth.crossTabSync`      | Keeps browser tabs in step on sign-in, sign-out and profile changes. Default `true`.                                                                                                                                                            |
 | `auth.storageKey`        | Names the cross-tab channel. Defaults to one based on the backend host.                                                                                                                                                                         |
 | `auth.locale`            | Language of the backend's auth emails and error messages, such as `'es'` or `'pt-BR'`. Unset, the browser's language, else English.                                                                                                             |
 | `db.timeout`             | Ends a Data API request that takes longer than this many milliseconds.                                                                                                                                                                          |
-| `db.retry`               | Retries throttled requests, and reads that failed with 502/503/504 or a network error; retries a write only when the 5xx response has `Retry-After`. Default `true`.                                                                            |
+| `db.retry`               | Retries throttled requests, and reads that failed with 502/503/504 or a network error; retries a write only when a 503 or 504 response has `Retry-After`. Default `true`.                                                                       |
 | `db.urlLengthLimit`      | URL length, in characters, above which the SDK warns that a query URL is too long. Default 8000.                                                                                                                                                |
 | `global.fetch`           | A custom `fetch`; it gets each request with auth headers already set.                                                                                                                                                                           |
 | `global.headers`         | Headers sent with every request.                                                                                                                                                                                                                |
@@ -283,7 +283,11 @@ packs `auth-js`, `db-js`, `postgrest-js`, and `backend-client-js` into publish-r
 under `build/registry-tarballs/`, with a `manifest.json` (name, version, file, sha256).
 They are published under their workspace names (`@aws-amplifygen3/auth-js`,
 `@aws-amplifygen3/db-js`, `@aws-amplifygen3/postgrest-js`, `@aws-amplifygen3/backend-client-js`), with sibling
-dependencies pinned to the packed versions. A registry uploads the tarballs as they are.
+dependencies pinned to the packed versions. Each tarball carries the package's own README with its
+relative links rewritten for the registry: a sibling package's README link becomes that package's
+registry page, a `LICENSE` or `NOTICE` link names the file the tarball carries, and any other link
+into this repository becomes its URL on the `main` branch. A registry uploads the tarballs as they
+are.
 
 ## Testing
 

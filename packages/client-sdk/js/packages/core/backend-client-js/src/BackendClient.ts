@@ -102,7 +102,7 @@ export default class BackendClient<
    * - `auth.crossTabSync` — Keep this app's tabs in step: a sign-in, sign-out or profile update in one tab makes the others re-read the shared cookie session (no token crosses tabs). Defaults to `true`, browser only. The minted JWT is always held in memory only.
    * - `auth.storageKey` — Names the cross-tab channel. Defaults to one namespaced by the backend host.
    * - `auth.authMode` — `'token'` keeps the session in the client and sends it in a header, so it works when the backend is third-party to the app; `'cookie'` uses the backend's cookie. Unset, a browser uses `'cookie'` for a backend on the page's own host (any port) and `'token'` for one on another host; outside a browser it is `'cookie'`.
-   * - `auth.sessionStore` — Where token mode keeps the session: `'localStorage'` (default), `'sessionStorage'`, `'memory'`, `'cookie'` (a first-party cookie on the app's host that `createServerAuth` reads), or a custom store.
+   * - `auth.sessionStore` — Where token mode keeps the session: `'cookie'` (default: a first-party cookie on the app's host that `createServerAuth` reads, so server-rendered pages see the session), `'localStorage'`, `'sessionStorage'`, `'memory'`, or a custom store.
    * - `auth.locale` — The language of the backend's auth emails and error messages, as a language tag (`'es'`, `'pt-BR'`). Unset, the backend uses the browser's `Accept-Language`, else English.
    * - `global.fetch` — Custom fetch used as the transport layer (auth headers already set).
    * - `global.headers` — Static headers sent on every request; included in SigV4 signing.
