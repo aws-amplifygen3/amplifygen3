@@ -70,6 +70,9 @@
   "overrides": {
     "@node-minify/core": {
       "glob": "^14.0.6"
+    },
+    "@node-minify/terser": {
+      "terser": "^5.51.3"
     }
   }
 }
