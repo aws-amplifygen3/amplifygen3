@@ -147,7 +147,7 @@ describe("resolveTarget", () => {
     expect(target?.kind).toBe("compute");
   });
 
-  it("returns fallback when condition evaluates to false (Header Eq)", () => {
+  it("skips the route when its condition is false (Header Eq)", () => {
     const route: RouteConfiguration = {
       source: "^/.*$",
       target: { kind: "compute", computeName: "default" },
@@ -160,7 +160,7 @@ describe("resolveTarget", () => {
       fallback: { kind: "static" },
     };
     const target = resolveTarget(route, mockRequest("/", { "x-custom": "no" }));
-    expect(target?.kind).toBe("static");
+    expect(target).toBeUndefined();
   });
 
   it("evaluates Header Contains operation", () => {
@@ -322,7 +322,7 @@ describe("resolveTarget", () => {
       route,
       mockRequest("/", { "x-a": "1", "x-b": "wrong" }),
     );
-    expect(target?.kind).toBe("static");
+    expect(target).toBeUndefined();
   });
 
   it("evaluates OR condition (one true)", () => {
@@ -360,7 +360,7 @@ describe("resolveTarget", () => {
       route,
       mockRequest("/", { "x-a": "wrong", "x-b": "wrong" }),
     );
-    expect(target?.kind).toBe("static");
+    expect(target).toBeUndefined();
   });
 });
 
@@ -425,7 +425,7 @@ describe("resolveTarget with redirect and rewrite routes", () => {
     expect(withHeader?.kind).toBe("redirect");
 
     const withoutHeader = resolveTarget(route, mockRequest("/maybe-redirect"));
-    expect(withoutHeader?.kind).toBe("static");
+    expect(withoutHeader).toBeUndefined();
   });
 });
 
