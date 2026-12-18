@@ -202,7 +202,7 @@ Never:
 
 ## Code Style
 
-- ESLint (`.eslintrc.js`) and Prettier are the source of truth.
+- ESLint (`eslint.config.js`) and Prettier are the source of truth.
 - Comments explain what is not obvious from the code; keep them short.
 - Match the surrounding file's naming. File names differ between adapters
   (for example `manifest_generator.ts` in Astro and SvelteKit,
