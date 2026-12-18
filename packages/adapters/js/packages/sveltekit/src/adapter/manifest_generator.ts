@@ -10,8 +10,8 @@ import { escapeRegex } from "./escape_regex.js";
 import { kitConfig } from "./kit_config.js";
 
 /**
- * Cache policy for `static/` files: revalidate at the browser, cache an hour at
- * the edge. They are not content-hashed, so they cannot be immutable.
+ * Cache policy for files that are not content-hashed (`static/` files and the
+ * rest of `<appDir>/`): revalidate at the browser, cache an hour at the edge.
  */
 const PUBLIC_ASSET_CACHE_CONTROL = "public, max-age=0, s-maxage=3600";
 
@@ -44,8 +44,9 @@ export class ManifestGenerator {
     const escapedBase = escapeRegex(base);
     const appDir = escapeRegex(kit.appDir);
 
+    // Only `<appDir>/immutable/` holds content-hashed files.
     const immutableRoute: RouteConfiguration = {
-      source: `^${escapedBase}/${appDir}/.*$`,
+      source: `^${escapedBase}/${appDir}/immutable/.*$`,
       target: {
         kind: "static",
         cacheControl: "public, max-age=31536000, immutable",
@@ -54,6 +55,18 @@ export class ManifestGenerator {
     };
     validateRouteRegex(immutableRoute.source);
     routes.push(immutableRoute);
+
+    // The rest of `<appDir>/` mixes files (version.json, prerendered remote
+    // function results under remote/) with URLs only SvelteKit's server
+    // answers: env.js, which prerendered pages import before hydrating when
+    // the app reads dynamic public env, and remote function calls.
+    const appDirRoute: RouteConfiguration = {
+      source: `^${escapedBase}/${appDir}/.*$`,
+      target: { kind: "static", cacheControl: PUBLIC_ASSET_CACHE_CONTROL },
+      fallback: { kind: "compute", computeName: this.computeName },
+    };
+    validateRouteRegex(appDirRoute.source);
+    routes.push(appDirRoute);
 
     // Files from the app's `static/` directory (robots.txt, favicons, the
     // service worker). Claimed static-first: the catch-all below is
@@ -95,8 +108,12 @@ export class ManifestGenerator {
       computeName: this.computeName,
     };
     const prerenderedPaths = new Set(builder.prerendered.paths);
+    // Prerendered remote function results live under the app directory, whose
+    // route above already serves them; an exact route here could never match.
+    const appDirPrefix = `${base}/${kit.appDir}/`;
     for (const pagePath of prerenderedPaths) {
       if (builder.prerendered.redirects.has(pagePath)) continue;
+      if (pagePath.startsWith(appDirPrefix)) continue;
       const pattern = exactPathPattern(pagePath);
       validateRouteRegex(pattern);
       const page = builder.prerendered.pages.get(pagePath);

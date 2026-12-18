@@ -14,9 +14,20 @@ exports[`Hosting manifest snapshot (sveltekit2) > should produce a valid manifes
       "fallback": {
         "kind": "static",
       },
-      "source": "^/_app/.*$",
+      "source": "^/_app/immutable/.*$",
       "target": {
         "cacheControl": "public, max-age=31536000, immutable",
+        "kind": "static",
+      },
+    },
+    {
+      "fallback": {
+        "computeName": "default",
+        "kind": "compute",
+      },
+      "source": "^/_app/.*$",
+      "target": {
+        "cacheControl": "public, max-age=0, s-maxage=3600",
         "kind": "static",
       },
     },
@@ -36,7 +47,19 @@ exports[`Hosting manifest snapshot (sveltekit2) > should produce a valid manifes
         "computeName": "default",
         "kind": "compute",
       },
-      "source": "^/about$",
+      "source": "^\\/about$",
+      "target": {
+        "cacheControl": "public, max-age=3600",
+        "kind": "rewrite",
+        "targetUri": "/about.html",
+      },
+    },
+    {
+      "fallback": {
+        "computeName": "default",
+        "kind": "compute",
+      },
+      "source": "^\\/about\\.html$",
       "target": {
         "cacheControl": "public, max-age=3600",
         "kind": "static",
