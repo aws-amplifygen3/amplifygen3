@@ -24,6 +24,8 @@ import { jsonResponse } from './helpers/mock-auth-server'
 import { makeJwt } from './helpers/mock-auth-server'
 import { mockAuthServer } from './helpers/mock-auth-server'
 import { withSetSession } from './helpers/mock-auth-server'
+import { clearSessionStores } from './helpers/session-stores'
+import { cookieJar } from './helpers/session-stores'
 
 // jsdom follows no navigation and its `location.assign` cannot be spied on.
 vi.mock('../src/lib/navigate', () => ({ navigate: vi.fn() }))
@@ -72,7 +74,7 @@ function eventsOf(client: BackendAuthClient): string[] {
 
 beforeEach(() => {
   vi.mocked(navigate).mockClear()
-  localStorage.clear()
+  clearSessionStores()
   sessionStorage.clear()
   window.history.replaceState(null, '', '/app?tab=1')
 })
@@ -94,7 +96,7 @@ describe('an emailed code for a two-factor user', () => {
     const { data, error } = await makeClient(fetchImpl, 'token').verifyOtp({ email: 'a@example.com', token: '123456' })
     expect(error).toBeNull()
     expect(data).toEqual(STEP)
-    expect(Object.keys(JSON.parse(localStorage.getItem(`${KEY}:session`) ?? '{}'))).toContain('amplifygen3.two_factor')
+    expect(Object.keys(cookieJar(`${KEY}:session`) ?? {})).toContain('amplifygen3.two_factor')
   })
 
   test('in token mode, a step whose response carried no cookies is token_mode_unsupported', async () => {

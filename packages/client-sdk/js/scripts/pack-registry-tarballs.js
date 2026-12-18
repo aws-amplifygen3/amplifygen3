@@ -7,7 +7,8 @@
  *
  * Per package, in dependency order:
  *   1. Stage dist/ (minus sourcemaps and tsbuildinfo), LICENSE, the root
- *      NOTICE (attributions for code bundled into dist/), and a generated README (the in-repo ones document the internal packages).
+ *      NOTICE (attributions for code bundled into dist/), and the package's own
+ *      README with its relative links rewritten (publicReadme).
  *   2. Drop the `sourceMappingURL` comments in dist/ that point at the stripped
  *      maps.
  *   3. Write a package.json carrying the workspace package's own version, with
@@ -51,9 +52,12 @@ const PACKAGES = [
 ]
 
 // package.json fields carried over from the workspace package verbatim.
-// Everything else (scripts, devDependencies, repository, ...) is dropped.
+// Everything else (scripts, devDependencies, ...) is dropped.
 const KEPT_FIELDS = [
   'license',
+  'homepage',
+  'bugs',
+  'repository',
   'type',
   'main',
   'module',
@@ -139,7 +143,7 @@ function buildPackageJson(src, spec, version, packedVersions) {
   return out
 }
 
-function stage(spec, name, stageDir) {
+function stage(spec, pkg, siblings, stageDir) {
   const pkgDir = path.join(ROOT, spec.dir)
   const distDir = path.join(pkgDir, 'dist')
   if (!fs.existsSync(distDir)) {
@@ -154,28 +158,62 @@ function stage(spec, name, stageDir) {
     : path.join(ROOT, 'LICENSE')
   if (fs.existsSync(license)) fs.copyFileSync(license, path.join(stageDir, 'LICENSE'))
   fs.copyFileSync(path.join(ROOT, 'NOTICE'), path.join(stageDir, 'NOTICE'))
-  fs.writeFileSync(path.join(stageDir, 'README.md'), publicReadme(spec, name))
+  const readme = fs.readFileSync(path.join(pkgDir, 'README.md'), 'utf8')
+  fs.writeFileSync(
+    path.join(stageDir, 'README.md'),
+    publicReadme(readme, { siblings, repository: repositoryLocation(pkg) })
+  )
 }
 
-/** The in-repo READMEs reference siblings that are not published
- *  (the workspace root) and link by relative path, so shipping
- *  them would leave dangling references. Generate the published README from
- *  the manifest entry instead. */
-function publicReadme(spec, name) {
-  return [
-    `# ${name}`,
-    '',
-    spec.description,
-    '',
-    '## Install',
-    '',
-    '```bash',
-    `npm install ${name}`,
-    '```',
-    '',
-    'TypeScript types ship with the package.',
-    '',
-  ].join('\n')
+// An inline Markdown link `[text](target)`; the target has no spaces or parens.
+const MARKDOWN_LINK = /(!?)\[((?:[^\]\\]|\\.)*)\]\(([^()\s]+)\)/g
+const ABSOLUTE = /^[a-z][a-z0-9+.-]*:/i
+
+/** Where the package lives in the public repository, from its package.json
+ *  `repository`: the GitHub URL (`git+https://github.com/<owner>/<repo>.git`)
+ *  and the package's `directory` in it. */
+function repositoryLocation(pkg) {
+  const repo = pkg.repository
+  const match = /^(?:git\+)?(https:\/\/github\.com\/[^/]+\/[^/]+?)(?:\.git)?$/.exec(repo?.url ?? '')
+  if (!match || !repo.directory) {
+    throw new Error(
+      `${pkg.name}: package.json needs repository.url on github.com and repository.directory`
+    )
+  }
+  return { url: match[1], directory: repo.directory }
+}
+
+/** The package's own README, as published. Its relative links point into the
+ *  repository, which the tarball does not carry: a link to a sibling's README
+ *  becomes that package's registry page, a link to LICENSE or NOTICE names the
+ *  file the tarball carries at its root, and any other relative link becomes
+ *  its URL on the repository's default branch, which `homepage` also points
+ *  at. An in-page anchor or an absolute URL is kept.
+ *  Throws on a relative image, a sibling link to a package not in PACKAGES, or
+ *  a link that leaves the repository, since none has a public counterpart.
+ *  `siblings` maps each packed package's directory name to its package name. */
+function publicReadme(readme, { siblings, repository }) {
+  return readme.replace(MARKDOWN_LINK, (whole, bang, text, target) => {
+    if (target.startsWith('#') || ABSOLUTE.test(target)) return whole
+    if (bang) {
+      throw new Error(`a README image has a relative source, which is not published: ${whole}`)
+    }
+    const sibling = /^\.\.\/([^/]+)\/README\.md(#.*)?$/.exec(target)
+    if (sibling) {
+      const name = siblings.get(sibling[1])
+      if (!name) throw new Error(`a README links to ${target}, which is not a published package`)
+      return `[${text}](https://www.npmjs.com/package/${name})`
+    }
+    const shipped = /(?:^|\/)(LICENSE|NOTICE)$/.exec(target)
+    if (shipped) return `\`${shipped[1]}\``
+    const [file, anchor = ''] = target.split(/(?=#)/)
+    const resolved = path.posix.join(repository.directory, file)
+    if (resolved === '..' || resolved.startsWith('../')) {
+      throw new Error(`a README links to ${target}, which is outside the repository`)
+    }
+    const kind = resolved.endsWith('/') ? 'tree' : 'blob'
+    return `[${text}](${repository.url}/${kind}/main/${resolved.replace(/\/$/, '')}${anchor})`
+  })
 }
 
 /** npm's own tarball name for a scoped package: `@scope/name` -> `scope-name-<version>.tgz`.
@@ -208,6 +246,7 @@ function main() {
     spec,
     pkg: JSON.parse(fs.readFileSync(path.join(ROOT, spec.dir, 'package.json'), 'utf8')),
   }))
+  const siblings = new Map(sources.map(({ spec, pkg }) => [path.basename(spec.dir), pkg.name]))
   fs.rmSync(OUT_DIR, { recursive: true, force: true })
   fs.mkdirSync(OUT_DIR, { recursive: true })
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'registry-tarballs-'))
@@ -217,7 +256,7 @@ function main() {
     for (const { spec, pkg } of sources) {
       const stageDir = path.join(scratch, pkg.name.replace('/', '__'))
       fs.mkdirSync(stageDir)
-      stage(spec, pkg.name, stageDir)
+      stage(spec, pkg, siblings, stageDir)
       stripSourcemapComments(stageDir)
 
       const writePkg = (version) =>
@@ -248,4 +287,6 @@ function main() {
   )
 }
 
-main()
+if (require.main === module) main()
+
+module.exports = { PACKAGES, publicReadme, repositoryLocation }

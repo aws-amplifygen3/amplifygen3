@@ -26,6 +26,7 @@ import { jsonResponse } from '../helpers/mock-auth-server'
 import { makeJwt } from '../helpers/mock-auth-server'
 import { mockAuthServer } from '../helpers/mock-auth-server'
 import { withSetSession } from '../helpers/mock-auth-server'
+import { clearSessionStores } from '../helpers/session-stores'
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
 
@@ -56,7 +57,7 @@ describe('ReactiveAuth (browser env)', () => {
       JSON.stringify({ 'amplifygen3.session_token': { value: 't1.sig' } })
     )
   })
-  afterEach(() => localStorage.clear())
+  afterEach(() => clearSessionStores())
 
   test('sanity: jsdom presents a window so isServer() is false', () => {
     expect(typeof window).toBe('object')
@@ -120,7 +121,7 @@ describe('ReactiveAuth (browser env)', () => {
     expect(signedIn.getState()).toMatchObject({ data: null, isPending: true, likelySignedIn: true })
     signedIn.dispose()
 
-    localStorage.clear()
+    clearSessionStores()
     const signedOut = makeCore(mockAuthServer({}), { fetchOnInit: false })
     expect(signedOut.getState()).toMatchObject({ isPending: true, likelySignedIn: false })
     signedOut.dispose()
@@ -142,7 +143,7 @@ describe('ReactiveAuth (browser env)', () => {
     cookieMode.dispose()
 
     // A redirect sign-in's code is still being exchanged: the jar does not hold its session yet.
-    localStorage.clear()
+    clearSessionStores()
     window.history.replaceState(null, '', '/done?amplifygen3_code=c0de')
     const exchanging = makeCore(vi.fn(() => new Promise<Response>(() => {})) as unknown as Mock, {
       fetchOnInit: false,
@@ -175,7 +176,7 @@ describe('ReactiveAuth (browser env)', () => {
   })
 
   test('a page load with an empty jar settles signed out without a request', async () => {
-    localStorage.clear()
+    clearSessionStores()
     const fetchImpl = mockAuthServer({})
     const core = makeCore(fetchImpl) // fetchOnInit defaults to true
 

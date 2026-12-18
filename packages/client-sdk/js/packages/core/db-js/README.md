@@ -263,6 +263,51 @@ const { max, idleTimeoutMillis, ...connection } = await db.pgConfig()
 const query = knex({ client: 'pg', connection, pool: { min: 0, max, idleTimeoutMillis } })
 ```
 
+## Coming from Neon
+
+Neon's serverless driver (`@neondatabase/serverless`) sends each query over HTTP with a fixed
+connection string. Here a connection is a Postgres connection over TLS whose password is a
+short-lived token, so use a driver that opens connections, `pg` or postgres.js, and give it the
+connector's config:
+
+| With Neon                                     | Here                                                                              |
+| --------------------------------------------- | --------------------------------------------------------------------------------- |
+| `` neon(url)`select ...` `` (tagged template) | postgres.js: `` postgres(await db.postgresJsOptions())`select ...` ``             |
+| `sql.transaction([...])`                      | postgres.js `sql.begin(async (sql) => ...)`, or `BEGIN`/`COMMIT` on a `pg` client |
+| Drizzle `drizzle-orm/neon-http`               | Drizzle `drizzle-orm/node-postgres` or `drizzle-orm/postgres-js` (above)          |
+| Prisma `@prisma/adapter-neon`                 | Prisma `@prisma/adapter-pg` (above)                                               |
+| Kysely over a Neon dialect                    | Kysely `PostgresDialect` over `pg` (above)                                        |
+| `DATABASE_URL`                                | No URL: the deployment sets the connection (see [Usage](#usage))                  |
+
+**The config is async.** Neon's client is built synchronously from a URL, often in a module that
+creates it lazily on first use. `pgConfig()` and `postgresJsOptions()` return promises, since the
+first call mints a token. In an ES module, top-level `await` keeps the module shape (the recipes
+above). Where a module cannot await, keep the promise of the client and await it where you query;
+drop a failed one so the next call tries again:
+
+```ts
+import pg from 'pg'
+import { drizzle } from 'drizzle-orm/node-postgres'
+
+let orm: Promise<ReturnType<typeof drizzle>> | undefined
+
+export function getOrm() {
+  orm ??= db
+    .pgConfig()
+    .then((config) => drizzle({ client: new pg.Pool(config) }))
+    .catch((error: unknown) => {
+      orm = undefined
+      throw error
+    })
+  return orm
+}
+
+// const rows = await (await getOrm()).select().from(users)
+```
+
+Create the pool once per process, not per request: each pool holds connections against the
+branch's connection limit (see [Pool defaults](#pool-defaults)).
+
 ## Errors
 
 A failed or refused call rejects with `DatabaseConnectorError`, which carries the service's wire `errorType`,
