@@ -222,7 +222,10 @@ export function validateBackendUrl(backendUrl: string, local?: boolean): URL {
   const trimmedUrl = backendUrl?.trim()
 
   if (!trimmedUrl) {
-    throw new Error('backendUrl is required.')
+    throw new Error(
+      'backendUrl is required. If you pass AMPLIFY_BACKEND_URL, it is empty: run the app with ' +
+        '"aws amplifygen3 local run", or deploy it with "aws amplifygen3 deploy".'
+    )
   }
 
   if (!trimmedUrl.match(/^https?:\/\//i)) {

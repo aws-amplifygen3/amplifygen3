@@ -23,6 +23,8 @@ import { FUTURE_EXP } from './helpers/mock-auth-server'
 import { jsonResponse } from './helpers/mock-auth-server'
 import { makeJwt } from './helpers/mock-auth-server'
 import { withSetSession } from './helpers/mock-auth-server'
+import { clearSessionStores } from './helpers/session-stores'
+import { cookieJar } from './helpers/session-stores'
 
 // jsdom follows no navigation and its `location.assign` cannot be spied on.
 vi.mock('../src/lib/navigate', () => ({ navigate: vi.fn() }))
@@ -82,8 +84,7 @@ function turnsAsync() {
 }
 
 beforeEach(() => {
-  localStorage.clear()
-  sessionStorage.clear()
+  clearSessionStores()
   window.history.replaceState(null, '', '/app?tab=1')
   vi.mocked(navigate).mockReset()
 })
@@ -103,7 +104,146 @@ describe('the header transport', () => {
     expect(signIn.credentials).toBe('omit')
     expect(getSession.path).toBe('/get-session')
     expect(getSession.headers.get('x-amplifygen3-session')).toBe('amplifygen3.session_token=t1.sig')
-    expect(JSON.parse(localStorage.getItem(JAR_KEY)!)).toHaveProperty(['amplifygen3.session_token', 'value'], 't1.sig')
+    // The default store is a first-party cookie the app's server reads, not localStorage.
+    expect(cookieJar(JAR_KEY)).toHaveProperty(['amplifygen3.session_token', 'value'], 't1.sig')
+    expect(localStorage.getItem(JAR_KEY)).toBeNull()
+  })
+
+  test("sessionStore: 'localStorage' keeps the jar out of the app's cookies", async () => {
+    const s = server({ '/sign-in/email': () => withSetSession({}, 'amplifygen3.session_token=t1'), ...sessionRoutes })
+    await makeClient(s.fetch, { sessionStore: 'localStorage' }).signInWithPassword({ email: 'a@example.com', password: 'pw' })
+    expect(JSON.parse(localStorage.getItem(JAR_KEY)!)).toHaveProperty(['amplifygen3.session_token', 'value'], 't1')
+    expect(cookieJar(JAR_KEY)).toBeNull()
+  })
+
+  test('a jar an earlier default left in localStorage moves into the cookie, and stays signed in', async () => {
+    localStorage.setItem(JAR_KEY, JSON.stringify({ 'amplifygen3.session_token': { value: 'before-upgrade' } }))
+    const s = server(sessionRoutes)
+    const { data } = await makeClient(s.fetch).getSession()
+    expect(data.session?.access_token).toBe(token)
+    expect(s.calls[0].headers.get('x-amplifygen3-session')).toBe('amplifygen3.session_token=before-upgrade')
+    expect(cookieJar(JAR_KEY)).toHaveProperty(['amplifygen3.session_token', 'value'], 'before-upgrade')
+    expect(localStorage.getItem(JAR_KEY)).toBeNull()
+  })
+
+  test("sessionStore: 'cookie' reads only the cookie: a jar in localStorage is neither read nor moved", async () => {
+    localStorage.setItem(JAR_KEY, JSON.stringify({ 'amplifygen3.session_token': { value: 'in-local-storage' } }))
+    const s = server(sessionRoutes)
+    await makeClient(s.fetch, { sessionStore: 'cookie' }).getSession()
+    expect(s.calls.every((c) => !c.headers.get('x-amplifygen3-session'))).toBe(true)
+    expect(cookieJar(JAR_KEY)).toBeNull()
+    expect(localStorage.getItem(JAR_KEY)).not.toBeNull()
+  })
+
+  test('a jar already in the cookie wins over a stale localStorage copy, which is removed', async () => {
+    const s = server({ '/sign-in/email': () => withSetSession({}, 'amplifygen3.session_token=current'), ...sessionRoutes })
+    await makeClient(s.fetch).signInWithPassword({ email: 'a@example.com', password: 'pw' })
+    localStorage.setItem(JAR_KEY, JSON.stringify({ 'amplifygen3.session_token': { value: 'stale' } }))
+    const second = server(sessionRoutes)
+    await makeClient(second.fetch).getSession()
+    expect(second.calls[0].headers.get('x-amplifygen3-session')).toBe('amplifygen3.session_token=current')
+    expect(localStorage.getItem(JAR_KEY)).toBeNull()
+  })
+
+  test('left unset on a page whose cookies are blocked, the jar goes to localStorage without a warning', async () => {
+    Object.defineProperty(document, 'cookie', { configurable: true, get: () => '', set: () => {} })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const s = server({ '/sign-in/email': () => withSetSession({}, 'amplifygen3.session_token=t1'), ...sessionRoutes })
+      await makeClient(s.fetch).signInWithPassword({ email: 'a@example.com', password: 'pw' })
+      expect(JSON.parse(localStorage.getItem(JAR_KEY)!)).toHaveProperty(['amplifygen3.session_token', 'value'], 't1')
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+      // The page's own cookie property again, from Document.prototype.
+      delete (document as unknown as Record<string, unknown>).cookie
+    }
+  })
+
+  describe('the default store caps the cookie at one', () => {
+    // Base64url of a jar holding this cookie is well past one cookie's CHUNK_LENGTH (3000).
+    const big = `cache=${'x'.repeat(4000)}`
+
+    test('a jar too large for one cookie goes to localStorage, with one warning, and still signs in', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        const s = server({
+          '/sign-in/email': () => withSetSession({}, 'amplifygen3.session_token=t1', big),
+          ...sessionRoutes,
+        })
+        const client = makeClient(s.fetch)
+        await client.signInWithPassword({ email: 'a@example.com', password: 'pw' })
+        await client.getSession()
+        expect(cookieJar(JAR_KEY)).toBeNull()
+        expect(document.cookie).not.toContain('.session.0')
+        expect(JSON.parse(localStorage.getItem(JAR_KEY)!)).toHaveProperty(['amplifygen3.session_token', 'value'], 't1')
+        expect(s.calls.at(-1)!.headers.get('x-amplifygen3-session')).toContain('amplifygen3.session_token=t1')
+        expect(warn).toHaveBeenCalledTimes(1)
+        expect(String(warn.mock.calls[0][0])).toMatch(/does not fit one cookie/)
+      } finally {
+        warn.mockRestore()
+      }
+    })
+
+    test('a jar that shrinks back to one cookie moves into it, and leaves localStorage', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const s = server({
+        '/sign-in/email': () => withSetSession({}, 'amplifygen3.session_token=t1', big),
+        '/get-session': () =>
+          withSetSession(
+            { session: { id: 's-1' }, user: { id: 'user-1', email: 'a@example.com' } },
+            'cache=; Max-Age=0'
+          ),
+        '/token': () => ({ token }),
+      })
+      const client = makeClient(s.fetch)
+      await client.signInWithPassword({ email: 'a@example.com', password: 'pw' })
+      await client.getSession()
+      expect(cookieJar(JAR_KEY)).toHaveProperty(['amplifygen3.session_token', 'value'], 't1')
+      expect(cookieJar(JAR_KEY)).not.toHaveProperty('cache')
+      expect(localStorage.getItem(JAR_KEY)).toBeNull()
+      vi.mocked(console.warn).mockRestore()
+    })
+
+    test('a jar cookie the browser drops without an error is kept in localStorage', async () => {
+      const native = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie')!
+      Object.defineProperty(document, 'cookie', {
+        configurable: true,
+        get: () => native.get!.call(document),
+        // Keeps the store's probe cookie, drops the jar's own, as a browser past its cookie limit does.
+        set: (v: string) => void (v.includes('.session=') || native.set!.call(document, v)),
+      })
+      try {
+        const s = server({ '/sign-in/email': () => withSetSession({}, 'amplifygen3.session_token=t1'), ...sessionRoutes })
+        await makeClient(s.fetch).signInWithPassword({ email: 'a@example.com', password: 'pw' })
+        expect(JSON.parse(localStorage.getItem(JAR_KEY)!)).toHaveProperty(['amplifygen3.session_token', 'value'], 't1')
+        const second = server(sessionRoutes)
+        expect((await makeClient(second.fetch).getSession()).data.session?.access_token).toBe(token)
+      } finally {
+        delete (document as unknown as Record<string, unknown>).cookie
+      }
+    })
+
+    test('an earlier default\'s localStorage jar too large for one cookie stays there, and stays signed in', async () => {
+      localStorage.setItem(
+        JAR_KEY,
+        JSON.stringify({ 'amplifygen3.session_token': { value: 'before-upgrade' }, cache: { value: 'x'.repeat(4000) } })
+      )
+      const s = server(sessionRoutes)
+      const { data } = await makeClient(s.fetch).getSession()
+      expect(data.session?.access_token).toBe(token)
+      expect(s.calls[0].headers.get('x-amplifygen3-session')).toContain('amplifygen3.session_token=before-upgrade')
+      expect(cookieJar(JAR_KEY)).toBeNull()
+      expect(localStorage.getItem(JAR_KEY)).not.toBeNull()
+    })
+
+    test("sessionStore: 'cookie' still splits a large jar into several cookies", async () => {
+      const s = server({ '/sign-in/email': () => withSetSession({}, 'amplifygen3.session_token=t1', big), ...sessionRoutes })
+      await makeClient(s.fetch, { sessionStore: 'cookie' }).signInWithPassword({ email: 'a@example.com', password: 'pw' })
+      expect(document.cookie).toContain('.session.0=')
+      expect(cookieJar(JAR_KEY)).toHaveProperty(['amplifygen3.session_token', 'value'], 't1')
+      expect(localStorage.getItem(JAR_KEY)).toBeNull()
+    })
   })
 
   test('a new client on the page (a reload) is still signed in from the stored jar', async () => {
@@ -165,6 +305,7 @@ describe('the header transport', () => {
     expect(s.calls[0].headers.has('x-amplifygen3-session')).toBe(false)
     expect(s.calls[0].credentials).not.toBe('omit')
     expect(localStorage.getItem(JAR_KEY)).toBeNull()
+    expect(cookieJar(JAR_KEY)).toBeNull()
   })
 
   test('sign-out empties the jar', async () => {
@@ -178,6 +319,7 @@ describe('the header transport', () => {
     expect(await client.signOut()).toEqual({ error: null })
     expect(s.calls.at(-1)!.headers.get('x-amplifygen3-session')).toBe('amplifygen3.session_token=t1; other=o')
     expect(localStorage.getItem(JAR_KEY)).toBeNull()
+    expect(cookieJar(JAR_KEY)).toBeNull()
   })
 })
 
@@ -607,7 +749,7 @@ describe('the path a hosted sign-in goes on to', () => {
   async function landWith(value: string | { raw: string }, overrides: Record<string, unknown> = {}, s = exchanged()) {
     let jarAtNavigate: string | null = null
     vi.mocked(navigate).mockImplementation(() => {
-      jarAtNavigate = localStorage.getItem(JAR_KEY)
+      jarAtNavigate = JSON.stringify(cookieJar(JAR_KEY))
     })
     const param = typeof value === 'string' ? b64(value) : value.raw
     window.history.replaceState(null, '', `/?amplifygen3_return=${encodeURIComponent(param)}&amplifygen3_code=c0de`)
@@ -627,7 +769,7 @@ describe('the path a hosted sign-in goes on to', () => {
     expect(window.location.search).toBe('')
     expect(went).toEqual(['http://localhost/app/dashboard?tab=2#top'])
     // A load before the exchange ends would burn the code with nothing kept.
-    expect(jarAtNavigate, 'the jar as the page left').not.toBeNull()
+    expect(jarAtNavigate, 'the jar as the page left').not.toBe('null')
     expect(JSON.parse(jarAtNavigate!)).toHaveProperty(['amplifygen3.session_token', 'value'], 't9')
   })
 
@@ -1176,5 +1318,6 @@ describe('the default mode', () => {
     expect(s.calls[0].headers.has('x-amplifygen3-session')).toBe(false)
     expect(s.calls[0].credentials).not.toBe('omit')
     expect(localStorage.getItem(JAR_KEY)).toBeNull()
+    expect(cookieJar(JAR_KEY)).toBeNull()
   })
 })

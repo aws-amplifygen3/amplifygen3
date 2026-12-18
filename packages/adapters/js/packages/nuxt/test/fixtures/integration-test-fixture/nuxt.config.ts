@@ -31,6 +31,9 @@ export default defineNuxtConfig({
     "/headers": { headers: { "x-fixture-header": "nuxt" } },
     // Named route-rule segments also apply to statically served pages.
     "/parameters/:id": { headers: { "x-parameter-rule": "applied" } },
+    // A header rule over the server handlers. A handler that sets the same
+    // header itself keeps its own value (server/api/named/[...slug].get.ts).
+    "/api/**": { headers: { "x-route-origin": "default-rule" } },
   },
   app: {
     baseURL: "/",

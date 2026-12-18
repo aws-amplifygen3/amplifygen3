@@ -32,14 +32,18 @@ const TRANSIENT_5XX_STATUS = new Set([502, 503, 504])
 const IDEMPOTENT_METHODS = new Set(['GET', 'HEAD'])
 
 /**
- * Whether a backend request answered `status` may be re-sent: the retry rule shared by
- * {@link sendSigned} and backend-client-js's plain-fetch (bearer / anon) path.
- *
- * A 429 is a throttle the backend never served, so any method may re-send it. A 502/503/504 may
- * have committed upstream before the gateway gave up, so only a GET/HEAD re-sends it, unless the
- * response carries `Retry-After`: the gateway sets that only on a request that provably did not
- * commit (a transiently unavailable database). Re-sending a
- * POST/PATCH/DELETE on any other 5xx could apply the write twice.
+ * The statuses on which `Retry-After` is the gateway's marker that the database refused the
+ * request, so nothing ran: a 503 (could not connect) and a 504 (timed out waiting for a pooled
+ * connection). The gateway never sets it on a 502.
+ */
+const NOT_COMMITTED_MARKER_STATUS = new Set([503, 504])
+
+/**
+ * Whether a backend response may be re-sent, shared by signed and plain-fetch requests.
+ * A 429 is a throttle the backend never served, so any method may re-send it. A 502/503/504
+ * may have committed upstream, so only GET/HEAD re-send it, unless it is a 503 or 504 carrying
+ * `Retry-After`: the gateway's marker for a request that did not commit. A header on a 502
+ * comes from another hop and cannot authorize a write retry.
  */
 export function isTransientRetryable(
   status: number,
@@ -48,7 +52,10 @@ export function isTransientRetryable(
 ): boolean {
   if (status === 429) return true
   if (!TRANSIENT_5XX_STATUS.has(status)) return false
-  return IDEMPOTENT_METHODS.has(method) || headers.get('retry-after') !== null
+  return (
+    IDEMPOTENT_METHODS.has(method) ||
+    (NOT_COMMITTED_MARKER_STATUS.has(status) && headers.get('retry-after') !== null)
+  )
 }
 
 /**
@@ -126,7 +133,9 @@ const sendFailures = new WeakSet<object>()
 /** Release a superseded response's body so undici does not keep its socket alive until GC. */
 function releaseBody(response: Response | undefined): void {
   try {
-    void response?.body?.cancel?.()
+    void response?.body?.cancel?.().catch(() => {
+      // An errored stream can reject cleanup; it must not replace the request outcome.
+    })
   } catch {
     // A mock/synthetic response may have no cancellable body; nothing to release.
   }
