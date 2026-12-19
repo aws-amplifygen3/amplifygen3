@@ -25,3 +25,14 @@ jobs:
       fixture-build-command: "build:amplify"
       fixture-install-flags: ""
       artifact-name: nodejs-amplify-output
+
+  cwd-relative:
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: nodejs
+      package-name: "@aws-amplifygen3/adapter-nodejs"
+      fixture-dir: packages/nodejs/test/fixtures/cwd-relative
+      output-test: nodejs-cwd-relative.mjs
+      fixture-build-command: "build:amplify"
+      fixture-install-flags: ""
+      artifact-name: nodejs-cwd-relative-amplify-output

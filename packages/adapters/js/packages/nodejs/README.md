@@ -334,6 +334,14 @@ and route target definitions.
   loads the customer entrypoint. It sets `NODE_ENV=production` only when
   `NODE_ENV` is absent; an existing value is preserved. Other environment
   variables pass through normally.
+- The server runs with the working directory set to `app/`, the packaged copy
+  of the project root, before the entrypoint loads. A path resolved against
+  `process.cwd()` therefore means what it means under `node <entrypoint>` run
+  from the project root: `path.resolve("public")` is `<project>/public` for an
+  entrypoint at `server.js` or at `dist/server.js`. For a workspace-root
+  project whose entrypoint is `apps/web/server.js`, the working directory is
+  the workspace root, not `apps/web`. A file must also be in the artifact to be
+  read; see "Dependency tracing" for which reads are packaged.
 - Application stdout and stderr remain process stdout and stderr. Launcher and
   lifecycle diagnostics use the `[nodejs]` prefix.
 - The server runs behind proxies that terminate HTTPS, the same as behind a
@@ -413,12 +421,29 @@ needed it. A directory the trace does need still fails loudly if it cannot be
 read, since its contents belong in the artifact.
 
 Data files read with `fs` ship on the same terms as modules: the trace records
-a read whose path it can evaluate statically — a literal, or a literal joined
-onto `__dirname` or `import.meta.url` — and nothing else. A path assembled from
-a variable (`path.join(root, name)`) is invisible to it, and because the file is
-not a module the omission is **not** reported: it simply is not in the artifact
-and the first request that reads it fails. Keep such paths literal, or pass
-`--no-trace`.
+a read whose path it can evaluate statically to an absolute path, and nothing
+else. In your own code these forms are packaged:
+
+- `path.join(__dirname, "data.txt")` or `new URL("./data.txt", import.meta.url)`
+- `path.resolve("data.txt")` or `path.join(process.cwd(), "data.txt")`, which
+  resolve against the project root (see "Runtime behavior")
+
+These are not:
+
+- a bare relative literal such as `fs.readFileSync("data.txt")`
+- `path.join(import.meta.dirname, "data.txt")`
+- a path assembled from a variable, such as `path.join(root, name)`
+- a directory or file that a dependency resolves against the working
+  directory: `express.static("public")`, Express's default `views` directory,
+  and the `.env` file `dotenv` loads
+
+Because such a file is not a module, the omission is **not** reported: it
+simply is not in the artifact and the first request that reads it fails.
+Serve public files with `--static-dir` (or `static_directory`) so the platform
+serves them, pass a packaged form such as `express.static(path.resolve("public"))`,
+or pass `--no-trace`. With `--no-trace` every project file is packaged,
+including a local `.env`, which `dotenv` then loads at runtime for any
+variable the platform does not set.
 
 What tracing cannot see is a module loaded through a path built at runtime (for
 example `require(process.env.PLUGIN)`). Such references are reported as warnings

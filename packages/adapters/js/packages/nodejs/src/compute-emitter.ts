@@ -628,6 +628,7 @@ export async function emitCompute(
           `./${path.posix.join(APP_DIRNAME, serverEntry)}`,
         ),
         __AMPLIFY_MODULE_SYSTEM__: JSON.stringify(moduleSystem),
+        __AMPLIFY_APP_DIR__: JSON.stringify(APP_DIRNAME),
       },
     });
   } catch (err) {
