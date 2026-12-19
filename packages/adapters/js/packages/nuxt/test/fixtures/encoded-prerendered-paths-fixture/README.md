@@ -38,6 +38,13 @@ pass all controls.
 
 The configured `/blog/100%-real` route intentionally causes a recoverable
 Nitro prerender error (`failOnError: false`). The adapter must not turn that
-into a fatal extraction error after the server has built. The build succeeds,
-and raw and percent-encoded requests still reach the SSR fallback. This does
-not claim that Nitro emits a prerendered file for the malformed URI.
+into a fatal extraction error after the server has built. The raw and
+percent-encoded spellings reach the SSR fallback in the local emulator only.
+This does not claim that Nitro emits a prerendered file for the malformed URI.
+
+On AWS, the CDN rejects the raw malformed escape with 400 before the app runs.
+The percent-encoded spelling can return 404: its alias rewrites to a malformed
+static key rather than reaching the SSR fallback. The local fallback assertions
+are not a guarantee of that behavior on AWS. Skipping aliases for undecodable
+configured routes is a separate follow-up; this fixture only requires the
+adapter to preserve build success.
