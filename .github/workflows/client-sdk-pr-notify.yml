@@ -1,0 +1,54 @@
+# Posts to Slack when a pull request touching the client SDK is opened,
+# reopened, marked ready for review, merged, or closed without merging. The
+# webhook URL lives in the SLACK_CLIENT_SDK_PR_WEBHOOK repository secret;
+# without it the job skips.
+#
+# pull_request_target runs in the base repository's context so fork PRs can
+# read the secret. It is safe here only because the job never checks out or
+# runs code from the pull request: keep it that way.
+name: client-sdk PR notify
+
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, closed]
+    paths:
+      - "packages/client-sdk/**"
+
+permissions: {}
+
+jobs:
+  notify:
+    # Drafts are announced when marked ready, so a draft closed without
+    # ever being ready is skipped too.
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Post to Slack
+        env:
+          # PR fields are passed through the environment, never interpolated
+          # into the script, so a crafted title cannot inject shell commands.
+          WEBHOOK: ${{ secrets.SLACK_CLIENT_SDK_PR_WEBHOOK }}
+          TITLE: ${{ github.event.pull_request.title }}
+          URL: ${{ github.event.pull_request.html_url }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          ACTION: ${{ github.event.action }}
+          MERGED: ${{ github.event.pull_request.merged }}
+        run: |
+          set -euo pipefail
+          if [ -z "${WEBHOOK}" ]; then
+            echo "::notice::SLACK_CLIENT_SDK_PR_WEBHOOK is not set; skipping."
+            exit 0
+          fi
+          # GitHub reports a merge as "closed" with merged set to true.
+          if [ "${ACTION}" = "closed" ] && [ "${MERGED}" = "true" ]; then
+            ACTION=merged
+          fi
+          jq -n \
+            --arg title "${TITLE}" \
+            --arg url "${URL}" \
+            --arg author "${AUTHOR}" \
+            --arg action "${ACTION}" \
+            '{title: $title, url: $url, author: $author, action: $action}' \
+            | curl -fsS --retry 3 -X POST -H "Content-Type: application/json" \
+                --data @- "${WEBHOOK}"
