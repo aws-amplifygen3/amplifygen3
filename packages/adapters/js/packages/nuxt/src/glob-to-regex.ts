@@ -26,6 +26,37 @@ export function literalPathToRegex(path: string): string {
   return "^" + regex + "$";
 }
 
+/** Encoded aliases only; the decoded path keeps its existing delivery route. */
+export function encodedPathToRegex(path: string): string | undefined {
+  let changed = false;
+  let pattern = "";
+  for (const char of path) {
+    const literal = literalPathToRegex(char).slice(1, -1);
+    if (char === "/") {
+      pattern += "/";
+      continue;
+    }
+    const encoded = encodeURIComponent(char).replace(
+      /[!'()*]/g,
+      (value) => `%${value.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+    if (encoded === char) {
+      pattern += literal;
+      continue;
+    }
+    changed = true;
+    const escaped = encoded.replace(
+      /[A-F]/g,
+      (digit) => `[${digit}${digit.toLowerCase()}]`,
+    );
+    // A literal percent is encoded once; it cannot decode into another filename.
+    pattern += char === "%" ? escaped : `(?:${literal}|${escaped})`;
+  }
+  return changed
+    ? `^(?!${literalPathToRegex(path).slice(1, -1)}/?$)${pattern}$`
+    : undefined;
+}
+
 /** Nitro patterns have named segments; concrete prerendered paths do not. */
 export function routePatternToRegex(pattern: string, baseURL = "/"): string {
   const hasParameters = pattern.split("/").some((part) => /^:\w+$/.test(part));
