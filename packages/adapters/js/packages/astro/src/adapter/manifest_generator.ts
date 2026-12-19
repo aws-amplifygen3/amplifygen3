@@ -517,6 +517,7 @@ export class ManifestGenerator {
         basePath,
         imageSettings,
         imageEndpointRoute,
+        hasMiddleware,
       );
       // `hasMiddleware` means the build produced a middleware compute, which only
       // happens in edge mode — so it is honoured even for a static build. An app that
@@ -582,6 +583,7 @@ export class ManifestGenerator {
     basePath: string = "",
     imageSettings?: ImageSettings,
     imageEndpointRoute: string = DEFAULT_IMAGE_ENDPOINT_ROUTE,
+    hasEdgeMiddleware: boolean = false,
   ): RouteConfiguration[] {
     // Category arrays — assembled separately, concatenated in order
     const staticAssetRoutes: RouteConfiguration[] = []; // 1. /_astro/*
@@ -776,10 +778,12 @@ export class ManifestGenerator {
                 basePath,
               );
               if (slashRedirect) {
-                // Astro 5.0/5.1 cannot normalize in App: keep their existing
-                // hosting redirect, including its query-dropping behavior.
+                // Keep hosting redirects with pre-routing edge middleware,
+                // and on versions without App normalization. Their existing
+                // query-dropping behavior is unchanged.
                 ssrRoutes.push(
-                  supportsTrailingSlashRedirect(buildOutput.astroVersion)
+                  !hasEdgeMiddleware &&
+                    supportsTrailingSlashRedirect(buildOutput.astroVersion)
                     ? {
                         source: slashRedirect.source,
                         target: {

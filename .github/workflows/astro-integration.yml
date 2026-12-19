@@ -98,6 +98,27 @@ jobs:
               base: "/docs",
             }
           - { label: astro7-ignore, astro: "7.4.14", slash: ignore, base: "/" }
+          - {
+              label: astro5-edge-always,
+              astro: "5.18.2",
+              slash: always,
+              base: "/",
+              middleware: edge,
+            }
+          - {
+              label: astro6-edge-never,
+              astro: "6.4.8",
+              slash: never,
+              base: "/",
+              middleware: edge,
+            }
+          - {
+              label: astro7-edge-base-never,
+              astro: "7.4.14",
+              slash: never,
+              base: "/docs",
+              middleware: edge,
+            }
     uses: ./.github/workflows/_adapter-integration.yml
     with:
       adapter: astro
@@ -106,5 +127,5 @@ jobs:
       output-test: astro-ssr-slash-query.mjs
       fixture-build-command: "build"
       fixture-install-flags: "astro@${{ matrix.astro }}"
-      fixture-env: '{"TEST_SLASH":"${{ matrix.slash }}","TEST_BASE":"${{ matrix.base }}","TEST_LEGACY_REDIRECT":"${{ matrix.legacy }}","TEST_EARLY_ASTRO":"${{ matrix.early }}"}'
+      fixture-env: '{"TEST_SLASH":"${{ matrix.slash }}","TEST_BASE":"${{ matrix.base }}","TEST_LEGACY_REDIRECT":"${{ matrix.legacy }}","TEST_EARLY_ASTRO":"${{ matrix.early }}","TEST_MIDDLEWARE_MODE":"${{ matrix.middleware }}"}'
       artifact-name: astro-ssr-slash-query-${{ matrix.label }}

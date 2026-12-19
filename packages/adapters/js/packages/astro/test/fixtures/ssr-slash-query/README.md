@@ -21,3 +21,11 @@ use a JSON content type to avoid the early framework's form CSRF check.
 These are local emulator checks. Static slash redirects and the AWS path
 normalization limitation are outside this SSR fix; this fixture does not
 claim AWS verification or fix bare based-index routing.
+
+Set `TEST_MIDDLEWARE_MODE=edge` at both build and check time to exercise the
+hosting 308 retained for edge middleware, including its existing query loss.
+The default is `classic`. The checker inspects `x-query-middleware-path` and
+`x-query-render-path`: classic redirects before user middleware, while edge
+middleware still observes the alternate spelling before the hosting redirect.
+Following that redirect reaches middleware and rendering at the canonical path.
+The `ignore` policy keeps both spellings as compute routes in either mode.

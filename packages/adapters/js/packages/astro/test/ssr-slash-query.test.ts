@@ -10,6 +10,7 @@ function generate(
   base: string,
   compiled: boolean,
   version = "7.4.14",
+  hasMiddleware = false,
 ) {
   const output: AstroBuildOutput = {
     buildMode: "hybrid",
@@ -57,7 +58,7 @@ function generate(
     [{ source: "/legacy", destination: "/new", statusCode: 302 }],
     [],
     mode,
-    false,
+    hasMiddleware,
     base,
   );
 }
@@ -152,6 +153,43 @@ describe("SSR slash normalization compatibility", () => {
             new RegExp(route.source).test(alternate),
           )?.target.kind,
         ).toBe("compute");
+      }
+    },
+  );
+});
+
+describe("edge middleware slash routing", () => {
+  it.each(cases)(
+    "keeps hosting redirects: $mode / $base / compiled=$compiled",
+    ({ mode, base, compiled }) => {
+      for (const version of ["5.2.0", "5.18.2", "6.4.8", "7.4.14"]) {
+        const manifest = generate(mode, base, compiled, version, true);
+        expect(manifest.middleware?.preCache?.computeName).toBe("middleware");
+        expect(manifest.compute.middleware).toBeDefined();
+        const first = (path: string) =>
+          manifest.routes.find((route) => new RegExp(route.source).test(path));
+        for (const spelling of ["/search", "/search/"]) {
+          const alternate =
+            (mode === "always" && !spelling.endsWith("/")) ||
+            (mode === "never" && spelling.endsWith("/"));
+          if (alternate)
+            expect(first(base + spelling)?.target).toEqual({
+              kind: "redirect",
+              statusCode: 308,
+              targetUri: base + (mode === "always" ? "/search/" : "/search"),
+            });
+          else
+            expect(first(base + spelling)?.target).toEqual({
+              kind: "compute",
+              computeName: "default",
+            });
+        }
+        expect(first(base + "/api.json")?.target.kind).toBe("compute");
+        expect(first(base + "/legacy")?.target).toEqual({
+          kind: "redirect",
+          statusCode: 302,
+          targetUri: "/new",
+        });
       }
     },
   );

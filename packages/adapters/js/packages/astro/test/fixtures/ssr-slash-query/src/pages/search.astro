@@ -1,4 +1,8 @@
 ---
+Astro.response.headers.set(
+  "x-query-render-path",
+  encodeURIComponent(Astro.url.pathname),
+);
 const query = Astro.url.search;
 const method = Astro.request.method;
 const body = method === "POST" ? await Astro.request.text() : "";

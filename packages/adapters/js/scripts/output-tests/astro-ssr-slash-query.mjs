@@ -114,11 +114,12 @@ export async function observe(origin, manifest, mode, base) {
   return rows;
 }
 
-export function verify(rows, mode, legacy = false) {
+export function verify(rows, mode, legacy = false, middlewareMode = "classic") {
   for (const row of rows) {
     test(`${row.method || "GET"} ${row.requested} (${row.kind})`, () => {
       if (row.kind === "ssr") {
-        const hostingRedirect = legacy && row.needsRedirect;
+        const edge = middlewareMode === "edge";
+        const hostingRedirect = (legacy || edge) && row.needsRedirect;
         const finalQuery = hostingRedirect ? "" : row.query;
         assertEqual(
           row.firstRoute?.target.kind,
@@ -140,6 +141,29 @@ export function verify(rows, mode, legacy = false) {
             row.expected + finalQuery,
             "Location matches runtime capability",
           );
+        const requestedPath = row.requested.split("?")[0];
+        assertEqual(
+          row.headers["x-query-middleware-path"],
+          row.needsRedirect && !edge
+            ? undefined
+            : encodeURIComponent(requestedPath),
+          "edge middleware precedes routing; classic follows normalization",
+        );
+        assertEqual(
+          row.headers["x-query-render-path"],
+          row.needsRedirect ? undefined : encodeURIComponent(requestedPath),
+          "alternate spelling does not render before the redirect",
+        );
+        assertEqual(
+          row.followedHeaders["x-query-middleware-path"],
+          encodeURIComponent(row.expected),
+          "followed middleware path",
+        );
+        assertEqual(
+          row.followedHeaders["x-query-render-path"],
+          encodeURIComponent(row.expected),
+          "followed render path",
+        );
         assertEqual(row.followedStatus, 200, "followed status");
         assertEqual(row.followedUrl, row.expected + finalQuery, "final URL");
         assertEqual(
@@ -196,7 +220,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       process.env.TEST_BASE || "/",
     );
     console.log(JSON.stringify(rows, null, 2));
-    verify(rows, mode, process.env.TEST_LEGACY_REDIRECT === "true");
+    verify(
+      rows,
+      mode,
+      process.env.TEST_LEGACY_REDIRECT === "true",
+      process.env.TEST_MIDDLEWARE_MODE || "classic",
+    );
   });
   finish("Astro SSR slash query");
 }
