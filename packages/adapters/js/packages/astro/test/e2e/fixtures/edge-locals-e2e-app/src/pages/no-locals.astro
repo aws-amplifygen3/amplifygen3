@@ -1,0 +1,5 @@
+---
+export const prerender = false;
+const transport = Astro.request.headers.get("amplify-astro-locals") ? "LEAKED" : "clean";
+---
+<html><body>locals=[{JSON.stringify(Astro.locals)}] transport=[{transport}]</body></html>

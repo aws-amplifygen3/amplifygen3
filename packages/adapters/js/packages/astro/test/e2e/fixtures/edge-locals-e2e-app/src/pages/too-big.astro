@@ -1,0 +1,5 @@
+---
+export const prerender = false;
+const { stamp } = Astro.locals;
+---
+<html><body>too-big stamp=[{stamp ? stamp.length : "NO-LOCALS"}]</body></html>

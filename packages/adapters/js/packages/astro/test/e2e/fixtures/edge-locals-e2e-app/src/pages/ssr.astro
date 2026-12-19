@@ -1,0 +1,7 @@
+---
+export const prerender = false;
+const { user, stamp } = Astro.locals;
+// The signed transport header must not survive into application code.
+const transport = Astro.request.headers.get("amplify-astro-locals") ? "LEAKED" : "clean";
+---
+<html><body>user=[{user ? `${user.name}:${user.role}` : "NO-LOCALS"}] stamp=[{stamp ?? "-"}] transport=[{transport}]</body></html>
