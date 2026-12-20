@@ -113,6 +113,52 @@ describe("amplify image provider", () => {
       expect(params.get("w")).toBe("1280");
     });
 
+    it.each([
+      [400, 300, 640, 480],
+      [700, 350, 768, 384],
+      [5000, 2500, 1536, 768],
+      [700, 333, 768, 365],
+      [5000, 1, 1536, 1],
+      ["400", "300", 640, 480],
+    ])(
+      "preserves the resize box when snapping %s x %s to %s x %s",
+      (width, height, expectedWidth, expectedHeight) => {
+        const { params } = parse(
+          getImage("/a.png", { modifiers: { width, height } }).url,
+        );
+        expect(params.get("w")).toBe(String(expectedWidth));
+        expect(params.get("h")).toBe(String(expectedHeight));
+      },
+    );
+
+    it("scales height using custom screen widths", () => {
+      const { params } = parse(
+        getImage(
+          "/a.png",
+          { modifiers: { width: 200, height: 300 } },
+          { options: { screens: { sm: 320, lg: 640 } } },
+        ).url,
+      );
+      expect(params.get("w")).toBe("320");
+      expect(params.get("h")).toBe("480");
+    });
+
+    it("keeps height unchanged when the width already matches", () => {
+      const { params } = parse(
+        getImage("/a.png", { modifiers: { width: 640, height: 480 } }).url,
+      );
+      expect(params.get("w")).toBe("640");
+      expect(params.get("h")).toBe("480");
+    });
+
+    it("retains the existing height-only behavior", () => {
+      const { params } = parse(
+        getImage("/a.png", { modifiers: { height: 300 } }).url,
+      );
+      expect(params.get("w")).toBe("1536");
+      expect(params.get("h")).toBe("300");
+    });
+
     it("uses the default size allowlist when no screens are configured", () => {
       const { params } = parse(
         getImage("/a.png", { modifiers: { width: 800 } }).url,

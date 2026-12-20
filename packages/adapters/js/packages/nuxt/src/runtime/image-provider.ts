@@ -62,7 +62,8 @@ export const getImage: ProviderGetImage = (src, params = {}, ctx = {}) => {
     return { url: src };
   }
 
-  const width = snapWidth(Number(modifiers.width) || 0, ctx.options?.screens);
+  const requestedWidth = Number(modifiers.width) || 0;
+  const width = snapWidth(requestedWidth, ctx.options?.screens);
 
   const query = new URLSearchParams();
   query.set("url", src);
@@ -75,7 +76,12 @@ export const getImage: ProviderGetImage = (src, params = {}, ctx = {}) => {
 
   const height = Number(modifiers.height) || 0;
   if (height) {
-    query.set("h", String(height));
+    // Keep the requested resize box when rounding onto the width allowlist.
+    const outputHeight =
+      requestedWidth > 0 && height > 0 && width !== requestedWidth
+        ? Math.max(1, Math.round((height * width) / requestedWidth))
+        : height;
+    query.set("h", String(outputHeight));
   }
 
   if (isPresent(modifiers.quality)) {

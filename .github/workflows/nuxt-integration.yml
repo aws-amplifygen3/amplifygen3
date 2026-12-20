@@ -125,3 +125,18 @@ jobs:
       fixture-install-flags: "--legacy-peer-deps nuxt@${{ matrix.nuxt }}"
       fixture-env: '{"TEST_BASE":"${{ matrix.base }}","TEST_BUILD_COMMAND":"${{ matrix.command }}"}'
       artifact-name: nuxt-based-client-assets-${{ matrix.label }}
+
+  image-dimensions:
+    strategy:
+      fail-fast: false
+      matrix:
+        nuxt: ["3.21.11", "4.7.1"]
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: nuxt
+      package-name: "@aws-amplifygen3/adapter-nuxt"
+      fixture-dir: packages/nuxt/test/fixtures/image-dimensions-fixture
+      output-test: nuxt-image-dimensions.mjs
+      fixture-build-command: build
+      fixture-install-flags: "--legacy-peer-deps nuxt@${{ matrix.nuxt }}"
+      artifact-name: nuxt-image-dimensions-${{ matrix.nuxt }}
