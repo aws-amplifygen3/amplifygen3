@@ -74,6 +74,12 @@ aborts the endpoint's `request.signal` and cancels its response stream. Use
 those notifications to release timers, subscriptions and upstream work.
 Normal response completion does not abort the request.
 
+The adapter pauses reads from the response body while its outgoing connection
+is backpressured, resuming when the connection can accept more data. Produce
+chunks in the stream's `pull()` callback to follow that pace; an application
+that enqueues data independently must still manage its own queue. Disconnecting
+also interrupts a pending wait for the connection to drain.
+
 ## Package contents
 
 The published package is compiled JavaScript with type declarations. The
