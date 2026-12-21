@@ -1,5 +1,14 @@
 # @aws-amplifygen3/adapter-nextjs
 
+## 1.1.1
+
+### Patch Changes
+
+- Enforce the total server readiness deadline, cancel probes on failure and pending retry timers, and reject responses arriving after the startup timeout. Let successful probe responses drain without aborting their bodies. Rebuild adapters that vendor the shared runtime to ship the fix.
+- Answer requests for a prerendered page's generated file name (such as `/about.html`) from the server, as Next.js does.
+
+  On Next.js 16.2 and later, write a literal `/index` page to its own file so it no longer replaces the root page.
+
 ## 1.1.0
 
 ### Minor Changes

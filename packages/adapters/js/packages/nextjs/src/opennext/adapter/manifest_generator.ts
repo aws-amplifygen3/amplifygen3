@@ -25,6 +25,7 @@ import {
   buildComputeRoute,
   validateCacheControl,
   generateMiddlewareSection,
+  prerenderArtifactDenyRoutes,
 } from "./route_transformer.js";
 import logger from "@opennextjs/aws/logger.js";
 import {
@@ -204,6 +205,14 @@ export function generateHostingManifest(
       target: { kind: "compute", computeName },
     });
   }
+
+  routes.push(
+    ...prerenderArtifactDenyRoutes(
+      prerenderedPages.map((page) => page.destPath),
+      basePath,
+      computeName,
+    ),
+  );
 
   const appPathManifest: Record<string, string> = fs.existsSync(
     appPathManifestPath,

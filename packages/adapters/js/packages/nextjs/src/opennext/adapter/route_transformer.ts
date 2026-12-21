@@ -810,3 +810,46 @@ export function toRegex(routePath: string): string {
     replaceAnyCharClass(pathToRegexp(converted).regexp.source),
   );
 }
+
+const ARTIFACT_ROUTE_CHUNK_SIZE = 200;
+const ARTIFACT_ROUTE_MAX_PATTERN_CHARS = 4000;
+
+/**
+ * A prerendered page is a file whose name differs from its URL (`/secret` is
+ * `secret.html`). The static catch-all would serve that file at its own URL,
+ * where a middleware matcher written for `/secret` does not match. Next has no
+ * such URL, so send each one to the compute, which answers as Next does.
+ */
+export function prerenderArtifactDenyRoutes(
+  destFilenames: Iterable<string>,
+  basePath: string,
+  computeName: string,
+): RouteConfiguration[] {
+  const routes: RouteConfiguration[] = [];
+  let chunk: string[] = [];
+  let chunkChars = 0;
+  const flush = () => {
+    if (chunk.length === 0) {
+      return;
+    }
+    routes.push({
+      source: prependBasePath(basePath, `^/(?:${chunk.join("|")})/?$`),
+      target: { kind: "compute", computeName },
+    });
+    chunk = [];
+    chunkChars = 0;
+  };
+  for (const filename of Array.from(new Set(destFilenames)).sort()) {
+    const escaped = filename.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (
+      chunk.length >= ARTIFACT_ROUTE_CHUNK_SIZE ||
+      chunkChars + escaped.length + 1 > ARTIFACT_ROUTE_MAX_PATTERN_CHARS
+    ) {
+      flush();
+    }
+    chunk.push(escaped);
+    chunkChars += escaped.length + 1;
+  }
+  flush();
+  return routes;
+}
