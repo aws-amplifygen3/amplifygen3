@@ -1,6 +1,6 @@
 {
   "name": "@aws-amplifygen3/nodejs-server-runtime",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Shared Node.js server runtime for Amplify hosting compute: startup, readiness, and graceful shutdown",
   "keywords": [
     "aws",
