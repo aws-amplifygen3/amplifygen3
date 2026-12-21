@@ -1,5 +1,11 @@
 # @aws-amplifygen3/nodejs-server-runtime
 
+## 1.0.1
+
+### Patch Changes
+
+- Enforce the total server readiness deadline, cancel probes on failure and pending retry timers, and reject responses arriving after the startup timeout. Let successful probe responses drain without aborting their bodies. Rebuild adapters that vendor the shared runtime to ship the fix.
+
 ## 1.0.0
 
 ### Major Changes
