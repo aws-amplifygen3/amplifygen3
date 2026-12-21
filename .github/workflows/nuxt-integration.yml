@@ -27,6 +27,21 @@ jobs:
       fixture-install-flags: "--legacy-peer-deps"
       artifact-name: nuxt-amplify-output
 
+  image-screens:
+    strategy:
+      fail-fast: false
+      matrix:
+        nuxt: ["3.21.11", "4.7.1"]
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: nuxt
+      package-name: "@aws-amplifygen3/adapter-nuxt"
+      fixture-dir: packages/nuxt/test/fixtures/image-screens-fixture
+      output-test: nuxt-image-screens.mjs
+      fixture-build-command: "build"
+      fixture-install-flags: "--legacy-peer-deps nuxt@${{ matrix.nuxt }}"
+      artifact-name: nuxt-image-screens-${{ matrix.nuxt }}
+
   header-inheritance:
     uses: ./.github/workflows/_adapter-integration.yml
     with:

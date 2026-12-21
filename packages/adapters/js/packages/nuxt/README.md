@@ -53,6 +53,11 @@ not honored.
 
 ## Image optimization
 
+Custom `image.screens` extend Nuxt Image's default screens. The hosting manifest
+includes the resolved screen widths as well as the adapter's existing allowed
+widths, so generated density variants (including 2x) remain valid. The provider's
+width selection is unchanged.
+
 The package also ships a Nuxt module that points `@nuxt/image` at Amplify's
 image optimizer for the built-in providers. Add it if your app uses
 `@nuxt/image`:

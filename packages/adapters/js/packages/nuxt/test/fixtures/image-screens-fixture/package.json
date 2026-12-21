@@ -1,0 +1,15 @@
+{
+  "name": "@aws-amplifygen3/nuxt-image-screens-fixture",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "nuxt build"
+  },
+  "dependencies": {
+    "nuxt": "3.21.11",
+    "@nuxt/image": "2.2.1"
+  },
+  "devDependencies": {
+    "@aws-amplifygen3/adapter-nuxt": "latest"
+  }
+}
