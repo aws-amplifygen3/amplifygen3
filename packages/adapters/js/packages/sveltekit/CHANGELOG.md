@@ -1,5 +1,18 @@
 # @aws-amplifygen3/adapter-sveltekit
 
+## 1.0.1
+
+### Patch Changes
+
+- Enforce the total server readiness deadline, cancel probes on failure and pending retry timers, and reject responses arriving after the startup timeout. Let successful probe responses drain without aborting their bodies. Rebuild adapters that vendor the shared runtime to ship the fix.
+- Match prerendered URL paths literally in decoded and encoded form instead of treating concrete paths as dynamic route patterns.
+- Serve static assets and prerendered output under the configured SvelteKit paths.base.
+
+  Reject a base that resolves outside the static output directory before calling the client or prerendered writers.
+
+- Cancel response streams and abort request signals when the client disconnects.
+- Serve generated client assets from the configured SvelteKit appDir instead of always routing the default _app directory.
+
 ## 1.0.0
 
 ### Major Changes

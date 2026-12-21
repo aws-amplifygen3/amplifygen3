@@ -796,6 +796,225 @@ describe("generateHostingManifest", () => {
     expect(postRoute.fallback).toBeUndefined();
   });
 
+  describe("prerender artifact routes", () => {
+    function staticPrerender(pathname: string, contentType?: string) {
+      return {
+        type: "PRERENDER" as const,
+        id: `prerender-${pathname}`,
+        pathname,
+        parentOutputId: "app-page",
+        groupId: 1,
+        config: { renderingMode: "STATIC" as const },
+        fallback: {
+          filePath: `/project/.next/server/app${pathname}.html`,
+          initialRevalidate: false as const,
+          postponedState: undefined,
+          ...(contentType !== undefined
+            ? { initialHeaders: { "content-type": contentType } }
+            : {}),
+        },
+      };
+    }
+
+    function artifactRoutes(
+      prerenders: ReturnType<typeof staticPrerender>[],
+      config: Partial<BuildContext["config"]> = {},
+    ) {
+      const base = createMinimalBuildContext();
+      const manifest = generateHostingManifest({
+        ...base,
+        config: { ...base.config, ...config },
+        outputs: { ...base.outputs, prerenders },
+      });
+      return manifest.routes.filter(
+        (r) =>
+          r.target.kind === "compute" &&
+          r.methods === undefined &&
+          r.source.startsWith("^") &&
+          r.source.includes("(?:") &&
+          r.source.endsWith(")/?$"),
+      );
+    }
+
+    it("sends the page file's own URL to the compute", () => {
+      const routes = artifactRoutes([staticPrerender("/about", "text/html")]);
+
+      expect(routes.map((r) => r.source)).toEqual(["^/(?:about\\.html)/?$"]);
+      expect(routes[0].target).toEqual({
+        kind: "compute",
+        computeName: "default",
+      });
+    });
+
+    it("sends the RSC payload file's own URL to the compute", () => {
+      const routes = artifactRoutes([
+        staticPrerender("/about", "text/html"),
+        staticPrerender("/about.rsc", "text/x-component"),
+      ]);
+
+      expect(routes.map((r) => r.source)).toEqual([
+        "^/(?:about\\.html|about\\.rsc\\.html)/?$",
+      ]);
+    });
+
+    it("keeps the artifact URL under basePath", () => {
+      const routes = artifactRoutes(
+        [staticPrerender("/docs/about", "text/html")],
+        {
+          basePath: "/docs",
+        },
+      );
+
+      expect(routes.map((r) => r.source)).toEqual([
+        "^/docs/(?:about\\.html)/?$",
+      ]);
+    });
+
+    it("leaves a file that is served at its own URL alone", () => {
+      const routes = artifactRoutes([
+        staticPrerender("/robots.txt", "text/plain"),
+      ]);
+
+      expect(routes).toEqual([]);
+    });
+
+    it("keeps the root page and an index page in separate files", () => {
+      const routes = artifactRoutes([
+        staticPrerender("/", "text/html"),
+        staticPrerender("/index", "text/html"),
+      ]);
+
+      expect(routes.map((r) => r.source)).toEqual([
+        "^/(?:index\\.html|index/index\\.html)/?$",
+      ]);
+    });
+
+    it("points the root page and an index page at separate files", () => {
+      const base = createMinimalBuildContext();
+      const manifest = generateHostingManifest({
+        ...base,
+        outputs: {
+          ...base.outputs,
+          prerenders: [
+            staticPrerender("/", "text/html"),
+            staticPrerender("/index", "text/html"),
+          ],
+        },
+      });
+      const targets = manifest.routes
+        .filter((r) => r.target.kind === "rewrite")
+        .map((r) => (r.target as { targetUri: string }).targetUri);
+
+      expect(targets).toEqual(["/index.html", "/index/index.html"]);
+    });
+
+    it("sends a segment payload that has a written file to the compute", () => {
+      const segment = staticPrerender(
+        "/about.segments/_tree.segment.rsc",
+        "text/x-component",
+      );
+
+      const routes = artifactRoutes([segment]);
+
+      expect(routes.map((r) => r.source)).toEqual([
+        "^/(?:about\\.segments/_tree\\.segment\\.rsc\\.html)/?$",
+      ]);
+    });
+
+    it("ignores prerenders that are not fully static", () => {
+      const partial = {
+        ...staticPrerender("/about", "text/html"),
+        config: { renderingMode: "PARTIALLY_STATIC" as const },
+      };
+
+      expect(artifactRoutes([partial])).toEqual([]);
+    });
+
+    it("skips a prerender that has no written file", () => {
+      const withoutFile = {
+        ...staticPrerender(
+          "/about.segments/_tree.segment.rsc",
+          "text/x-component",
+        ),
+        fallback: {
+          initialRevalidate: false as const,
+          postponedState: undefined,
+          initialHeaders: { "content-type": "text/x-component" },
+        },
+      };
+
+      expect(artifactRoutes([withoutFile])).toEqual([]);
+    });
+
+    it("splits a large set of artifacts across several routes", () => {
+      const prerenders = Array.from({ length: 450 }, (_, i) =>
+        staticPrerender(`/page-${i}`, "text/html"),
+      );
+
+      expect(artifactRoutes(prerenders)).toHaveLength(3);
+    });
+
+    it("gives every prerender rewrite that targets a file a compute fallback", () => {
+      const base = createMinimalBuildContext();
+      const manifest = generateHostingManifest({
+        ...base,
+        outputs: {
+          ...base.outputs,
+          prerenders: [
+            staticPrerender("/", "text/html"),
+            staticPrerender("/about", "text/html"),
+          ],
+        },
+      });
+      const rewrites = manifest.routes.filter(
+        (r) => r.target.kind === "rewrite",
+      );
+
+      expect(
+        rewrites.map((r) => (r.target as { targetUri: string }).targetUri),
+      ).toEqual(["/index.html", "/about.html"]);
+      for (const rewrite of rewrites) {
+        expect(rewrite.fallback).toEqual({
+          kind: "compute",
+          computeName: "default",
+        });
+      }
+    });
+
+    it("keeps every route's pattern well under the router's regex size limit", () => {
+      const prerenders = Array.from({ length: 120 }, (_, i) =>
+        staticPrerender(`/${"long-segment-".repeat(8)}${i}`, "text/html"),
+      );
+
+      const routes = artifactRoutes(prerenders);
+
+      expect(routes.length).toBeGreaterThan(1);
+      for (const route of routes) {
+        expect(route.source.length).toBeLessThan(4100);
+      }
+    });
+
+    it("places the routes ahead of the static catch-all", () => {
+      const base = createMinimalBuildContext();
+      const manifest = generateHostingManifest({
+        ...base,
+        outputs: {
+          ...base.outputs,
+          prerenders: [staticPrerender("/about", "text/html")],
+        },
+      });
+      const denyIndex = manifest.routes.findIndex((r) =>
+        r.source.includes("about\\.html"),
+      );
+      const catchAllIndex = manifest.routes.findIndex(
+        (r) => r.source === "^/.*$",
+      );
+
+      expect(denyIndex).toBeGreaterThanOrEqual(0);
+      expect(denyIndex).toBeLessThan(catchAllIndex);
+    });
+  });
+
   it("skips partially static prerenders", () => {
     const ctx = createMinimalBuildContext({
       outputs: {
@@ -1688,6 +1907,7 @@ describe("generateHostingManifest — public/ filesystem routing", () => {
 describe("prerenderDestFilename", () => {
   it("names pages .html and keeps an existing matching extension", () => {
     expect(prerenderDestFilename("/", undefined)).toBe("index.html");
+    expect(prerenderDestFilename("/index", undefined)).toBe("index/index.html");
     expect(prerenderDestFilename("/about", "text/html; charset=utf-8")).toBe(
       "about.html",
     );
