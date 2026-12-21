@@ -94,6 +94,7 @@ export function prerenderDestFilename(
   if (!exts) return null;
   if (routePath === "/") return `index.${exts[0]}`;
   const rel = routePath.slice(1);
+  if (rel === "index") return `index/index.${exts[0]}`;
   return exts.some((ext) => rel.endsWith(`.${ext}`))
     ? rel
     : `${rel}.${exts[0]}`;
@@ -228,6 +229,8 @@ export function generateHostingManifest(ctx: BuildContext): HostingManifest {
       target: { kind: "compute", computeName },
     });
   }
+
+  routes.push(...prerenderArtifactDenyRoutes(ctx, basePath, computeName));
 
   // 5b. public/ files. Next serves public/ in the filesystem phase, so a public
   // file must win over dynamic routes, afterFiles rewrites, and fallback rewrites
@@ -549,6 +552,72 @@ function statOrNull(target: string): fs.Stats | null {
   } catch {
     return null;
   }
+}
+
+const ARTIFACT_ROUTE_CHUNK_SIZE = 200;
+const ARTIFACT_ROUTE_MAX_PATTERN_CHARS = 4000;
+
+/**
+ * Prerendered pages are materialized as files whose names differ from their
+ * URLs (`/secret` is `secret.html`, its RSC payload `secret.rsc.html`). The
+ * catch-all static rule would serve those files at their own URLs, and a
+ * middleware matcher written for `/secret` does not match `/secret.html`. Next
+ * has no such URL, so send each one to the compute, which answers as Next does.
+ */
+function prerenderArtifactDenyRoutes(
+  ctx: BuildContext,
+  basePath: string,
+  computeName: string,
+): RouteConfiguration[] {
+  const artifactPaths = new Set<string>();
+  for (const prerender of ctx.outputs.prerenders) {
+    if (!isFullyStaticPrerender(prerender, ctx.distDir)) {
+      continue;
+    }
+    if (!prerender.fallback?.filePath) {
+      continue;
+    }
+    const routePath = stripBasePath(prerender.pathname, basePath);
+    if (routePath.startsWith("/_")) {
+      continue;
+    }
+    const destFilename = prerenderDestFilename(
+      routePath,
+      prerender.fallback?.initialHeaders?.["content-type"],
+    );
+    if (destFilename === null || destFilename === routePath.slice(1)) {
+      continue;
+    }
+    artifactPaths.add(destFilename);
+  }
+
+  const routes: RouteConfiguration[] = [];
+  let chunk: string[] = [];
+  let chunkChars = 0;
+  const flush = () => {
+    if (chunk.length === 0) {
+      return;
+    }
+    routes.push({
+      source: prependBasePath(basePath, `^/(?:${chunk.join("|")})/?$`),
+      target: { kind: "compute", computeName },
+    });
+    chunk = [];
+    chunkChars = 0;
+  };
+  for (const filename of Array.from(artifactPaths).sort()) {
+    const escaped = escapeRegExp(filename);
+    if (
+      chunk.length >= ARTIFACT_ROUTE_CHUNK_SIZE ||
+      chunkChars + escaped.length + 1 > ARTIFACT_ROUTE_MAX_PATTERN_CHARS
+    ) {
+      flush();
+    }
+    chunk.push(escaped);
+    chunkChars += escaped.length + 1;
+  }
+  flush();
+  return routes;
 }
 
 function escapeRegExp(literal: string): string {
