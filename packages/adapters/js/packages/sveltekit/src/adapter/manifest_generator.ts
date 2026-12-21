@@ -77,8 +77,8 @@ export class ManifestGenerator {
     // answered with a redirect (a gated /account whose `handle` hook sent it to
     // /login); SvelteKit writes a <meta refresh> stub for it. Emitting that as a
     // public static route would serve the stub from the edge cache and the
-    // compute — the gate — would never run, so redirects fall through to the
-    // catch-all.
+    // compute — the gate — would never run. Only redirects from fully
+    // prerendered routes become hosting redirects; the rest use the catch-all.
     //
     // A page's URL (`/about`) is not its file (`about.html`, or
     // `faq/index.html`), so a page is a rewrite to the file SvelteKit wrote. An
@@ -96,7 +96,31 @@ export class ManifestGenerator {
     };
     const prerenderedPaths = new Set(builder.prerendered.paths);
     for (const pagePath of prerenderedPaths) {
-      if (builder.prerendered.redirects.has(pagePath)) continue;
+      const redirect = builder.prerendered.redirects.get(pagePath);
+      if (redirect) {
+        // Only fully prerendered routes are absent from the SSR manifest. A
+        // redirect observed from an auto/dynamic auth hook must still run it.
+        const pathname = pagePath.slice(base.length) || "/";
+        const route = builder.routes?.find((r) => r.pattern.test(pathname));
+        // Builder exposes patterns, not parameter matcher functions. Do not
+        // guess which route won when a matcher could reject this path.
+        const hasMatcher = route?.segments.some(
+          (segment) => segment.dynamic && segment.content.includes("="),
+        );
+        if (route?.prerender === true && !hasMatcher) {
+          const source = exactPathPattern(pagePath);
+          validateRouteRegex(source);
+          routes.push({
+            source,
+            target: {
+              kind: "redirect",
+              statusCode: redirect.status,
+              targetUri: redirect.location,
+            },
+          });
+        }
+        continue;
+      }
       const pattern = exactPathPattern(pagePath);
       validateRouteRegex(pattern);
       const page = builder.prerendered.pages.get(pagePath);
