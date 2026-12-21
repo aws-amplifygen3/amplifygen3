@@ -1,0 +1,16 @@
+{
+  "name": "@aws-amplifygen3/nuxt-static-images-fixture",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "nuxt build",
+    "generate": "nuxt generate"
+  },
+  "dependencies": {
+    "nuxt": "3.21.11",
+    "@nuxt/image": "2.2.1"
+  },
+  "devDependencies": {
+    "@aws-amplifygen3/adapter-nuxt": "latest"
+  }
+}
