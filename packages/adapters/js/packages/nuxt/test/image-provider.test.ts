@@ -28,6 +28,39 @@ describe("amplify image provider", () => {
     expect(parse(custom.url).path).toBe("/_image");
   });
 
+  describe("local sources under app.baseURL", () => {
+    it.each([
+      ["/docs/", "/sample.png", "/docs/sample.png"],
+      ["/docs", "sample.png", "/docs/sample.png"],
+      [
+        "/a/b/",
+        "/images/my photo.png?x=1#preview",
+        "/a/b/images/my photo.png?x=1#preview",
+      ],
+      ["/docs/", "/docs/sample.png", "/docs/sample.png"],
+      ["/docs/", "/docs-other/sample.png", "/docs/docs-other/sample.png"],
+      ["/docs/", "/images/%E7%8C%AB.png", "/docs/images/%E7%8C%AB.png"],
+      ["/", "/sample.png", "/sample.png"],
+      [
+        "/docs/",
+        "https://images.example.com/a.png?x=1",
+        "https://images.example.com/a.png?x=1",
+      ],
+      ["/docs/", "//images.example.com/a.png", "//images.example.com/a.png"],
+      ["/docs/", "data:image/png;base64,AA==", "data:image/png;base64,AA=="],
+    ])("resolves %s + %s to %s", (appBaseURL, src, expected) => {
+      const { path, params } = parse(
+        getImage(src, {
+          appBaseURL,
+          baseURL: "/custom-optimizer",
+          modifiers: { width: 640 },
+        }).url,
+      );
+      expect(path).toBe("/custom-optimizer");
+      expect(params.get("url")).toBe(expected);
+    });
+  });
+
   it("maps format (jpg -> jpeg), quality, height and fit modifiers", () => {
     const { params } = parse(
       getImage("/a.png", {
