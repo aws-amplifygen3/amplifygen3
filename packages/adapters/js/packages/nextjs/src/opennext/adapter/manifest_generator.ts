@@ -206,14 +206,6 @@ export function generateHostingManifest(
     });
   }
 
-  routes.push(
-    ...prerenderArtifactDenyRoutes(
-      prerenderedPages.map((page) => page.destPath),
-      basePath,
-      computeName,
-    ),
-  );
-
   const appPathManifest: Record<string, string> = fs.existsSync(
     appPathManifestPath,
   )
@@ -287,6 +279,15 @@ export function generateHostingManifest(
       fallback: { kind: "compute", computeName },
     });
   }
+
+  // Prerendered files at their own URLs, just before the catch-all.
+  routes.push(
+    ...prerenderArtifactDenyRoutes(
+      prerenderedPages.map((page) => page.destPath),
+      basePath,
+      computeName,
+    ),
+  );
 
   routes.push({
     source: "^/.*$",

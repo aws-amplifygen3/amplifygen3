@@ -839,7 +839,14 @@ describe("generateHostingManifest", () => {
     it("sends the page file's own URL to the compute", () => {
       const routes = artifactRoutes([staticPrerender("/about", "text/html")]);
 
-      expect(routes.map((r) => r.source)).toEqual(["^/(?:about\\.html)/?$"]);
+      expect(routes.map((r) => r.source)).toEqual([
+        "^/(?!_next/).+\\.(?:html)/?$",
+      ]);
+      const re = new RegExp(routes[0].source);
+      expect(re.test("/about.html")).toBe(true);
+      expect(re.test("/about.html/")).toBe(true);
+      expect(re.test("/about")).toBe(false);
+      expect(re.test("/_next/static/chunks/a.html")).toBe(false);
       expect(routes[0].target).toEqual({
         kind: "compute",
         computeName: "default",
@@ -853,8 +860,9 @@ describe("generateHostingManifest", () => {
       ]);
 
       expect(routes.map((r) => r.source)).toEqual([
-        "^/(?:about\\.html|about\\.rsc\\.html)/?$",
+        "^/(?!_next/).+\\.(?:html)/?$",
       ]);
+      expect(new RegExp(routes[0].source).test("/about.rsc.html")).toBe(true);
     });
 
     it("keeps the artifact URL under basePath", () => {
@@ -866,8 +874,11 @@ describe("generateHostingManifest", () => {
       );
 
       expect(routes.map((r) => r.source)).toEqual([
-        "^/docs/(?:about\\.html)/?$",
+        "^/docs/(?!_next/).+\\.(?:html)/?$",
       ]);
+      const re = new RegExp(routes[0].source);
+      expect(re.test("/docs/about.html")).toBe(true);
+      expect(re.test("/docs/_next/static/chunks/a.html")).toBe(false);
     });
 
     it("leaves a file that is served at its own URL alone", () => {
@@ -885,8 +896,11 @@ describe("generateHostingManifest", () => {
       ]);
 
       expect(routes.map((r) => r.source)).toEqual([
-        "^/(?:index\\.html|index/index\\.html)/?$",
+        "^/(?!_next/).+\\.(?:html)/?$",
       ]);
+      const re = new RegExp(routes[0].source);
+      expect(re.test("/index.html")).toBe(true);
+      expect(re.test("/index/index.html")).toBe(true);
     });
 
     it("points the root page and an index page at separate files", () => {
@@ -917,8 +931,13 @@ describe("generateHostingManifest", () => {
       const routes = artifactRoutes([segment]);
 
       expect(routes.map((r) => r.source)).toEqual([
-        "^/(?:about\\.segments/_tree\\.segment\\.rsc\\.html)/?$",
+        "^/(?!_next/).+\\.(?:html)/?$",
       ]);
+      expect(
+        new RegExp(routes[0].source).test(
+          "/about.segments/_tree.segment.rsc.html",
+        ),
+      ).toBe(true);
     });
 
     it("ignores prerenders that are not fully static", () => {
@@ -946,12 +965,31 @@ describe("generateHostingManifest", () => {
       expect(artifactRoutes([withoutFile])).toEqual([]);
     });
 
-    it("splits a large set of artifacts across several routes", () => {
-      const prerenders = Array.from({ length: 450 }, (_, i) =>
-        staticPrerender(`/page-${i}`, "text/html"),
+    it("uses one route however many pages there are", () => {
+      const prerenders = Array.from({ length: 2000 }, (_, i) =>
+        staticPrerender(`/docs/getting-started-guide-page-${i}`, "text/html"),
       );
 
-      expect(artifactRoutes(prerenders)).toHaveLength(3);
+      const routes = artifactRoutes(prerenders);
+
+      expect(routes).toHaveLength(1);
+      expect(
+        new RegExp(routes[0].source).test(
+          "/docs/getting-started-guide-page-1999.html",
+        ),
+      ).toBe(true);
+    });
+
+    it("lists only the extensions of files the build writes", () => {
+      const routes = artifactRoutes([
+        staticPrerender("/about", "text/html"),
+        staticPrerender("/opengraph-image", "image/png"),
+        staticPrerender("/feed.xml", "application/xml"),
+      ]);
+
+      expect(routes.map((r) => r.source)).toEqual([
+        "^/(?!_next/).+\\.(?:html|png)/?$",
+      ]);
     });
 
     it("gives every prerender rewrite that targets a file a compute fallback", () => {
@@ -981,20 +1019,20 @@ describe("generateHostingManifest", () => {
       }
     });
 
-    it("keeps every route's pattern well under the router's regex size limit", () => {
+    // The router rejects a pattern whose compiled program passes 64 KiB, which a list of
+    // about 30 long file names already does, so the route must not grow with the pages.
+    it("keeps one short pattern however long the file names are", () => {
       const prerenders = Array.from({ length: 120 }, (_, i) =>
         staticPrerender(`/${"long-segment-".repeat(8)}${i}`, "text/html"),
       );
 
       const routes = artifactRoutes(prerenders);
 
-      expect(routes.length).toBeGreaterThan(1);
-      for (const route of routes) {
-        expect(route.source.length).toBeLessThan(4100);
-      }
+      expect(routes).toHaveLength(1);
+      expect(routes[0].source.length).toBeLessThan(100);
     });
 
-    it("places the routes ahead of the static catch-all", () => {
+    it("places the route after the page routes and just before the static catch-all", () => {
       const base = createMinimalBuildContext();
       const manifest = generateHostingManifest({
         ...base,
@@ -1003,15 +1041,20 @@ describe("generateHostingManifest", () => {
           prerenders: [staticPrerender("/about", "text/html")],
         },
       });
-      const denyIndex = manifest.routes.findIndex((r) =>
-        r.source.includes("about\\.html"),
+      const denyIndex = manifest.routes.findIndex(
+        (r) => r.source === "^/(?!_next/).+\\.(?:html)/?$",
       );
       const catchAllIndex = manifest.routes.findIndex(
         (r) => r.source === "^/.*$",
       );
+      const pageIndex = manifest.routes.findIndex(
+        (r) =>
+          r.target.kind === "rewrite" &&
+          (r.target as { targetUri: string }).targetUri === "/about.html",
+      );
 
-      expect(denyIndex).toBeGreaterThanOrEqual(0);
-      expect(denyIndex).toBeLessThan(catchAllIndex);
+      expect(denyIndex).toBeGreaterThan(pageIndex);
+      expect(denyIndex).toBe(catchAllIndex - 1);
     });
   });
 
