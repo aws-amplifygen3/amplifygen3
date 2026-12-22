@@ -35,7 +35,8 @@ describe("Compute bundle size threshold", () => {
     { name: "empty directory", sizes: [] as number[] },
     { name: "single small file", sizes: [1 * MB] },
     { name: "multiple files totaling 100 MB", sizes: [50 * MB, 50 * MB] },
-    { name: "exactly at 250 MB limit", sizes: [125 * MB, 125 * MB] },
+    { name: "between 250 MB and 512 MB", sizes: [150 * MB, 150 * MB] },
+    { name: "exactly at 512 MB limit", sizes: [256 * MB, 256 * MB] },
     { name: "many small files", sizes: Array(100).fill(1 * MB) },
   ];
 
@@ -49,10 +50,10 @@ describe("Compute bundle size threshold", () => {
   }
 
   const overLimitCases = [
-    { name: "single file over limit", sizes: [251 * MB] },
-    { name: "two files totaling 300 MB", sizes: [150 * MB, 150 * MB] },
-    { name: "many files totaling 500 MB", sizes: Array(50).fill(10 * MB) },
-    { name: "just over limit by 1 byte", sizes: [250 * MB + 1] },
+    { name: "single file over limit", sizes: [513 * MB] },
+    { name: "two files totaling 600 MB", sizes: [300 * MB, 300 * MB] },
+    { name: "many files totaling 600 MB", sizes: Array(60).fill(10 * MB) },
+    { name: "just over limit by 1 byte", sizes: [512 * MB + 1] },
   ];
 
   for (const { name, sizes } of overLimitCases) {
@@ -65,13 +66,13 @@ describe("Compute bundle size threshold", () => {
   }
 
   it("error message contains actual size and limit", () => {
-    mockDirectoryWithFiles([300 * MB]);
+    mockDirectoryWithFiles([600 * MB]);
     try {
       validateComputeBundleSize("/compute", COMPUTE_BUNDLE_SIZE_LIMIT);
       expect.unreachable("should have thrown");
     } catch (e: any) {
-      expect(e.message).toContain("300.0 MB");
-      expect(e.message).toContain("250 MB");
+      expect(e.message).toContain("600.0 MB");
+      expect(e.message).toContain("512 MB");
       expect(e.message).toContain("/compute");
     }
   });

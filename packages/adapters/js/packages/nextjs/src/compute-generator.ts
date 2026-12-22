@@ -29,8 +29,8 @@ const MIDDLEWARE_HEALTH_PATH = "/__amplify_middleware_health";
  * pruned from the compute bundle so a stale cache — most importantly
  * Turbopack's `.next/dev`, which is the entire dev-server dist dir and reaches
  * hundreds of MB after `next dev` (its FileSystem cache lives at
- * `.next/dev/cache/turbopack`) — does not bloat the bundle past the 250MB
- * Lambda limit.
+ * `.next/dev/cache/turbopack`) — does not bloat the bundle past the 512 MB
+ * compute bundle limit.
  *
  * The set mirrors Next's own build-clean survivors: `next build` deletes the
  * dist dir except `/^(cache|dev|lock|trace)/`
@@ -366,7 +366,7 @@ async function assembleFromDistDir(
         // Same rationale as the directory skip in the node_modules branch: a
         // trace entry can name a directory, and the files inside it are traced
         // individually, so copying the directory only duplicates them and pushes
-        // the bundle toward the 250MB Lambda limit.
+        // the bundle toward the 512 MB compute bundle limit.
         if (srcStat.isDirectory()) continue;
         // fs.copyFile dereferences symlinks, so containment is enforced before
         // copying. This also establishes that the repo-root-relative path used
@@ -436,7 +436,7 @@ async function assembleFromDistDir(
       // directly. The files inside those packages are traced individually by
       // other entries, so the directory carries no dependency this loop would
       // otherwise miss — copying it would duplicate the whole package and blow
-      // the compute bundle past the 250MB Lambda limit (see size-validator.ts).
+      // the compute bundle past the 512 MB limit (see size-validator.ts).
       // Making this fatal would break EVERY Turbopack build.
       if (srcStat.isDirectory()) continue;
       // fs.copyFile dereferences symlinks, and this trace-driven copy follows
@@ -1171,7 +1171,7 @@ export function orderEdgeChunks(assets: Record<string, string>): string[] {
  * dev-server-only artifacts (the incremental `cache`, Turbopack's `dev` dist
  * dir, `trace`, `lock`, `types`, `diagnostics`, and a stale `standalone` tree),
  * none of which the runtime server reads. Shipping them only bloats the compute
- * bundle against the 250MB Lambda limit. This mirrors OpenNext / Next standalone,
+ * bundle against the 512 MB compute bundle limit. This mirrors OpenNext / Next standalone,
  * whose trace-driven copy never reaches these dirs at all.
  *
  * The match is the resolved dist root itself — not any directory sharing a
@@ -1202,8 +1202,8 @@ async function copyDir(
     } else if (entry.isSymbolicLink()) {
       // Turbopack's `.next/node_modules/<pkg>-<hash>` links are the resolution
       // key for serverExternalPackages: chunks call `e.y("<pkg>-<hash>")`.
-      // Recreate the link — dereferencing inlines whole packages (250MB Lambda
-      // limit), dropping it makes the specifier unresolvable at runtime.
+      // Recreate the link — dereferencing inlines whole packages (512 MB compute
+      // bundle limit), dropping it makes the specifier unresolvable at runtime.
       let target: fs.Stats;
       try {
         target = await fsp.stat(srcPath);

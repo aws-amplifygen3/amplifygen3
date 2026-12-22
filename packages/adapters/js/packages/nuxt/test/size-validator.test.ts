@@ -27,8 +27,8 @@ async function writeFileOfSize(filePath: string, bytes: number): Promise<void> {
 describe("the platform limits", () => {
   // Pinned so a change to either limit is a deliberate edit with a visible diff,
   // not a silent drift away from what the other four adapters enforce.
-  it("are 250 MB of compute and 100 MB per static asset", () => {
-    expect(COMPUTE_BUNDLE_SIZE_LIMIT).toBe(250 * 1024 * 1024);
+  it("are 512 MB of compute and 100 MB per static asset", () => {
+    expect(COMPUTE_BUNDLE_SIZE_LIMIT).toBe(512 * 1024 * 1024);
     expect(STATIC_ASSET_SIZE_LIMIT).toBe(100 * 1024 * 1024);
   });
 });

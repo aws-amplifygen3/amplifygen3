@@ -33,6 +33,27 @@ describe("validateComputeBundleSize", () => {
     expect(() => validateComputeBundleSize(computeDir)).not.toThrow();
   });
 
+  it("passes a 300 MB bundle under the default limit", async () => {
+    const computeDir = path.join(tempDir, "compute");
+    await fsp.mkdir(computeDir, { recursive: true });
+    // Sparse file: the size counts, no data is written.
+    const fd = fs.openSync(path.join(computeDir, "big.js"), "w");
+    fs.writeSync(fd, Buffer.alloc(1), 0, 1, 300 * 1024 * 1024 - 1);
+    fs.closeSync(fd);
+
+    expect(() => validateComputeBundleSize(computeDir)).not.toThrow();
+  });
+
+  it("throws when total size exceeds the default 512 MB limit", async () => {
+    const computeDir = path.join(tempDir, "compute");
+    await fsp.mkdir(computeDir, { recursive: true });
+    const fd = fs.openSync(path.join(computeDir, "big.js"), "w");
+    fs.writeSync(fd, Buffer.alloc(1), 0, 1, 513 * 1024 * 1024 - 1);
+    fs.closeSync(fd);
+
+    expect(() => validateComputeBundleSize(computeDir)).toThrow(/512 MB limit/);
+  });
+
   it("throws when total size exceeds limit", async () => {
     const computeDir = path.join(tempDir, "compute");
     await fsp.mkdir(computeDir, { recursive: true });

@@ -114,12 +114,23 @@ describe("build robustness", () => {
       }
     });
 
-    it("should include actual size and limit in error message", () => {
+    it("passes a 300 MB bundle under the default limit", () => {
       const tmpDir = createTmpDir();
       try {
         writeFileWithSize(path.join(tmpDir, "big.js"), 300 * 1024 * 1024);
 
-        expect(() => validateComputeBundleSize(tmpDir)).toThrow(/250 MB limit/);
+        expect(() => validateComputeBundleSize(tmpDir)).not.toThrow();
+      } finally {
+        cleanupDir(tmpDir);
+      }
+    });
+
+    it("should include actual size and limit in error message", () => {
+      const tmpDir = createTmpDir();
+      try {
+        writeFileWithSize(path.join(tmpDir, "big.js"), 600 * 1024 * 1024);
+
+        expect(() => validateComputeBundleSize(tmpDir)).toThrow(/512 MB limit/);
       } finally {
         cleanupDir(tmpDir);
       }

@@ -408,22 +408,31 @@ describe("validateComputeBundleSize", () => {
 
   const MB = 1024 * 1024;
 
-  it("should throw when compute dir exceeds 250 MB", () => {
+  it("should throw when compute dir exceeds 512 MB", () => {
     vi.mocked(fs.readdirSync).mockReturnValue([
       { name: "big.js", isDirectory: () => false },
     ] as any);
-    vi.mocked(fs.statSync).mockReturnValue({ size: 260 * MB } as any);
+    vi.mocked(fs.statSync).mockReturnValue({ size: 520 * MB } as any);
 
     expect(() => validateComputeBundleSize("/compute")).toThrow(
       /Compute bundle size validation failed/,
     );
   });
 
-  it("should not throw when compute dir is under 250 MB", () => {
+  it("should not throw when compute dir is under 512 MB", () => {
     vi.mocked(fs.readdirSync).mockReturnValue([
       { name: "small.js", isDirectory: () => false },
     ] as any);
     vi.mocked(fs.statSync).mockReturnValue({ size: 100 * MB } as any);
+
+    expect(() => validateComputeBundleSize("/compute")).not.toThrow();
+  });
+
+  it("should not throw for a 300 MB compute dir", () => {
+    vi.mocked(fs.readdirSync).mockReturnValue([
+      { name: "big.js", isDirectory: () => false },
+    ] as any);
+    vi.mocked(fs.statSync).mockReturnValue({ size: 300 * MB } as any);
 
     expect(() => validateComputeBundleSize("/compute")).not.toThrow();
   });

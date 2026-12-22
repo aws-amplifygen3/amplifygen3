@@ -195,7 +195,7 @@ Route patterns use regex syntax (e.g. `^/api/hello$`, `^/blog/([^/]+)$`) with su
 
 ## Build-Time Validations
 
-- Compute bundle size ≤ 250 MB
+- Compute bundle size ≤ 512 MB
 - Individual static asset ≤ 100 MB
 - Deployment manifest schema validation via `validateHostingManifest`
 - Cache-control directive validation
