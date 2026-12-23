@@ -14,7 +14,7 @@ import {
   readPagesManifest,
 } from "./build_analyzer.js";
 import {
-  transformRedirectRule,
+  transformRedirectRoutes,
   transformRewriteRule,
   transformHeaderRule,
   isConditionalHeaderRule,
@@ -81,7 +81,7 @@ export function generateHostingManifest(
   if (routesManifest?.redirects) {
     for (const redirect of routesManifest.redirects) {
       if (redirect.internal === true) continue;
-      routes.push(transformRedirectRule(redirect));
+      routes.push(...transformRedirectRoutes(redirect, computeName));
     }
   }
 

@@ -142,7 +142,7 @@ describe("Edge case: statusCode fallback", () => {
       regex: "^/old(?:/)?$",
       permanent: true,
     };
-    const result = transformRedirectRule(rule);
+    const result = transformRedirectRule(rule, "default");
     expect((result.target as any).statusCode).toBe(308);
   });
 
@@ -153,7 +153,7 @@ describe("Edge case: statusCode fallback", () => {
       regex: "^/old(?:/)?$",
       permanent: false,
     };
-    const result = transformRedirectRule(rule);
+    const result = transformRedirectRule(rule, "default");
     expect((result.target as any).statusCode).toBe(307);
   });
 
@@ -163,7 +163,7 @@ describe("Edge case: statusCode fallback", () => {
       destination: "/new",
       regex: "^/old(?:/)?$",
     };
-    const result = transformRedirectRule(rule);
+    const result = transformRedirectRule(rule, "default");
     expect((result.target as any).statusCode).toBe(307);
   });
 });
@@ -212,10 +212,13 @@ describe("Edge case: basePath already present in regex", () => {
       destination: "/new-page",
       regex: "^/app/old-page(?:/)?$",
     };
-    const result = transformRedirectRule({
-      ...rule,
-      statusCode: 308,
-    });
+    const result = transformRedirectRule(
+      {
+        ...rule,
+        statusCode: 308,
+      },
+      "default",
+    );
     expect(result.source).toBe("^/app/old-page(?:/)?$");
   });
 });
@@ -228,7 +231,7 @@ describe("Edge case: trailingSlash already baked into regex", () => {
       regex: "^/about/$",
       statusCode: 308,
     };
-    const result = transformRedirectRule(rule);
+    const result = transformRedirectRule(rule, "default");
     expect(result.source).toBe("^/about/$");
   });
 });

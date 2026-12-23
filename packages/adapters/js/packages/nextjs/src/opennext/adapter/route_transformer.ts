@@ -359,16 +359,334 @@ export function transformHeaderRule(
   return route;
 }
 
+/**
+ * A `redirects()` rule. The router expands only `$N` capture references in a
+ * redirect target, so the destination's `:name` params become `$N` (as the
+ * native adapter's `convertRedirects` input does). A destination the router
+ * cannot expand, such as one using a value captured by `has`, is sent to the
+ * compute instead, where Next.js applies the redirect itself.
+ */
 export function transformRedirectRule(
   rule: RoutesManifestRedirect,
+  computeName: string,
 ): RouteConfiguration {
   const statusCode = rule.statusCode ?? (rule.permanent === true ? 308 : 307);
+  const targetUri = toCaptureRefTarget(rule);
+  if (targetUri === undefined) {
+    logger.warn(
+      `[Next.js] Redirect ${rule.source} -> ${rule.destination} uses a value the router cannot substitute; ` +
+        `requests matching its source and has keys go to the compute, which applies the redirect.`,
+    );
+    return computeHandoff(rule, computeName);
+  }
   return withCondition(
     {
       source: rule.regex,
-      target: { kind: "redirect", statusCode, targetUri: rule.destination },
+      target: { kind: "redirect", statusCode, targetUri },
     },
     buildCondition(rule.has, rule.missing),
+  );
+}
+
+/**
+ * The routes for a `redirects()` rule. When the destination uses a source
+ * param that may be absent (`:b?`, `:path*`), the router would fill it in as
+ * empty, but Next.js does something else for each shape: it drops the slash
+ * before it, keeps the literal `:b` in a query, or fails with a 500. So the
+ * edge redirect only matches when every param the destination uses is
+ * present, and a request without one goes to the compute, where Next.js
+ * handles it.
+ */
+export function transformRedirectRoutes(
+  rule: RoutesManifestRedirect,
+  computeName: string,
+): RouteConfiguration[] {
+  const route = transformRedirectRule(rule, computeName);
+  if (route.target?.kind !== "redirect") return [route];
+  const keys = redirectSourceKeys(rule.source);
+  const used = new Set(
+    [...rule.destination.matchAll(DESTINATION_PARAM)]
+      .map((match) => keys.indexOf(match[1]) + 1)
+      .filter((group) => group > 0),
+  );
+  const strict = requireCaptureGroups(rule.regex, [...used]);
+  if (strict === rule.regex) return [route];
+  if (strict === undefined) {
+    logger.warn(
+      `[Next.js] Redirect ${rule.source} -> ${rule.destination} uses an optional param the router cannot ` +
+        `tell apart from an empty one; it is served by the compute.`,
+    );
+    return [computeHandoff(rule, computeName)];
+  }
+  return [{ ...route, source: strict }, computeHandoff(rule, computeName)];
+}
+
+function computeHandoff(
+  rule: RoutesManifestRedirect,
+  computeName: string,
+): RouteConfiguration {
+  return withCondition(
+    { source: rule.regex, target: { kind: "compute", computeName } },
+    presenceCondition(rule.has),
+  );
+}
+
+interface RegexGroup {
+  close: number;
+  capturing: boolean;
+  parent: RegexGroup | undefined;
+}
+
+/**
+ * `regex` with the given capture groups made required: the `?` after each
+ * group that holds one, which is how path-to-regexp v6 makes a token optional
+ * (`(?:/([^/]+?))?`), is removed. Group numbers do not change. `undefined`
+ * when a group is optional some other way (`*`, `{0,n}`), so the edge cannot
+ * match only its present form.
+ */
+export function requireCaptureGroups(
+  regex: string,
+  groups: number[],
+): string | undefined {
+  const captures: RegexGroup[] = [];
+  const stack: RegexGroup[] = [];
+  let inClass = false;
+  for (let i = 0; i < regex.length; i++) {
+    const char = regex[i];
+    if (char === "\\") {
+      i++;
+    } else if (inClass) {
+      if (char === "]") inClass = false;
+    } else if (char === "[") {
+      inClass = true;
+    } else if (char === "(") {
+      const capturing =
+        regex[i + 1] !== "?" ||
+        (regex[i + 2] === "<" && regex[i + 3] !== "=" && regex[i + 3] !== "!");
+      const group: RegexGroup = { close: -1, capturing, parent: stack.at(-1) };
+      stack.push(group);
+      if (capturing) captures.push(group);
+    } else if (char === ")") {
+      const group = stack.pop();
+      if (group) group.close = i;
+    }
+  }
+
+  const removals = new Set<number>();
+  for (const index of groups) {
+    for (
+      let group: RegexGroup | undefined = captures[index - 1];
+      group;
+      group = group.parent
+    ) {
+      const quantifier = regex[group.close + 1];
+      if (quantifier === "?" && regex[group.close + 2] !== "?") {
+        removals.add(group.close + 1);
+      } else if (quantifier === "*" || quantifier === "{") {
+        return undefined;
+      }
+    }
+  }
+  return regex
+    .split("")
+    .filter((_, i) => !removals.has(i))
+    .join("");
+}
+
+/**
+ * The edge gate for a redirect handed to the compute: only that each `has`
+ * header, query or cookie key is present. The edge compares values literally,
+ * but Next.js matches them as regexes, so a value or `missing` gate could turn
+ * away a request Next.js would redirect. The compute checks the full
+ * condition, and a request that fails it is served as usual. A host item
+ * gates nothing: every request has a host.
+ */
+function presenceCondition(
+  has: RouteHasCondition[] = [],
+): LogicStatement | undefined {
+  return buildCondition(
+    has
+      .filter((item) => item.type !== "host")
+      .map((item) => ({ type: item.type, key: item.key })),
+  );
+}
+
+const PARAM_NAME_CHAR = /[A-Za-z0-9_]/;
+// Named groups in a `has` value. Next.js copies every group of the match into
+// the params at runtime, so any JS group name counts, not only the names it
+// accepts in a destination at build time.
+const HAS_NAMED_GROUP = /\(\?<([A-Za-z_$][\w$]*)>/g;
+// A destination param with an optional modifier. The name is greedy, so
+// `:slug` never matches inside `:slugs`; an escaped `\:` is a literal colon.
+const DESTINATION_PARAM = /(?<!\\):([A-Za-z0-9_]+)([*+?])?/g;
+
+/** Index past the `)` that closes the pattern opened at `source[start]`. */
+function skipPattern(source: string, start: number): number {
+  let depth = 0;
+  let i = start;
+  while (i < source.length) {
+    const char = source[i];
+    if (char === "\\") {
+      i += 2;
+      continue;
+    }
+    if (char === "(") depth++;
+    if (char === ")" && --depth === 0) return i + 1;
+    i++;
+  }
+  return i;
+}
+
+/**
+ * The keys path-to-regexp v6 (the parser Next.js compiles `source` with)
+ * reads from a source, in order: `:name`, with or without a `(pattern)`, and
+ * an unnamed `(pattern)` numbered from 0. Key i is capture group i + 1 of the
+ * rule's `regex`. A pattern body is skipped, so a `:` inside it is no key.
+ */
+export function redirectSourceKeys(source: string): string[] {
+  return sourceTokens(source).map((token) => token.name);
+}
+
+/** Named source keys that repeat (`:path*`, `:path+`). */
+export function repeatedSourceKeys(source: string): Set<string> {
+  return new Set(
+    sourceTokens(source)
+      .filter((token) => token.repeats)
+      .map((token) => token.name),
+  );
+}
+
+function sourceTokens(source: string): { name: string; repeats: boolean }[] {
+  const keys: { name: string; repeats: boolean }[] = [];
+  let unnamed = 0;
+  let i = 0;
+  while (i < source.length) {
+    const char = source[i];
+    if (char === "\\") {
+      i += 2;
+    } else if (char === ":") {
+      let end = i + 1;
+      while (end < source.length && PARAM_NAME_CHAR.test(source[end])) end++;
+      if (end === i + 1) {
+        i++;
+        continue;
+      }
+      const name = source.slice(i + 1, end);
+      i = source[end] === "(" ? skipPattern(source, end) : end;
+      keys.push({ name, repeats: source[i] === "*" || source[i] === "+" });
+    } else if (char === "(") {
+      i = skipPattern(source, i);
+      keys.push({ name: String(unnamed++), repeats: false });
+    } else {
+      i++;
+    }
+  }
+  return keys;
+}
+
+/**
+ * Names a `has` condition lets a destination use, as Next.js collects them:
+ * the key of an item without a value, named groups in a value, and `host` for
+ * a host item with a value. At runtime they win over a source param of the
+ * same name.
+ */
+export function hasParamNames(has: RouteHasCondition[] = []): Set<string> {
+  const names = new Set<string>();
+  for (const item of has) {
+    if (!item.value && item.key) {
+      names.add(item.key);
+      names.add(item.key.replace(/[^A-Za-z]/g, ""));
+    }
+    if (item.value) {
+      for (const match of item.value.matchAll(HAS_NAMED_GROUP)) {
+        names.add(match[1]);
+      }
+      if (item.type === "host") names.add("host");
+    }
+  }
+  return names;
+}
+
+function captureGroupCount(regex: string): number | undefined {
+  try {
+    return new RegExp(`${regex}|`).exec("")!.length - 1;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The destination with each source param, modifier included (`:path*`,
+ * `:id?`), replaced by its `$N` capture reference. `undefined` when the router
+ * cannot produce the URL: the destination uses a `has` value or a param in a
+ * query key, or the regex's capture groups do not line up with the source's
+ * keys. A `:` that names no param (a port) stays as written.
+ */
+export function toCaptureRefTarget(
+  rule: Pick<
+    RoutesManifestRedirect,
+    "source" | "destination" | "regex" | "has"
+  >,
+): string | undefined {
+  const keys = redirectSourceKeys(rule.source);
+  const fromHas = hasParamNames(rule.has);
+  const destinationNames = [
+    ...rule.destination.matchAll(DESTINATION_PARAM),
+  ].map((match) => match[1]);
+  if (destinationNames.some((name) => fromHas.has(name))) return undefined;
+  if (!destinationNames.some((name) => keys.includes(name))) {
+    return rule.destination;
+  }
+  if (captureGroupCount(rule.regex) !== keys.length) return undefined;
+
+  const substitute = (part: string): string =>
+    part
+      .replace(DESTINATION_PARAM, (whole, name: string) => {
+        const index = keys.indexOf(name);
+        return index === -1 ? whole : `$${index + 1}`;
+      })
+      .replaceAll("\\:", ":");
+
+  // Split as Next.js does (a URL parse): path, then query, then hash. A
+  // trailing `?` (`/f/:id?`) is an empty query, so it is dropped.
+  const hashAt = rule.destination.indexOf("#");
+  const beforeHash =
+    hashAt === -1 ? rule.destination : rule.destination.slice(0, hashAt);
+  const hash = hashAt === -1 ? "" : rule.destination.slice(hashAt);
+  const queryAt = beforeHash.indexOf("?");
+  const pathPart = queryAt === -1 ? beforeHash : beforeHash.slice(0, queryAt);
+  const query = queryAt === -1 ? "" : beforeHash.slice(queryAt + 1);
+  // Next.js fills params into query values only; a param in a key comes out
+  // mangled (`/products/:b?/:a` makes the key `/:a`), so leave it to Next.js.
+  const paramInQueryKey = query
+    .split("&")
+    .some((pair) =>
+      [...pair.split("=", 1)[0].matchAll(DESTINATION_PARAM)].some((match) =>
+        keys.includes(match[1]),
+      ),
+    );
+  if (paramInQueryKey) return undefined;
+  // Next.js fills a repeated param (`:path*`) in as its segments joined by the
+  // character before it, encodes it in a query, and fails without a `/` or
+  // `.` before it. The capture is the raw `a/b`, which only matches Next.js in
+  // the path right after a `/`, with the param's `*` or `+` kept.
+  const repeated = repeatedSourceKeys(rule.source);
+  const repeatedOutsidePath = [query, hash].some((part) =>
+    [...part.matchAll(DESTINATION_PARAM)].some((match) =>
+      repeated.has(match[1]),
+    ),
+  );
+  const repeatedMisplaced = [...pathPart.matchAll(DESTINATION_PARAM)].some(
+    (match) =>
+      repeated.has(match[1]) &&
+      (pathPart[match.index - 1] !== "/" ||
+        (match[2] !== "*" && match[2] !== "+")),
+  );
+  if (repeatedOutsidePath || repeatedMisplaced) return undefined;
+  return (
+    substitute(pathPart) +
+    (query ? `?${substitute(query)}` : "") +
+    substitute(hash)
   );
 }
 
