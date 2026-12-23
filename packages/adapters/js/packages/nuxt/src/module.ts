@@ -103,20 +103,26 @@ export default defineNuxtModule<AmplifyImageModuleOptions>({
     const resolver = createResolver(import.meta.url);
     const providerPath = resolver.resolve("./runtime/image-provider");
 
+    let sizes = resolveSizes(image.screens);
+
     await installModule("@nuxt/image", {
       ...image,
       provider: AMPLIFY_PROVIDER_NAME,
       providers: {
         ...(image.providers ?? {}),
         [AMPLIFY_PROVIDER_NAME]: {
+          setup: (_provider: unknown, resolvedImage: NuxtImageOptions) => {
+            // Nuxt Image merges its defaults into the screens used at runtime.
+            sizes = Array.from(
+              new Set([...sizes, ...resolveSizes(resolvedImage.screens)]),
+            ).sort((a, b) => a - b);
+          },
           name: AMPLIFY_PROVIDER_NAME,
           provider: providerPath,
           options: { baseURL },
         },
       },
     });
-
-    const sizes = resolveSizes(image.screens);
 
     // Propagate the app's remote-source allowlist so the optimizer may fetch
     // originals hosted on another service (S3, a CDN, etc.).
