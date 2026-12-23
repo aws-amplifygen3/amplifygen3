@@ -69,6 +69,13 @@ export default defineNuxtConfig({
 
 Apps that configure their own image provider are left untouched.
 
+The Amplify provider rounds image widths onto the optimizer's configured size
+allowlist. When both width and height are specified, it scales height by the
+same factor to preserve the requested resize/crop box, including density
+variants. Heights are rounded to an integer, with a minimum of one pixel.
+Allowed widths and width-only or height-only requests keep their existing
+handling.
+
 ## Logging
 
 Nitro's error handler logs only errors it considers unhandled or fatal. A page

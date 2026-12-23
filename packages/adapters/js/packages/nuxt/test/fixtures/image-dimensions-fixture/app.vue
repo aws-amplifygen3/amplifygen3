@@ -1,0 +1,35 @@
+<template>
+  <main>
+    <h1>Image resize boxes</h1>
+    <NuxtImg
+      data-case="snap"
+      src="/sample.png"
+      width="400"
+      height="300"
+      fit="cover"
+      format="png"
+    />
+    <NuxtImg
+      data-case="portrait"
+      src="/sample.png"
+      width="200"
+      height="300"
+      fit="cover"
+      format="png"
+    />
+    <NuxtImg
+      data-case="aligned"
+      src="/sample.png"
+      width="640"
+      height="480"
+      fit="cover"
+      format="png"
+    />
+    <NuxtImg
+      data-case="width-only"
+      src="/sample.png"
+      width="400"
+      format="png"
+    />
+  </main>
+</template>
