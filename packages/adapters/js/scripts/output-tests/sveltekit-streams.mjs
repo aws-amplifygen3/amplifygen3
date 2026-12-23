@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { assert, assertEqual, testAsync } from "./lib.mjs";
+import { checkBackpressure } from "./sveltekit-backpressure.mjs";
 
 export async function checkStreams(amplifyDir, manifest) {
   const probe = createServer();
@@ -91,6 +92,8 @@ export async function checkStreams(amplifyDir, manifest) {
       assertEqual(state.produced, 3, "complete count");
       assert(!state.cancelled && !state.aborted, JSON.stringify(state));
     });
+    await checkBackpressure(origin, readState);
+    assert(child.exitCode === null, `compute exited: ${log}`);
   } finally {
     if (child.exitCode === null && child.signalCode === null) {
       const exited = new Promise((resolve) => child.once("exit", resolve));

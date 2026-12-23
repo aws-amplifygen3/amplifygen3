@@ -6,7 +6,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { get } from "node:http";
+import { get, type ClientRequest, type IncomingMessage } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,16 +18,74 @@ const HANDLER = fileURLToPath(
   new URL("../src/runtime/handler.js", import.meta.url),
 );
 const STUB = `
+import http from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 const states = new Map();
+const responses = new Map();
+const createServer = http.createServer;
+// Force a false write for small chunks, independently of OS socket buffer sizes.
+// Real packed-app tests separately exercise actual socket backpressure.
+http.createServer = (listener) => createServer((req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  if (url.pathname.startsWith('/blocked')) {
+    const id = url.searchParams.get('id');
+    responses.set(id, res);
+    const write = res.write;
+    res.write = function (...args) {
+      write.apply(this, args);
+      const state = states.get(id);
+      state.writes = (state.writes ?? 0) + 1;
+      if (url.pathname === '/blocked-race' && state.writes === 1) {
+        res.emit('close');
+        res.destroy();
+      }
+      return false;
+    };
+  }
+  listener(req, res);
+});
+syncBuiltinESMExports();
 export class Server {
   async init() {}
   async respond(request) {
     const url = new URL(request.url);
     const id = url.searchParams.get('id');
-    if (url.pathname === '/stats') return Response.json(states.get(id) ?? null);
+    if (url.pathname === '/stats') {
+      const state = states.get(id);
+      const response = responses.get(id);
+      return Response.json(state ? {
+        ...state,
+        ...(response ? {
+          drainListeners: response.listenerCount('drain'),
+          errorListeners: response.listenerCount('error'),
+        } : {}),
+      } : null);
+    }
+    if (url.pathname === '/release' || url.pathname === '/fail') {
+      const response = responses.get(id);
+      if (url.pathname === '/release') response.emit('drain');
+      else response.emit('error', new Error('socket failed'));
+      return new Response('ok');
+    }
     const state = { produced: 0, cancelled: false, aborted: request.signal.aborted };
     states.set(id, state);
     request.signal.addEventListener('abort', () => { state.aborted = true; });
+    if (url.pathname.startsWith('/blocked')) {
+      return new Response(new ReadableStream({
+        pull(controller) {
+          if (url.pathname === '/blocked-body-error' && state.produced === 1)
+            throw new Error('body failed');
+          if (state.produced === 8) { controller.close(); return; }
+          state.produced++;
+          controller.enqueue(new TextEncoder().encode('chunk\\n'));
+        },
+        cancel() {
+          state.cancelled = true;
+          if (url.pathname === '/blocked-reject')
+            return Promise.reject(new Error('cancel failed'));
+        },
+      }));
+    }
     if (url.pathname === '/empty') return new Response(null, {status: 204});
     if (url.pathname === '/late') await new Promise(r => setTimeout(r, 150));
     let timer;
@@ -54,6 +112,8 @@ let directory: string;
 let child: ChildProcess;
 let origin: string;
 let stderr: string;
+let pendingRequest: ClientRequest | undefined;
+let pendingResponse: IncomingMessage | undefined;
 
 beforeEach(async () => {
   directory = mkdtempSync(path.join(tmpdir(), "sk-disconnect-"));
@@ -71,11 +131,17 @@ beforeEach(async () => {
   await new Promise<void>((resolve) => probe.close(() => resolve()));
   origin = `http://127.0.0.1:${port}`;
   stderr = "";
-  child = spawn(process.execPath, ["handler.js"], {
-    cwd: directory,
-    env: { ...process.env, HOST: "127.0.0.1", PORT: String(port) },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  pendingRequest = undefined;
+  pendingResponse = undefined;
+  child = spawn(
+    process.execPath,
+    ["--unhandled-rejections=strict", "handler.js"],
+    {
+      cwd: directory,
+      env: { ...process.env, HOST: "127.0.0.1", PORT: String(port) },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
   child.stderr!.on("data", (chunk) => {
     stderr += chunk;
   });
@@ -98,6 +164,8 @@ beforeEach(async () => {
   });
 });
 afterEach(async () => {
+  pendingResponse?.destroy();
+  pendingRequest?.destroy();
   if (child && child.exitCode === null && child.signalCode === null) {
     const exited = new Promise<void>((resolve) =>
       child.once("exit", () => resolve()),
@@ -177,5 +245,136 @@ describe("handler.js client disconnect", () => {
       cancelled: false,
       aborted: false,
     });
+  });
+});
+
+function openBlocked(route: string): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    pendingRequest = get(`${origin}${route}?id=blocked`, (response) => {
+      pendingResponse = response;
+      response.pause();
+      response.on("error", () => {});
+      resolve(response);
+    });
+    pendingRequest.on("error", reject);
+  });
+}
+
+async function body(response: IncomingMessage): Promise<string> {
+  let text = "";
+  for await (const chunk of response) text += chunk.toString();
+  return text;
+}
+
+async function control(action: "release" | "fail") {
+  await (await fetch(`${origin}/${action}?id=blocked`)).text();
+}
+
+describe("handler.js response backpressure", () => {
+  it("paces reads across repeated drain waits and completes without aborting", async () => {
+    const response = await openBlocked("/blocked");
+    await expect
+      .poll(() => stats("blocked"))
+      .toMatchObject({
+        writes: 1,
+        drainListeners: 1,
+        cancelled: false,
+        aborted: false,
+      });
+    expect((await stats("blocked")).produced).toBeLessThanOrEqual(2);
+    for (let written = 1; written <= 8; written++) {
+      await expect
+        .poll(() => stats("blocked"))
+        .toMatchObject({
+          writes: written,
+          drainListeners: 1,
+        });
+      await control("release");
+    }
+    expect(await body(response)).toBe("chunk\n".repeat(8));
+    await expect
+      .poll(() => stats("blocked"))
+      .toMatchObject({
+        produced: 8,
+        cancelled: false,
+        aborted: false,
+        drainListeners: 0,
+        errorListeners: 0,
+      });
+  });
+
+  it.each(["/blocked", "/blocked-reject"])(
+    "interrupts a drain wait and cleans listeners after disconnect at %s",
+    async (route) => {
+      await openBlocked(route);
+      await expect
+        .poll(() => stats("blocked"))
+        .toMatchObject({ drainListeners: 1 });
+      pendingResponse!.destroy();
+      pendingRequest!.destroy();
+      await expect
+        .poll(() => stats("blocked"))
+        .toMatchObject({
+          cancelled: true,
+          aborted: true,
+          drainListeners: 0,
+          errorListeners: 0,
+        });
+      const state = await stats("blocked");
+      await delay(30);
+      expect(await stats("blocked")).toEqual(state);
+      expect(child.exitCode).toBeNull();
+      expect(stderr).not.toMatch(/cancel failed|AbortError/);
+    },
+  );
+
+  it("interrupts a drain wait on a response error", async () => {
+    await openBlocked("/blocked");
+    await expect
+      .poll(() => stats("blocked"))
+      .toMatchObject({ drainListeners: 1 });
+    await control("fail");
+    await expect
+      .poll(() => stats("blocked"))
+      .toMatchObject({
+        cancelled: true,
+        aborted: true,
+        drainListeners: 0,
+        errorListeners: 0,
+      });
+    expect(child.exitCode).toBeNull();
+    expect(stderr).not.toContain("AbortError");
+  });
+
+  it("handles a close between the write and drain-listener registration", async () => {
+    pendingRequest = get(`${origin}/blocked-race?id=blocked`);
+    pendingRequest.on("error", () => {});
+    await expect
+      .poll(() => stats("blocked"))
+      .toMatchObject({
+        cancelled: true,
+        aborted: true,
+        drainListeners: 0,
+        errorListeners: 0,
+      });
+    expect(child.exitCode).toBeNull();
+    expect(stderr).not.toContain("AbortError");
+  });
+
+  it("still reports a genuine body failure after a drain wait", async () => {
+    const response = await openBlocked("/blocked-body-error");
+    await expect
+      .poll(() => stats("blocked"))
+      .toMatchObject({ drainListeners: 1 });
+    await control("release");
+    expect(await body(response)).toContain("Internal Server Error");
+    await expect.poll(() => stderr).toContain("body failed");
+    await expect
+      .poll(() => stats("blocked"))
+      .toMatchObject({
+        aborted: false,
+        drainListeners: 0,
+        errorListeners: 0,
+      });
   });
 });

@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { createServer } from "node:http";
 import { Server } from "./server/index.js";
 import { manifest } from "./server/manifest.js";
@@ -90,7 +91,9 @@ const httpServer = createServer(async (req, res) => {
         while (!done) {
           const result = await reader.read();
           done = result.done;
-          if (!done) res.write(result.value);
+          if (!done && !res.write(result.value)) {
+            await once(res, "drain", { signal: controller.signal });
+          }
         }
       } finally {
         reader.releaseLock();
