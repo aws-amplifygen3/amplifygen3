@@ -21,6 +21,7 @@ import type { ProxyConfig } from "@aws-amplifygen3/nodejs-server-runtime";
 // Injected by esbuild `define` when the compute artifact is bundled.
 declare const __AMPLIFY_SERVER_ENTRY__: string;
 declare const __AMPLIFY_MODULE_SYSTEM__: "cjs" | "esm";
+declare const __AMPLIFY_APP_DIR__: string;
 
 const config: ProxyConfig = {
   serverEntry: __AMPLIFY_SERVER_ENTRY__,
@@ -36,6 +37,11 @@ const config: ProxyConfig = {
 restoreForwardedHost();
 
 try {
+  // The platform starts the launcher in the compute root, but the app is a copy
+  // of the project root under the app directory. Run from there so cwd-relative
+  // paths resolve as under `node <entry>` and as the dependency trace resolved
+  // them. Entry loading uses import.meta.url, not cwd.
+  process.chdir(`${import.meta.dirname}/${__AMPLIFY_APP_DIR__}`);
   await startProxy(config);
 } catch (err) {
   process.stderr.write(

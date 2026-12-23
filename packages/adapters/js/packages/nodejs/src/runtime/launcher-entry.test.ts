@@ -112,6 +112,7 @@ function writeCustomerApp(app: CustomerApp): void {
 async function bundleLauncher(
   serverEntry: string,
   moduleSystem: "cjs" | "esm",
+  appDir = ".",
 ): Promise<string> {
   const outfile = join(computeRoot, "index.js");
   await bundleProxyEntrypoint({
@@ -122,6 +123,10 @@ async function bundleLauncher(
     define: {
       __AMPLIFY_SERVER_ENTRY__: JSON.stringify(serverEntry),
       __AMPLIFY_MODULE_SYSTEM__: JSON.stringify(moduleSystem),
+      // These apps sit directly in the compute root rather than in the emitter's
+      // `app/`; the chdir into the real app directory is covered end to end in
+      // compute-emitter.test.ts.
+      __AMPLIFY_APP_DIR__: JSON.stringify(appDir),
     },
   });
   return outfile;
@@ -345,6 +350,27 @@ describe("launcher-entry", () => {
       expect(artifact).toContain('serverEntry: "./server.mjs"');
       expect(artifact).toContain('moduleSystem: "esm"');
       expect(artifact).not.toContain("__AMPLIFY_SERVER_ENTRY__");
+      expect(artifact).not.toContain("__AMPLIFY_APP_DIR__");
+    },
+    LAUNCH_TIMEOUT_MS,
+  );
+
+  it(
+    "exits 1 with a Fatal log when the app directory is missing",
+    async () => {
+      writeCustomerApp({ entry: "server.mjs", source: ESM_SERVER });
+      await bundleLauncher("./server.mjs", "esm", "missing-app");
+      const port = await freePort();
+
+      launcher = startLauncher(port);
+      let stderr = "";
+      launcher.stderr?.setEncoding("utf8");
+      launcher.stderr?.on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+
+      expect(await waitForExit(launcher)).toBe(1);
+      expect(stderr).toMatch(/\[nodejs\] Fatal: .*ENOENT.*chdir/);
     },
     LAUNCH_TIMEOUT_MS,
   );
