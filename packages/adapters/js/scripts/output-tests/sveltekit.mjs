@@ -4,7 +4,9 @@
 //   node scripts/output-tests/sveltekit.mjs [amplifyDir]
 //
 // The fixtures exercise immutable assets under the configured TEST_APP_DIR,
-// literal prerendered URL paths, and the remaining SSR pages / API / redirects.
+// literal prerendered URL paths, the remaining SSR pages / API / redirects, and
+// the app directory URLs only SvelteKit's server answers: env.js and remote
+// function calls.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -25,6 +27,11 @@ import {
 const amplifyDir = resolveAmplifyDir();
 const manifest = loadManifest(amplifyDir);
 const appDir = process.env.TEST_APP_DIR || "_app";
+// The emulator's compute inherits this process's environment: a value the
+// build never saw proves /<appDir>/env.js came from the running server.
+const runtimeEnv = `runtime-${process.pid}`;
+process.env.PUBLIC_FIXTURE_ENV = runtimeEnv;
+const staticRoot = path.join(amplifyDir, manifest.staticAssets);
 
 console.log(`sveltekit .amplify output — ${amplifyDir}`);
 runSharedManifestChecks(manifest, amplifyDir);
@@ -71,6 +78,30 @@ test("routes remaining traffic (SSR pages, API, redirects) to compute", () => {
     catchAll.target?.kind,
     "compute",
     "catch-all should target compute",
+  );
+});
+
+// SvelteKit encodes a remote function argument with devalue, then URL-safe
+// base64 without padding. For a single ASCII string, devalue's output is the
+// same as JSON.stringify([value]).
+const remoteArg = (value) =>
+  Buffer.from(JSON.stringify([value])).toString("base64url");
+
+/** The `<hash>` of fixture.remote.js, from its prerendered buildInfo file. */
+function remoteHash() {
+  const dir = path.join(staticRoot, appDir, "remote");
+  assert(fs.existsSync(dir), `no prerendered remote functions in ${dir}`);
+  const hash = fs
+    .readdirSync(dir)
+    .find((entry) => fs.existsSync(path.join(dir, entry, "buildInfo")));
+  assert(hash, `no prerendered buildInfo under ${dir}`);
+  return hash;
+}
+
+test(`writes no /${appDir}/env.js file: the server answers it`, () => {
+  assert(
+    !fs.existsSync(path.join(staticRoot, appDir, "env.js")),
+    "a static env.js would freeze build-time values",
   );
 });
 
@@ -147,6 +178,122 @@ await serve(amplifyDir, async (base) => {
       }
     },
   );
+
+  await testAsync(
+    "prerendered page with dynamic public env imports env.js",
+    async () => {
+      const response = await fetch(`${base}/env-public`);
+      assertEqual(response.status, 200, "/env-public");
+      const html = await response.text();
+      assert(
+        html.includes(`${appDir}/env.js`),
+        `/env-public must import /${appDir}/env.js before hydrating`,
+      );
+    },
+  );
+
+  await testAsync(
+    `/${appDir}/env.js serves the runtime public env`,
+    async () => {
+      const response = await fetch(`${base}/${appDir}/env.js`);
+      assertEqual(response.status, 200, `/${appDir}/env.js`);
+      assert(
+        response.headers.get("content-type")?.includes("javascript"),
+        "env.js must be JavaScript",
+      );
+      const body = await response.text();
+      assert(
+        body.startsWith("export const env="),
+        `unexpected env.js: ${body}`,
+      );
+      assert(
+        body.includes(runtimeEnv),
+        `env.js lacks the runtime value: ${body}`,
+      );
+    },
+  );
+
+  const hash = remoteHash();
+
+  await testAsync(
+    "serves a prerendered remote function from static",
+    async () => {
+      const urlPath = `/${appDir}/remote/${hash}/buildInfo`;
+      const response = await fetch(`${base}${urlPath}`);
+      assertEqual(response.status, 200, urlPath);
+      assert(
+        !response.headers.get("cache-control")?.includes("immutable"),
+        `${urlPath} is not content-hashed and must not be immutable`,
+      );
+      assert(
+        (await response.text()).includes("prerendered remote"),
+        `${urlPath} must serve the prerendered result`,
+      );
+    },
+  );
+
+  await testAsync(
+    "a remote query reaches the server with its payload",
+    async () => {
+      const urlPath = `/${appDir}/remote/${hash}/echo?payload=${remoteArg("ping")}`;
+      const response = await fetch(`${base}${urlPath}`);
+      assertEqual(response.status, 200, urlPath);
+      const body = await response.json();
+      assertEqual(body.type, "result", JSON.stringify(body));
+      assert(body.data.includes("query:ping"), JSON.stringify(body));
+    },
+  );
+
+  // The remote form is not posted here: SvelteKit 3's client sends forms in its
+  // own encoding. A browser test submits it.
+  await testAsync(
+    "an SSR page that imports remote functions renders",
+    async () => {
+      const response = await fetch(`${base}/remote`);
+      assertEqual(response.status, 200, "/remote");
+      const html = await response.text();
+      assert(html.includes("data-form-result"), "/remote must render the form");
+    },
+  );
+
+  await testAsync(
+    "a remote command reaches the server with body and cookie",
+    async () => {
+      const urlPath = `/${appDir}/remote/${hash}/record`;
+      const response = await fetch(`${base}${urlPath}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: "fixture=c1",
+          origin: base,
+        },
+        body: JSON.stringify({ payload: remoteArg("pong"), refreshes: [] }),
+      });
+      assertEqual(response.status, 200, urlPath);
+      const body = await response.json();
+      assertEqual(body.type, "result", JSON.stringify(body));
+      assert(
+        body.data.includes("command:pong:cookie=c1"),
+        JSON.stringify(body),
+      );
+    },
+  );
+
+  await testAsync(`/${appDir}/version.json is not immutable`, async () => {
+    const response = await fetch(`${base}/${appDir}/version.json`);
+    assertEqual(response.status, 200, "version.json");
+    assert(
+      !response.headers.get("cache-control")?.includes("immutable"),
+      "version.json changes on every deploy",
+    );
+    await response.body?.cancel();
+  });
+
+  await testAsync(`an unknown /${appDir}/ path is still a 404`, async () => {
+    const response = await fetch(`${base}/${appDir}/missing.js`);
+    assertEqual(response.status, 404, "missing.js");
+    await response.body?.cancel();
+  });
 });
 
 await checkStreams(amplifyDir, manifest);

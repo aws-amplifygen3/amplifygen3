@@ -9,6 +9,7 @@ export default defineConfig({
     sveltekit({
       adapter: adapter(),
       appDir: process.env.TEST_APP_DIR || "_app",
+      experimental: { remoteFunctions: true },
     }),
   ],
 });

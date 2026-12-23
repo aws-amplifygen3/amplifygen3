@@ -126,5 +126,36 @@ await serve(amplifyDir, async (origin) => {
       assertEqual(response.status, 404, "/robots.txt");
       await response.body?.cancel();
     });
+  // SvelteKit's server answers env.js under the base; a miss on the app
+  // directory's static route must reach it.
+  await testAsync(
+    `serves ${base}/${appDir}/env.js from the server`,
+    async () => {
+      const urlPath = `${base}/${appDir}/env.js`;
+      const response = await fetch(`${origin}${urlPath}`, {
+        signal: AbortSignal.timeout(10_000),
+      });
+      assertEqual(response.status, 200, urlPath);
+      assert(
+        (await response.text()).startsWith("export const env="),
+        `${urlPath} must be SvelteKit's env module`,
+      );
+    },
+  );
+  await testAsync(
+    `${base}/${appDir}/version.json is not immutable`,
+    async () => {
+      const urlPath = `${base}/${appDir}/version.json`;
+      const response = await fetch(`${origin}${urlPath}`, {
+        signal: AbortSignal.timeout(10_000),
+      });
+      assertEqual(response.status, 200, urlPath);
+      assert(
+        !response.headers.get("cache-control")?.includes("immutable"),
+        `${urlPath} changes on every deploy`,
+      );
+      await response.body?.cancel();
+    },
+  );
 });
 finish("sveltekit paths.base");
