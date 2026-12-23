@@ -67,3 +67,19 @@ jobs:
       fixture-build-command: "build"
       fixture-install-flags: ""
       artifact-name: sveltekit-paths-base-${{ matrix.app-dir }}-amplify-output
+
+  prerendered-redirects:
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: [2, 3]
+        base: ["", "/docs"]
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: sveltekit
+      package-name: "@aws-amplifygen3/adapter-sveltekit"
+      fixture-dir: packages/sveltekit/test/fixtures/prerendered-redirects-kit${{ matrix.kit }}
+      output-test: sveltekit-prerendered-redirects.mjs
+      fixture-env: '{"TEST_BASE":"${{ matrix.base }}"}'
+      tar-output: true
+      artifact-name: sveltekit-redirects-kit${{ matrix.kit }}-${{ strategy.job-index }}-amplify-output

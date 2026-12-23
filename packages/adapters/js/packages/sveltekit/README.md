@@ -88,3 +88,14 @@ platform-specific, so your `npm install` provides the one for your platform.
 npm run build   # compile and bundle
 npm test
 ```
+
+## Prerendered redirects
+
+Redirects recorded for a fully prerendered route (`prerender = true`) use a
+Hosting redirect with the original status and destination. Their HTML stubs
+are not published. Redirects recorded from routes marked `prerender = "auto"` or `false`, and
+unknown routes, still go to compute so authentication hooks run per request.
+Parameter-matcher routes also keep the existing compute behavior: the builder
+exposes route patterns but not the matcher functions needed to safely identify
+the matched route. Only paths recorded during prerendering get exact redirect
+rules; other paths keep their existing routing.

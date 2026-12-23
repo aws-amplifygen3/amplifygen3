@@ -226,6 +226,131 @@ describe("prerendered redirects", () => {
   });
 });
 
+describe("explicitly prerendered redirects", () => {
+  function redirectBuilder(base = "") {
+    const builder = fakeBuilder([], {
+      [`${base}/old`]: `${base}/new?q=a%20b#part`,
+    });
+    builder.config.kit.paths.base = base;
+    builder.routes = [
+      {
+        id: "/old",
+        pattern: /^\/old$/,
+        prerender: true,
+        segments: [{ content: "old", dynamic: false, rest: false }],
+      },
+    ] as Builder["routes"];
+    return builder;
+  }
+
+  it.each(["", "/docs", "/nested/docs", "/v1.0"])(
+    "emits the original redirect under base %j without making its HTML public",
+    (base) => {
+      const builder = redirectBuilder(base);
+      const manifest = new ManifestGenerator("default").generate(builder);
+      const route = manifest.routes.find((r) =>
+        new RegExp(r.source).test(`${base}/old`),
+      );
+      expect(route?.target).toEqual({
+        kind: "redirect",
+        statusCode: 307,
+        targetUri: `${base}/new?q=a%20b#part`,
+      });
+      expect(
+        manifest.routes.find((r) =>
+          new RegExp(r.source).test(`${base}/old.html`),
+        )?.target.kind,
+      ).toBe("compute");
+      expect(
+        manifest.routes.find((r) => new RegExp(r.source).test(`${base}/older`))
+          ?.target.kind,
+      ).toBe("compute");
+    },
+  );
+
+  it.each([301, 302, 303, 307, 308])(
+    "preserves status %i and external locations",
+    (status) => {
+      const builder = redirectBuilder();
+      builder.prerendered.redirects.set("/old", {
+        status,
+        location: "https://example.com/new?q=1#part",
+      });
+      const manifest = new ManifestGenerator("default").generate(builder);
+      expect(
+        manifest.routes.find((r) => new RegExp(r.source).test("/old"))?.target,
+      ).toEqual({
+        kind: "redirect",
+        statusCode: status,
+        targetUri: "https://example.com/new?q=1#part",
+      });
+    },
+  );
+
+  it.each([false, "auto"] as const)(
+    "keeps %j routes on compute",
+    (prerender) => {
+      const builder = redirectBuilder();
+      builder.routes[0].prerender = prerender;
+      const manifest = new ManifestGenerator("default").generate(builder);
+      expect(
+        manifest.routes.find((r) => new RegExp(r.source).test("/old"))?.target
+          .kind,
+      ).toBe("compute");
+    },
+  );
+
+  it("does not infer a static redirect from an unknown route or a lower-priority match", () => {
+    const builder = redirectBuilder();
+    const known = builder.routes[0];
+    for (const routes of [[], [{ ...known, prerender: false }, known]]) {
+      builder.routes = routes as Builder["routes"];
+      const manifest = new ManifestGenerator("default").generate(builder);
+      expect(
+        manifest.routes.find((r) => new RegExp(r.source).test("/old"))?.target
+          .kind,
+      ).toBe("compute");
+    }
+  });
+
+  it("keeps parameter-matcher ambiguity on compute", () => {
+    const builder = redirectBuilder();
+    builder.routes[0].segments = [
+      { content: "[slug=known]", dynamic: true, rest: false },
+    ];
+    const manifest = new ManifestGenerator("default").generate(builder);
+    expect(
+      manifest.routes.find((r) => new RegExp(r.source).test("/old"))?.target
+        .kind,
+    ).toBe("compute");
+  });
+
+  it("serves only enumerated dynamic redirect paths and their encoded spellings", () => {
+    const builder = fakeBuilder([], { "/old/space name": "/new" });
+    builder.routes = [
+      {
+        id: "/old/[slug]",
+        pattern: /^\/old\/[^/]+?\/?$/,
+        prerender: true,
+        segments: [
+          { content: "old", dynamic: false, rest: false },
+          { content: "[slug]", dynamic: true, rest: false },
+        ],
+      },
+    ] as Builder["routes"];
+    const manifest = new ManifestGenerator("default").generate(builder);
+    for (const pathname of ["/old/space name", "/old/space%20name"])
+      expect(
+        manifest.routes.find((r) => new RegExp(r.source).test(pathname))?.target
+          .kind,
+      ).toBe("redirect");
+    expect(
+      manifest.routes.find((r) => new RegExp(r.source).test("/old/unlisted"))
+        ?.target.kind,
+    ).toBe("compute");
+  });
+});
+
 describe("prerendered pages", () => {
   it("rewrites a page URL to the file SvelteKit wrote, with the compute as fallback", () => {
     // `/about` is served from `about.html` and `/faq` from `faq/index.html`: a
