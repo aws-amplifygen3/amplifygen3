@@ -15,7 +15,7 @@ describe("prerenderArtifactDenyRoutes", () => {
 
     expect(routes).toEqual([
       {
-        source: "^/(?:docs/faq\\.html|secret\\.html)/?$",
+        source: "^/(?!_next/).+\\.(?:html)/?$",
         target: { kind: "compute", computeName: "default" },
       },
     ]);
@@ -29,7 +29,7 @@ describe("prerenderArtifactDenyRoutes", () => {
     );
 
     expect(routes.map((r) => r.source)).toEqual([
-      "^/docs/(?:secret\\.html)/?$",
+      "^/docs/(?!_next/).+\\.(?:html)/?$",
     ]);
   });
 
@@ -37,17 +37,19 @@ describe("prerenderArtifactDenyRoutes", () => {
     expect(prerenderArtifactDenyRoutes([], "", "default")).toEqual([]);
   });
 
-  it("splits a large set of files across several routes", () => {
-    const filenames = Array.from({ length: 450 }, (_, i) => `page-${i}.html`);
+  it("uses one route however many files there are", () => {
+    const filenames = Array.from({ length: 2000 }, (_, i) => `page-${i}.html`);
 
     expect(prerenderArtifactDenyRoutes(filenames, "", "default")).toHaveLength(
-      3,
+      1,
     );
   });
 });
 
 describe("prerenderArtifactDenyRoutes pattern size", () => {
-  it("keeps every route's pattern well under the router's regex size limit", () => {
+  // The router rejects a pattern whose compiled program passes 64 KiB, which a list of
+  // about 30 long file names already does, so the route must not grow with the files.
+  it("keeps one short pattern however long the file names are", () => {
     const filenames = Array.from(
       { length: 120 },
       (_, i) => `${"long-segment-".repeat(8)}${i}.html`,
@@ -55,10 +57,8 @@ describe("prerenderArtifactDenyRoutes pattern size", () => {
 
     const routes = prerenderArtifactDenyRoutes(filenames, "", "default");
 
-    expect(routes.length).toBeGreaterThan(1);
-    for (const route of routes) {
-      expect(route.source.length).toBeLessThan(4100);
-    }
+    expect(routes).toHaveLength(1);
+    expect(routes[0].source.length).toBeLessThan(100);
   });
 });
 
@@ -89,21 +89,21 @@ describe("OpenNext hosting manifest", () => {
   it("sends each prerendered file's own URL to the compute", () => {
     const sources = manifestFor().routes.map((r) => r.source);
 
-    expect(sources).toContain("^/(?:about\\.html|index\\.html)/?$");
+    expect(sources).toContain("^/(?!_next/).+\\.(?:html)/?$");
   });
 
-  it("places the file routes after the prerender rewrites and before the catch-all", () => {
+  it("places the file route after the prerender rewrites and just before the catch-all", () => {
     const routes = manifestFor().routes;
     const lastRewrite = routes.findLastIndex(
       (r) => r.target.kind === "rewrite",
     );
     const fileRoutes = routes.findIndex(
-      (r) => r.source === "^/(?:about\\.html|index\\.html)/?$",
+      (r) => r.source === "^/(?!_next/).+\\.(?:html)/?$",
     );
     const catchAll = routes.findIndex((r) => r.source === "^/.*$");
 
     expect(fileRoutes).toBeGreaterThan(lastRewrite);
-    expect(fileRoutes).toBeLessThan(catchAll);
+    expect(fileRoutes).toBe(catchAll - 1);
   });
 
   it("keeps every prerender rewrite on a compute fallback", () => {

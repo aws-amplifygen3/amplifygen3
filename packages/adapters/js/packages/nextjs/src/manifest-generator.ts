@@ -230,8 +230,6 @@ export function generateHostingManifest(ctx: BuildContext): HostingManifest {
     });
   }
 
-  routes.push(...prerenderArtifactDenyRoutes(ctx, basePath, computeName));
-
   // 5b. public/ files. Next serves public/ in the filesystem phase, so a public
   // file must win over dynamic routes, afterFiles rewrites, and fallback rewrites
   // — but not over redirects/beforeFiles.
@@ -325,6 +323,9 @@ export function generateHostingManifest(ctx: BuildContext): HostingManifest {
   for (const route of ctx.routing.fallback) {
     routes.push(transformRouteToCompute(route, computeName));
   }
+
+  // 11b. Prerendered files at their own URLs (see prerenderArtifactRoutes).
+  routes.push(...prerenderArtifactRoutes(ctx, basePath, computeName));
 
   // 12. Catch-all fallback
   routes.push({
@@ -554,22 +555,29 @@ function statOrNull(target: string): fs.Stats | null {
   }
 }
 
-const ARTIFACT_ROUTE_CHUNK_SIZE = 200;
-const ARTIFACT_ROUTE_MAX_PATTERN_CHARS = 4000;
-
 /**
  * Prerendered pages are materialized as files whose names differ from their
  * URLs (`/secret` is `secret.html`, its RSC payload `secret.rsc.html`). The
  * catch-all static rule would serve those files at their own URLs, and a
  * middleware matcher written for `/secret` does not match `/secret.html`. Next
- * has no such URL, so send each one to the compute, which answers as Next does.
+ * has no such URL, so send them to the compute, which answers as Next does.
+ *
+ * One rule keyed on the files' extensions, placed just before the catch-all,
+ * not one alternative per file: per-file lists grow the routes by about 330
+ * bytes per page and a list long enough to be useful does not compile under
+ * the edge's regex size limit, so the deployment is rejected. Every earlier
+ * rule a request can reach here through targets the compute, and the static
+ * output holds no other file with these extensions outside `_next/` that an
+ * earlier rule does not already serve (public files, and prerenders served at
+ * their own URL, have exact routes), so the rule changes the answer only for
+ * the prerendered files.
  */
-function prerenderArtifactDenyRoutes(
+function prerenderArtifactRoutes(
   ctx: BuildContext,
   basePath: string,
   computeName: string,
 ): RouteConfiguration[] {
-  const artifactPaths = new Set<string>();
+  const extensions = new Set<string>();
   for (const prerender of ctx.outputs.prerenders) {
     if (!isFullyStaticPrerender(prerender, ctx.distDir)) {
       continue;
@@ -588,36 +596,30 @@ function prerenderArtifactDenyRoutes(
     if (destFilename === null || destFilename === routePath.slice(1)) {
       continue;
     }
-    artifactPaths.add(destFilename);
+    extensions.add(destFilename.slice(destFilename.lastIndexOf(".") + 1));
   }
+  return artifactExtensionRoutes(extensions, basePath, computeName);
+}
 
-  const routes: RouteConfiguration[] = [];
-  let chunk: string[] = [];
-  let chunkChars = 0;
-  const flush = () => {
-    if (chunk.length === 0) {
-      return;
-    }
-    routes.push({
-      source: prependBasePath(basePath, `^/(?:${chunk.join("|")})/?$`),
-      target: { kind: "compute", computeName },
-    });
-    chunk = [];
-    chunkChars = 0;
-  };
-  for (const filename of Array.from(artifactPaths).sort()) {
-    const escaped = escapeRegExp(filename);
-    if (
-      chunk.length >= ARTIFACT_ROUTE_CHUNK_SIZE ||
-      chunkChars + escaped.length + 1 > ARTIFACT_ROUTE_MAX_PATTERN_CHARS
-    ) {
-      flush();
-    }
-    chunk.push(escaped);
-    chunkChars += escaped.length + 1;
+/** The single rule [prerenderArtifactRoutes] emits, or none without files. */
+export function artifactExtensionRoutes(
+  extensions: Iterable<string>,
+  basePath: string,
+  computeName: string,
+): RouteConfiguration[] {
+  const sorted = Array.from(new Set(extensions)).sort().map(escapeRegExp);
+  if (sorted.length === 0) {
+    return [];
   }
-  flush();
-  return routes;
+  return [
+    {
+      source: prependBasePath(
+        basePath,
+        `^/(?!_next/).+\\.(?:${sorted.join("|")})/?$`,
+      ),
+      target: { kind: "compute", computeName },
+    },
+  ];
 }
 
 function escapeRegExp(literal: string): string {

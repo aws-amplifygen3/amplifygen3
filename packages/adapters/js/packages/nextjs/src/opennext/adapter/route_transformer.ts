@@ -493,45 +493,39 @@ export function toRegex(routePath: string): string {
   );
 }
 
-const ARTIFACT_ROUTE_CHUNK_SIZE = 200;
-const ARTIFACT_ROUTE_MAX_PATTERN_CHARS = 4000;
-
 /**
  * A prerendered page is a file whose name differs from its URL (`/secret` is
  * `secret.html`). The static catch-all would serve that file at its own URL,
  * where a middleware matcher written for `/secret` does not match. Next has no
- * such URL, so send each one to the compute, which answers as Next does.
+ * such URL, so send it to the compute, which answers as Next does.
+ *
+ * One rule keyed on the files' extensions, for the caller to place just before
+ * the catch-all, not one alternative per file: per-file lists grow the routes
+ * with every page, and a list long enough to be useful does not compile under
+ * the edge's regex size limit, so the deployment is rejected.
  */
 export function prerenderArtifactDenyRoutes(
   destFilenames: Iterable<string>,
   basePath: string,
   computeName: string,
 ): RouteConfiguration[] {
-  const routes: RouteConfiguration[] = [];
-  let chunk: string[] = [];
-  let chunkChars = 0;
-  const flush = () => {
-    if (chunk.length === 0) {
-      return;
-    }
-    routes.push({
-      source: prependBasePath(basePath, `^/(?:${chunk.join("|")})/?$`),
-      target: { kind: "compute", computeName },
-    });
-    chunk = [];
-    chunkChars = 0;
-  };
-  for (const filename of Array.from(new Set(destFilenames)).sort()) {
-    const escaped = filename.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (
-      chunk.length >= ARTIFACT_ROUTE_CHUNK_SIZE ||
-      chunkChars + escaped.length + 1 > ARTIFACT_ROUTE_MAX_PATTERN_CHARS
-    ) {
-      flush();
-    }
-    chunk.push(escaped);
-    chunkChars += escaped.length + 1;
+  const extensions = new Set<string>();
+  for (const filename of destFilenames) {
+    extensions.add(filename.slice(filename.lastIndexOf(".") + 1));
   }
-  flush();
-  return routes;
+  const sorted = Array.from(extensions)
+    .sort()
+    .map((ext) => ext.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (sorted.length === 0) {
+    return [];
+  }
+  return [
+    {
+      source: prependBasePath(
+        basePath,
+        `^/(?!_next/).+\\.(?:${sorted.join("|")})/?$`,
+      ),
+      target: { kind: "compute", computeName },
+    },
+  ];
 }
