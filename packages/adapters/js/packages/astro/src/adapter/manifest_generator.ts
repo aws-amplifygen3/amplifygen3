@@ -6,6 +6,7 @@ import {
   AstroRedirectRule,
   AstroRewriteRule,
 } from "./astro_build_analyzer.js";
+import { supportsTrailingSlashRedirect } from "./astro_version.js";
 import { isStaticBuildOutput } from "./build_output.js";
 import {
   basedIndexPattern,
@@ -516,6 +517,7 @@ export class ManifestGenerator {
         basePath,
         imageSettings,
         imageEndpointRoute,
+        hasMiddleware,
       );
       // `hasMiddleware` means the build produced a middleware compute, which only
       // happens in edge mode — so it is honoured even for a static build. An app that
@@ -581,6 +583,7 @@ export class ManifestGenerator {
     basePath: string = "",
     imageSettings?: ImageSettings,
     imageEndpointRoute: string = DEFAULT_IMAGE_ENDPOINT_ROUTE,
+    hasEdgeMiddleware: boolean = false,
   ): RouteConfiguration[] {
     // Category arrays — assembled separately, concatenated in order
     const staticAssetRoutes: RouteConfiguration[] = []; // 1. /_astro/*
@@ -762,7 +765,8 @@ export class ManifestGenerator {
               ? routeInfo.patternRegex
               : this.convertRoutePattern(routePath);
 
-            // For non-catch-all SSR page routes, emit trailing slash redirect
+            // Let Astro normalize SSR URLs with the original query and method.
+            // A fixed manifest redirect loses the query before rendering.
             if (
               routeInfo.type === "page" &&
               routePath !== "/*" &&
@@ -774,7 +778,25 @@ export class ManifestGenerator {
                 basePath,
               );
               if (slashRedirect) {
-                ssrRoutes.push(slashRedirect);
+                // Keep hosting redirects with pre-routing edge middleware,
+                // and on versions without App normalization. Their existing
+                // query-dropping behavior is unchanged.
+                ssrRoutes.push(
+                  !hasEdgeMiddleware &&
+                    supportsTrailingSlashRedirect(buildOutput.astroVersion)
+                    ? {
+                        source: slashRedirect.source,
+                        target: {
+                          kind: "compute",
+                          computeName: this.computeName,
+                        },
+                        fallback: {
+                          kind: "compute",
+                          computeName: this.computeName,
+                        },
+                      }
+                    : slashRedirect,
+                );
               }
             }
 
