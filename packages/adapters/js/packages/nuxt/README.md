@@ -67,6 +67,13 @@ export default defineNuxtConfig({
 });
 ```
 
+For an app with `app.baseURL: "/docs/"`, a local source such as
+`<NuxtImg src="/sample.png" width="640" />` is fetched from
+`/docs/sample.png` by the optimizer. The optimizer endpoint defaults to
+`/docs/_ipx`; setting `amplify.baseURL` changes that endpoint independently of
+the source path. Sources already under the app base are not prefixed twice,
+and remote URLs are left unchanged.
+
 Apps that configure their own image provider are left untouched.
 
 ## Logging

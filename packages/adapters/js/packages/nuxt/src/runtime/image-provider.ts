@@ -35,6 +35,7 @@ interface ImageModifiers {
 interface GetImageParams {
   modifiers?: ImageModifiers;
   baseURL?: string;
+  appBaseURL?: string;
 }
 
 interface ImageContext {
@@ -65,7 +66,7 @@ export const getImage: ProviderGetImage = (src, params = {}, ctx = {}) => {
   const width = snapWidth(Number(modifiers.width) || 0, ctx.options?.screens);
 
   const query = new URLSearchParams();
-  query.set("url", src);
+  query.set("url", resolveSource(src, params.appBaseURL));
   query.set("w", String(width));
 
   const format = normalizeFormat(modifiers.format);
@@ -116,6 +117,22 @@ function snapWidth(
     return requested;
   }
   return sizes.find((size) => size >= requested) ?? largest;
+}
+
+/** Local originals live under the app base, independently of the optimizer. */
+function resolveSource(src: string, appBaseURL = "/"): string {
+  if (
+    !appBaseURL ||
+    appBaseURL === "/" ||
+    /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(src)
+  ) {
+    return src;
+  }
+  const base = `/${appBaseURL.replace(/^\/+|\/+$/g, "")}`;
+  if (src === base || src.startsWith(`${base}/`)) {
+    return src;
+  }
+  return `${base}/${src.replace(/^\//, "")}`;
 }
 
 function normalizeFormat(format?: string): string | undefined {
