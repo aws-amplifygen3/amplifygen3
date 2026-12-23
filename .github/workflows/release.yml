@@ -89,7 +89,7 @@ jobs:
           cache-dependency-path: packages/adapters/js/package-lock.json
       - run: npm ci --no-audit --no-fund
       - id: select
-        uses: changesets/action/select-mode@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        uses: changesets/action/select-mode@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
           cwd: packages/adapters/js
 
