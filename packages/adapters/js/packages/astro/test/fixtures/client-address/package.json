@@ -1,0 +1,13 @@
+{
+  "name": "@aws-amplifygen3/astro-client-address-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "astro build"
+  },
+  "dependencies": {
+    "@aws-amplifygen3/adapter-astro": "*",
+    "astro": "^7.4.13"
+  }
+}
