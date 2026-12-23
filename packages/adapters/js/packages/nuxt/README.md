@@ -105,3 +105,17 @@ peer dependency tree.
 
 Manifest generation validates every emitted route source with the hosting
 platform's fancy-regex engine, so invalid patterns fail the build before deployment.
+
+## Static image generation
+
+For `nuxt generate` or `nitro.static: true`, the module keeps Nuxt Image's
+native static provider flow. Images rendered during prerendering are optimized
+at build time and deployed alongside the generated pages; no runtime image
+optimization route or compute server is required. SSR builds keep using the
+Amplify image optimizer.
+
+Nuxt Image options such as `image.screens` and `image.ipx.baseURL` are retained.
+`amplify.baseURL` configures the runtime optimizer and does not replace the
+static provider's endpoint. Nuxt Image's normal prerendering requirements still
+apply: images that are not rendered while generating the site need explicit
+prerender configuration, particularly with `ssr: false`.

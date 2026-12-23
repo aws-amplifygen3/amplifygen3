@@ -15,6 +15,21 @@ permissions:
   contents: read
 
 jobs:
+  static-images:
+    strategy:
+      fail-fast: false
+      matrix:
+        nuxt: ["3.21.11", "4.7.1"]
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: nuxt
+      package-name: "@aws-amplifygen3/adapter-nuxt"
+      fixture-dir: packages/nuxt/test/fixtures/static-images-fixture
+      output-test: nuxt-static-images.mjs
+      fixture-build-command: "generate"
+      fixture-install-flags: "--legacy-peer-deps nuxt@${{ matrix.nuxt }}"
+      artifact-name: nuxt-static-images-${{ matrix.nuxt }}
+
   integration:
     uses: ./.github/workflows/_adapter-integration.yml
     with:

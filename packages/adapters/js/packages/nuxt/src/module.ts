@@ -96,6 +96,13 @@ export default defineNuxtModule<AmplifyImageModuleOptions>({
       return;
     }
 
+    // Static output has no runtime optimizer. Keep Nuxt Image's ipxStatic flow
+    // so prerendered pages ship their optimized image files with the site.
+    if (nuxt.options._generate || nuxt.options.nitro?.static) {
+      await installModule("@nuxt/image", image);
+      return;
+    }
+
     const appBaseURL =
       (nuxt.options.app as { baseURL?: string } | undefined)?.baseURL ?? "/";
     const baseURL = resolveBaseURL(options.baseURL, image, appBaseURL);
