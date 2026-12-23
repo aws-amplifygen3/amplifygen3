@@ -52,6 +52,22 @@ adapter: amplify({
   middleware compute. `all` (default) covers every request including assets;
   `routes` covers the app's routes and unclaimed paths only.
 
+### `Astro.locals` with `middlewareMode: "edge"`
+
+Middleware and the page render in different computes, so `locals` travel to the
+render in a signed request header.
+
+- Only JSON-serializable values cross: strings, numbers, booleans, `null`,
+  arrays and plain objects. Other values (a `Date`, a class instance, a
+  function, `undefined`) are dropped by key, and the compute logs which keys.
+- The serialized locals can be at most 4,096 bytes (UTF-8). Above that, the
+  page renders without forwarded locals and the compute logs the size. Keep
+  request context such as a user id in `locals`, and fetch larger data in the
+  page.
+- A request that skew protection or a phased rollout sends to another
+  deployment renders without forwarded locals, because each build signs with
+  its own key.
+
 ## Features
 
 - SSR, prerendering, and hybrid output

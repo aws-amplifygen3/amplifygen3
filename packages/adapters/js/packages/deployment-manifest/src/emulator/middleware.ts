@@ -259,7 +259,45 @@ export function decodeOutcome(
   return { kind: "passthrough" };
 }
 
-/** Applies `modifiedRequest` request-side changes to the incoming request in place. */
+/**
+ * Request headers the hosting platform reserves, so a middleware edit may not touch
+ * them: the `x-amplify-*` namespace, the deployment identity it stamps on every
+ * origin request, and message framing. The platform drops such an edit with a
+ * warning and forwards the request without it, so a middleware that relies on one
+ * works here only if the emulator does the same.
+ */
+const RESERVED_REQUEST_HEADER_PREFIXES = ["x-amplify-"];
+const ROUTER_OWNED_REQUEST_HEADERS = new Set([
+  "x-deployment-id",
+  "x-project-id",
+  "content-length",
+  "transfer-encoding",
+  "content-encoding",
+  "connection",
+]);
+
+/** Reserved names already warned about, so a middleware that always sets one does not flood the log. */
+const warnedReservedRequestHeaders = new Set<string>();
+
+/** Whether the platform router refuses a middleware edit to request header `name`. */
+export function isReservedRequestHeader(name: string): boolean {
+  const lower = name.toLowerCase();
+  return (
+    RESERVED_REQUEST_HEADER_PREFIXES.some((prefix) =>
+      lower.startsWith(prefix),
+    ) || ROUTER_OWNED_REQUEST_HEADERS.has(lower)
+  );
+}
+
+/**
+ * Applies `modifiedRequest` request-side changes to the incoming request in place.
+ *
+ * `remove` deletes the first value EQUAL to the op's value, as the router does; a
+ * header whose value differs is left alone. Adapters clear a header with `set ""`
+ * followed by `remove ""`. Node joins a repeated request header into one
+ * comma-separated value, so a `remove` of one of several client-sent copies matches
+ * nothing here, where the router would remove that copy.
+ */
 export function applyRequestModifications(
   req: IncomingMessage,
   outcome: Extract<MiddlewareOutcome, { kind: "modifiedRequest" }>,
@@ -268,11 +306,37 @@ export function applyRequestModifications(
   if (outcome.method) req.method = outcome.method;
   for (const op of outcome.requestHeaderOps) {
     const key = op.name.toLowerCase();
+    if (isReservedRequestHeader(key)) {
+      if (!warnedReservedRequestHeaders.has(key)) {
+        warnedReservedRequestHeaders.add(key);
+        console.warn(
+          `Not applying middleware request header edit to reserved header "${key}"`,
+        );
+      }
+      continue;
+    }
     if (op.op === "remove") {
-      delete req.headers[key];
+      removeFirstValue(req, key, op.value);
     } else {
       req.headers[key] = op.value;
     }
+  }
+}
+
+function removeFirstValue(
+  req: IncomingMessage,
+  key: string,
+  value: string,
+): void {
+  const current = req.headers[key];
+  if (Array.isArray(current)) {
+    const at = current.indexOf(value);
+    if (at === -1) return;
+    const rest = current.filter((_, i) => i !== at);
+    if (rest.length === 0) delete req.headers[key];
+    else req.headers[key] = rest;
+  } else if (current === value) {
+    delete req.headers[key];
   }
 }
 
