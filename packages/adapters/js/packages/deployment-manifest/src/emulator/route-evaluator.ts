@@ -63,12 +63,13 @@ export function resolveTarget(
     return route.target ?? route.fallback;
   }
 
+  // An unmet condition skips the route, as on the platform router: `fallback`
+  // is what serves when the target misses, never an else branch.
   const parsed = url.parse(req.url ?? "/", true);
-  const conditionMet = evaluateCondition(route.condition, req, parsed);
-  if (conditionMet) {
-    return route.target ?? route.fallback;
+  if (!evaluateCondition(route.condition, req, parsed)) {
+    return undefined;
   }
-  return route.fallback;
+  return route.target ?? route.fallback;
 }
 
 function evaluateCondition(

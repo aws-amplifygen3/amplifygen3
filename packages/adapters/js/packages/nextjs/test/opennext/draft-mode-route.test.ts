@@ -22,7 +22,7 @@ describe("OpenNext manifest — draft mode", () => {
     const manifest = generateHostingManifest(makeMockOptions(), "default");
     const draft = manifest.routes.find((r) => r.lifecycle === "preCache");
     expect(draft).toBeDefined();
-    // Without the cookie the request must fall through, so no fallback.
+    // Without the cookie the route is skipped; it has only a compute target.
     expect(draft!.fallback).toBeUndefined();
     expect(draft!.condition).toEqual({
       operationType: "Header",

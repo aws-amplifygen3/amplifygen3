@@ -463,8 +463,8 @@ async function handleRequest(
   // ─── route resolution ────────────────────────────────────────────────────
   // First match wins, except that a `headers`-kind route is non-terminal: its
   // headers accumulate and evaluation continues with the routes after it. A
-  // route whose condition fails and that has no fallback is skipped the same
-  // way. The serving route's own headers win over accumulated ones.
+  // route whose condition fails is skipped the same way, as the platform
+  // does. The serving route's own headers win over accumulated ones.
   const urlPath = (req.url ?? "/").split("?")[0];
   let accumulatedHeaders: Record<string, string> = {};
   let fromIndex = 0;
@@ -489,8 +489,9 @@ async function handleRequest(
     const target = resolveTarget(route, req);
     if (target === undefined) continue;
 
-    // Route headers apply only when the route's own target was selected, not
-    // when a failed condition sent the request to its fallback.
+    // Route headers apply only when the route's own target was selected. (A
+    // route with no target, which the platform rejects, serves its fallback
+    // here without them.)
     const ownTargetSelected = target === route.target;
     const routeHeaders = ownTargetSelected
       ? { ...accumulatedHeaders, ...route.headers }

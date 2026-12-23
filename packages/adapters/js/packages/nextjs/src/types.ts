@@ -30,12 +30,26 @@ export interface RoutesManifestHeader {
   locale?: boolean;
 }
 
+/**
+ * `routing.rsc` as Next 16.2 and later report it. The fields past the first
+ * four are optional so hand-built contexts in tests type-check; readers fall
+ * back to Next's own values.
+ */
 export interface RoutesManifestRsc {
   header: string;
   varyHeader: string;
   contentTypeHeader: string;
   prefetchHeader: string;
-  suffixes: {
+  didPostponeHeader?: string;
+  suffix?: string;
+  prefetchSegmentHeader?: string;
+  prefetchSegmentSuffix?: string;
+  prefetchSegmentDirSuffix?: string;
+  clientParamParsing?: boolean;
+  clientParamParsingOrigins?: string[];
+  dynamicRSCPrerender?: boolean;
+  /** Not reported by Next 16; kept for existing test fixtures only. */
+  suffixes?: {
     static: string;
     dynamic: string;
     prefetch: string;

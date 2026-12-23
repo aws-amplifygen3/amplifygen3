@@ -7,6 +7,7 @@ import {
   generateStaticExportManifest,
   computeRouteOwnedUrlPaths,
   prerenderDestFilename,
+  RSC_ROUTES_BUDGET_BYTES,
   transformConditions,
   transformConditionEntries,
   toFancyRegex,
@@ -694,8 +695,8 @@ describe("generateHostingManifest", () => {
     });
     // Should also have condition from the missing header
     expect(redirect!.condition).toBeDefined();
-    // A conditioned route has no fallback: when the condition fails the
-    // request falls through instead of being caught by this route.
+    // A conditioned route has no fallback: it serves only its own target, and
+    // an unmet condition skips it.
     expect(redirect!.fallback).toBeUndefined();
   });
 
@@ -2073,8 +2074,8 @@ describe("draft mode", () => {
       value: "__prerender_bypass=abc123",
       operation: "Contains",
     });
-    // A request without the cookie must fall through to the routes below;
-    // a fallback here would send every non-draft request to its target.
+    // A request without the cookie skips the route; it serves only its
+    // compute target.
     expect(draft!.fallback).toBeUndefined();
     // After the hashed asset route, before anything a page could resolve to.
     expect(manifest.routes.indexOf(draft!)).toBe(1);
@@ -2717,5 +2718,499 @@ describe("generateHostingManifest — headers() rule validation", () => {
     expect(() => generateHostingManifest(ctx)).toThrow(
       'Invalid header "x bad" in headers() rule (source: /secure): Header name must be a valid HTTP token',
     );
+  });
+});
+
+describe("RSC requests to fully static App Router pages", () => {
+  const RSC_HEADERS = {
+    vary: "rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch",
+    "content-type": "text/x-component",
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/about/page",
+  };
+  const NEXT16_RSC = {
+    header: "rsc",
+    varyHeader:
+      "rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch",
+    contentTypeHeader: "text/x-component",
+    prefetchHeader: "next-router-prefetch",
+    didPostponeHeader: "x-nextjs-postponed",
+    suffix: ".rsc",
+    prefetchSegmentHeader: "next-router-segment-prefetch",
+    prefetchSegmentSuffix: ".segment.rsc",
+    prefetchSegmentDirSuffix: ".segments",
+    clientParamParsing: false,
+    dynamicRSCPrerender: false,
+  };
+
+  function prerender(
+    pathname: string,
+    contentType: string,
+    extra: {
+      headers?: Record<string, string>;
+      initialRevalidate?: number | false;
+      renderingMode?: "STATIC" | "PARTIALLY_STATIC";
+    } = {},
+  ) {
+    return {
+      type: "PRERENDER" as const,
+      id: `prerender-${pathname}`,
+      pathname,
+      parentOutputId: "app-page",
+      groupId: 1,
+      config: { renderingMode: extra.renderingMode ?? ("STATIC" as const) },
+      fallback: {
+        filePath: `/project/.next/server/app${pathname}`,
+        initialRevalidate: extra.initialRevalidate ?? (false as const),
+        initialHeaders: { "content-type": contentType, ...extra.headers },
+      },
+    };
+  }
+
+  /** The HTML page, its `.rsc` payload and two segments, as Next 16 reports them. */
+  function pageWithPayloads(page: string, file: string, segmentKeys: string[]) {
+    return [
+      prerender(page, "text/html; charset=utf-8"),
+      prerender(`${file}.rsc`, "text/x-component", { headers: RSC_HEADERS }),
+      ...segmentKeys.map((key) =>
+        prerender(`${file}.segments${key}.segment.rsc`, "text/x-component", {
+          headers: { ...RSC_HEADERS, "x-nextjs-postponed": "2" },
+        }),
+      ),
+    ];
+  }
+  const aboutPage = () =>
+    pageWithPayloads("/about", "/about", ["/_tree", "/about/__PAGE__"]);
+
+  function manifestFor(
+    prerenders: any[],
+    config: Record<string, unknown> = {},
+    rsc: any = NEXT16_RSC,
+  ) {
+    const base = createMinimalBuildContext();
+    return generateHostingManifest(
+      createMinimalBuildContext({
+        config,
+        routing: { ...base.routing, rsc },
+        outputs: { ...base.outputs, prerenders },
+      }),
+    );
+  }
+
+  function summarize(route: any) {
+    return {
+      condition: route.condition,
+      target:
+        route.target.kind === "rewrite"
+          ? `rewrite ${route.target.targetUri}`
+          : route.target.kind,
+      fallback: route.fallback?.kind,
+    };
+  }
+
+  const isRsc = {
+    operationType: "Header",
+    key: "rsc",
+    value: "1",
+    operation: "Eq",
+  };
+  const isPrefetch = { ...isRsc, key: "next-router-prefetch" };
+  const segment = (value: string, operation = "Eq") => ({
+    operationType: "Header",
+    key: "next-router-segment-prefetch",
+    value,
+    operation,
+  });
+
+  it("orders segment, unknown-segment and navigation rules ahead of the HTML rewrite", () => {
+    const manifest = manifestFor(aboutPage());
+    expect(() => validateHostingManifest(manifest)).not.toThrow();
+    const source = manifest.routes.find(
+      (r) =>
+        r.target.kind === "rewrite" && r.target.targetUri === "/about.html",
+    )!.source;
+    const forPage = manifest.routes.filter(
+      (r) => r.source === source && r.methods?.includes("GET"),
+    );
+    expect(forPage.map(summarize)).toEqual([
+      {
+        condition: { and: [isRsc, isPrefetch, segment("/_tree")] },
+        target: "rewrite /about.segments/_tree.segment.rsc.html",
+        fallback: "compute",
+      },
+      {
+        condition: { and: [isRsc, isPrefetch, segment("/about/__PAGE__")] },
+        target: "rewrite /about.segments/about/__PAGE__.segment.rsc.html",
+        fallback: "compute",
+      },
+      {
+        condition: { and: [isRsc, isPrefetch, segment("/", "StartsWith")] },
+        target: "compute",
+        fallback: undefined,
+      },
+      {
+        condition: isRsc,
+        target: "rewrite /about.rsc.html",
+        fallback: "compute",
+      },
+      {
+        condition: undefined,
+        target: "rewrite /about.html",
+        fallback: "compute",
+      },
+    ]);
+  });
+
+  it("gives every conditioned rewrite a compute fallback", () => {
+    const manifest = manifestFor([
+      ...aboutPage(),
+      ...pageWithPayloads("/", "/index", ["/_tree", "/__PAGE__"]),
+    ]);
+    const conditionedRewrites = manifest.routes.filter(
+      (r) => r.condition && r.target.kind === "rewrite",
+    );
+    expect(conditionedRewrites.length).toBe(6);
+    for (const route of conditionedRewrites) {
+      expect(route.fallback).toEqual({
+        kind: "compute",
+        computeName: "default",
+      });
+    }
+  });
+
+  it("serves payloads with Next's headers and a viewer Cache-Control that is not stored", () => {
+    const manifest = manifestFor(aboutPage());
+    const byTarget = (uri: string) =>
+      manifest.routes.find(
+        (r) => r.target.kind === "rewrite" && r.target.targetUri === uri,
+      )!;
+    const navigation = byTarget("/about.rsc.html");
+    expect(navigation.target).toMatchObject({
+      cacheControl: "public, max-age=3600",
+    });
+    expect(navigation.headers).toEqual({
+      "content-type": "text/x-component",
+      vary: NEXT16_RSC.varyHeader,
+      "x-nextjs-stale-time": "300",
+      "x-nextjs-prerender": "1",
+      "cache-control":
+        "private, no-cache, no-store, max-age=0, must-revalidate",
+    });
+    // The client discards a segment response without x-nextjs-postponed: 2.
+    expect(byTarget("/about.segments/_tree.segment.rsc.html").headers).toEqual({
+      ...navigation.headers,
+      "x-nextjs-postponed": "2",
+    });
+    expect(byTarget("/about.html").headers).toEqual({
+      vary: NEXT16_RSC.varyHeader,
+    });
+  });
+
+  it("names the root page's payloads index.rsc under basePath", () => {
+    const manifest = manifestFor(
+      pageWithPayloads("/docs", "/docs/index", ["/_tree", "/__PAGE__"]),
+      {
+        basePath: "/docs",
+      },
+    );
+    const navigation = manifest.routes.find(
+      (r) => r.condition && "key" in r.condition && r.target.kind === "rewrite",
+    )!;
+    expect(navigation.target).toMatchObject({
+      targetUri: "/docs/index.rsc.html",
+    });
+    // Same source as the page's HTML rewrite, so the two always agree on
+    // which URLs are the root page.
+    const html = manifest.routes.find(
+      (r) =>
+        r.target.kind === "rewrite" &&
+        r.target.targetUri === "/docs/index.html",
+    )!;
+    expect(navigation.source).toBe(html.source);
+    expect(new RegExp(navigation.source).test("/docs")).toBe(true);
+    expect(new RegExp(navigation.source).test("/docs/about")).toBe(false);
+    expect(
+      manifest.routes.some(
+        (r) =>
+          r.target.kind === "rewrite" &&
+          r.target.targetUri === "/docs/index.segments/_tree.segment.rsc.html",
+      ),
+    ).toBe(true);
+  });
+
+  it.each([
+    { config: {}, url: "/", file: "/index.rsc.html", not: ["//"] },
+    {
+      config: { trailingSlash: true },
+      url: "/",
+      file: "/index.rsc.html",
+      not: ["//"],
+    },
+    {
+      config: { basePath: "/docs" },
+      url: "/docs",
+      file: "/docs/index.rsc.html",
+      not: ["/docs//", "/docsx"],
+    },
+    {
+      config: { basePath: "/docs", trailingSlash: true },
+      url: "/docs/",
+      file: "/docs/index.rsc.html",
+      not: ["/docs//", "/docs"],
+    },
+  ])(
+    "matches the root page's own URL $url with config $config",
+    ({ config, url, file, not }) => {
+      const base = (config as { basePath?: string }).basePath ?? "";
+      const manifest = manifestFor(
+        pageWithPayloads(base || "/", `${base}/index`, ["/_tree"]),
+        config,
+      );
+      const navigation = manifest.routes.find(
+        (r) => r.target.kind === "rewrite" && r.target.targetUri === file,
+      )!;
+      const html = manifest.routes.find(
+        (r) =>
+          r.target.kind === "rewrite" &&
+          r.target.targetUri === file.replace(".rsc.html", ".html"),
+      )!;
+      for (const route of [navigation, html]) {
+        expect(new RegExp(route.source).test(url)).toBe(true);
+        for (const other of not) {
+          expect(new RegExp(route.source).test(other)).toBe(false);
+        }
+      }
+    },
+  );
+
+  it("matches the trailing-slash URL when trailingSlash is set", () => {
+    const manifest = manifestFor(aboutPage(), {
+      trailingSlash: true,
+    });
+    const navigation = manifest.routes.find(
+      (r) =>
+        r.target.kind === "rewrite" && r.target.targetUri === "/about.rsc.html",
+    )!;
+    expect(new RegExp(navigation.source).test("/about/")).toBe(true);
+  });
+
+  it("falls back to Next's header names when routing.rsc omits them", () => {
+    const manifest = manifestFor(
+      aboutPage(),
+      {},
+      {
+        header: "RSC",
+        varyHeader: "RSC, Next-Router-State-Tree, Next-Router-Prefetch",
+        contentTypeHeader: "text/x-component",
+        prefetchHeader: "Next-Router-Prefetch",
+      },
+    );
+    const conditions = manifest.routes
+      .filter((r) => r.condition)
+      .map((r) => JSON.stringify(r.condition));
+    expect(conditions.join()).not.toMatch(/"key":"[^"]*[A-Z]/);
+    expect(conditions.join()).toContain('"key":"next-router-segment-prefetch"');
+  });
+
+  it("adds no RSC rules for pages without a fully static .rsc payload", () => {
+    const manifest = manifestFor([
+      // Pages Router: HTML only.
+      prerender("/legacy", "text/html; charset=utf-8"),
+      // ISR: the page is not materialized at all.
+      prerender("/isr", "text/html; charset=utf-8", { initialRevalidate: 60 }),
+      prerender("/isr.rsc", "text/x-component", { initialRevalidate: 60 }),
+      // PPR.
+      prerender("/ppr", "text/html; charset=utf-8", {
+        renderingMode: "PARTIALLY_STATIC",
+      }),
+      prerender("/ppr.rsc", "text/x-component", {
+        renderingMode: "PARTIALLY_STATIC",
+      }),
+      // Static HTML whose flight payload revalidates.
+      prerender("/mixed", "text/html; charset=utf-8"),
+      prerender("/mixed.rsc", "text/x-component", { initialRevalidate: 60 }),
+    ]);
+    expect(manifest.routes.filter((r) => r.condition)).toEqual([]);
+    const legacy = manifest.routes.find(
+      (r) =>
+        r.target.kind === "rewrite" && r.target.targetUri === "/legacy.html",
+    )!;
+    expect(legacy.headers).toBeUndefined();
+  });
+
+  describe("routes size budget", () => {
+    const blogPages = (n: number) =>
+      Array.from({ length: n }, (_, i) =>
+        pageWithPayloads(`/blog/post-${i}`, `/blog/post-${i}`, [
+          "/_tree",
+          `/blog/post-${i}/__PAGE__`,
+        ]),
+      ).flat();
+    const routesBytes = (m: { routes: unknown[] }) =>
+      Buffer.byteLength(JSON.stringify(m.routes));
+    const segmentPrefetchAny = {
+      and: [isRsc, isPrefetch, segment("/", "StartsWith")],
+    };
+    const rewritesTo = (m: { routes: any[] }, test: (uri: string) => boolean) =>
+      m.routes.filter(
+        (r) => r.target.kind === "rewrite" && test(r.target.targetUri),
+      );
+    const segmentRewrites = (m: { routes: any[] }) =>
+      rewritesTo(m, (uri) => uri.includes(".segments/"));
+    const navigationRewrites = (m: { routes: any[] }) =>
+      rewritesTo(
+        m,
+        (uri) => uri.endsWith(".rsc.html") && !uri.includes(".segments/"),
+      );
+    const siteWideRules = (m: { routes: any[] }) =>
+      m.routes.filter((r) => r.condition && r.source.includes("(?:/(?!_next/"));
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it.each([
+      { pages: 120, basePath: "", condition: () => segmentPrefetchAny },
+      { pages: 120, basePath: "/docs", condition: () => segmentPrefetchAny },
+      { pages: 400, basePath: "", condition: () => isRsc },
+      { pages: 400, basePath: "/docs", condition: () => isRsc },
+    ])(
+      "places the site-wide rule after redirects and beforeFiles and ahead of every page ($pages pages, basePath '$basePath')",
+      ({ pages, basePath, condition }) => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const base = createMinimalBuildContext();
+        const prefix = (p: string) => `${basePath}${p}`;
+        const manifest = generateHostingManifest(
+          createMinimalBuildContext({
+            config: basePath ? { basePath } : {},
+            routing: {
+              ...base.routing,
+              rsc: NEXT16_RSC,
+              beforeMiddleware: [
+                {
+                  sourceRegex: `^${prefix("/legacy")}$`,
+                  destination: prefix("/about"),
+                  status: 308,
+                },
+              ],
+              beforeFiles: [
+                {
+                  sourceRegex: `^${prefix("/old")}$`,
+                  destination: prefix("/new"),
+                },
+              ],
+            },
+            outputs: {
+              ...base.outputs,
+              prerenders: blogPages(pages).map((p) => ({
+                ...p,
+                pathname: prefix(p.pathname),
+              })),
+            },
+          }),
+        );
+        const [rule, ...others] = siteWideRules(manifest);
+        expect(others).toEqual([]);
+        expect(rule.condition).toEqual(condition());
+        const at = manifest.routes.indexOf(rule);
+        const redirect = manifest.routes.findIndex(
+          (r) => r.target.kind === "redirect" && r.source.includes("legacy"),
+        );
+        const beforeFiles = manifest.routes.findIndex((r) =>
+          r.source.includes("old"),
+        );
+        const firstHtml = manifest.routes.findIndex(
+          (r) =>
+            r.target.kind === "rewrite" &&
+            r.target.targetUri.endsWith(".html") &&
+            !r.target.targetUri.endsWith(".rsc.html"),
+        );
+        expect(redirect).toBeGreaterThanOrEqual(0);
+        expect(beforeFiles).toBeGreaterThanOrEqual(0);
+        expect(at).toBeGreaterThan(redirect);
+        expect(at).toBeGreaterThan(beforeFiles);
+        expect(at).toBeLessThan(firstHtml);
+        expect(manifest.routes.at(-1)!.source).toBe("^/.*$");
+        const source = new RegExp(rule.source);
+        expect(source.test(prefix("/blog/post-7"))).toBe(true);
+        expect(source.test(prefix("/_next/static/a.js"))).toBe(false);
+        if (basePath) {
+          expect(source.test(basePath)).toBe(true);
+          expect(source.test("/blog/post-7")).toBe(false);
+        }
+      },
+    );
+
+    it("warns that the deployment may be rejected when even one rule leaves the routes over the budget", () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      manifestFor(blogPages(700));
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("the deployment may be rejected"),
+      );
+    });
+
+    it("keeps every per-page rule when the routes fit", () => {
+      const manifest = manifestFor(blogPages(20));
+      expect(segmentRewrites(manifest)).toHaveLength(40);
+      expect(navigationRewrites(manifest)).toHaveLength(20);
+      expect(siteWideRules(manifest)).toEqual([]);
+    });
+
+    it("sends segment prefetches to the compute with one rule when the per-page segment rules do not fit", () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const manifest = manifestFor(blogPages(120));
+      expect(() => validateHostingManifest(manifest)).not.toThrow();
+      expect(routesBytes(manifest)).toBeLessThanOrEqual(
+        RSC_ROUTES_BUDGET_BYTES,
+      );
+      expect(segmentRewrites(manifest)).toEqual([]);
+      expect(navigationRewrites(manifest)).toHaveLength(120);
+      const [rule, ...others] = siteWideRules(manifest);
+      expect(others).toEqual([]);
+      expect(rule).toMatchObject({
+        condition: { and: [isRsc, isPrefetch, segment("/", "StartsWith")] },
+        target: { kind: "compute", computeName: "default" },
+      });
+      // Ahead of every page's navigation rule, so it sees segment prefetches first.
+      expect(manifest.routes.indexOf(rule)).toBeLessThan(
+        manifest.routes.indexOf(navigationRewrites(manifest)[0]),
+      );
+      expect(new RegExp(rule.source).test("/blog/post-7")).toBe(true);
+      expect(new RegExp(rule.source).test("/_next/static/a.js")).toBe(false);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("segment prefetches are served by the compute"),
+      );
+    });
+
+    it("sends every RSC request to the compute with one rule when the navigation rules do not fit either", () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const manifest = manifestFor(blogPages(400));
+      expect(() => validateHostingManifest(manifest)).not.toThrow();
+      expect(segmentRewrites(manifest)).toEqual([]);
+      expect(navigationRewrites(manifest)).toEqual([]);
+      const [rule, ...others] = siteWideRules(manifest);
+      expect(others).toEqual([]);
+      expect(rule).toMatchObject({
+        condition: isRsc,
+        target: { kind: "compute", computeName: "default" },
+      });
+      const html = rewritesTo(manifest, (uri) => uri.endsWith("0.html"));
+      expect(html.length).toBeGreaterThan(0);
+      for (const route of html) expect(route.headers).toBeUndefined();
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("RSC requests are served by the compute"),
+      );
+      expect(routesBytes(manifest)).toBeLessThanOrEqual(
+        RSC_ROUTES_BUDGET_BYTES,
+      );
+      expect(warn).not.toHaveBeenCalledWith(
+        expect.stringContaining("may be rejected"),
+      );
+
+      // At most one rule more than the same site without flight payloads.
+      const htmlOnly = manifestFor(
+        blogPages(400).filter((p) => !p.pathname.includes(".")),
+      );
+      expect(routesBytes(manifest) - routesBytes(htmlOnly)).toBeLessThan(400);
+    });
   });
 });

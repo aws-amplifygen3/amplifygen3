@@ -19,10 +19,10 @@ import {
   transformHeaderRule,
   isConditionalHeaderRule,
   createSlashRedirect,
-  toRegex,
   toTrailingSlashRegex,
   prependBasePath,
   buildComputeRoute,
+  prerenderPageSource,
   validateCacheControl,
   generateMiddlewareSection,
   prerenderArtifactDenyRoutes,
@@ -134,8 +134,8 @@ export function generateHostingManifest(
       },
       lifecycle: "preCache",
       target: { kind: "compute", computeName },
-      // No fallback: a request without the cookie must fall through to the
-      // routes below, not be sent to a target of this route.
+      // A request without the cookie skips this route (an unmet condition
+      // skips a route; a fallback only serves when the target misses).
     });
   }
 
@@ -174,6 +174,25 @@ export function generateHostingManifest(
   // Static-first rules for all prerendered pages. Must precede the dynamic
   // route regexes so exact paths like /en match before /[locale].
   // Uses a rewrite to map the URL to the .html file in the static bucket.
+  //
+  // App Router navigations and prefetches fetch the page URL with `RSC: 1`;
+  // the HTML rewrites below would answer them with HTML and the client would
+  // fall back to a full page load. One rule ahead of them sends every such
+  // request to Next (one rule, not one per page, keeps large sites' routes
+  // within the platform's size limit).
+  if (prerenderedPages.length > 0) {
+    routes.push({
+      source: `^${basePath}(?:/(?!_next/(?:static|image)(?:/|$)).*)?$`,
+      methods: ["GET", "HEAD"],
+      condition: {
+        operationType: "Header",
+        key: "rsc",
+        value: "1",
+        operation: "Eq",
+      },
+      target: { kind: "compute", computeName },
+    });
+  }
   for (const page of prerenderedPages) {
     const redirect = createSlashRedirect(
       page.routePath,
@@ -182,11 +201,7 @@ export function generateHostingManifest(
     );
     routes.push(redirect);
 
-    const baseRegex = toRegex(page.routePath);
-    const source = prependBasePath(
-      basePath,
-      toTrailingSlashRegex(baseRegex, trailingSlash),
-    );
+    const source = prerenderPageSource(page.routePath, basePath, trailingSlash);
 
     routes.push({
       source,
