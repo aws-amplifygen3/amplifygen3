@@ -227,7 +227,7 @@ describe("generateCompute (traced files outside node_modules)", () => {
     // own `server/**/*.nft.json`. findNftFiles must not descend into it, or a
     // dev-only dependency would be unioned into the copy set even though copyDir
     // never ships the dev tree itself. This is the V-report failure class: a
-    // 239MB `.next/dev` blowing past the 250MB limit.
+    // 239MB `.next/dev` blowing past the compute bundle limit.
     const devOnlyPkg = path.join(
       projectDir,
       "node_modules",
@@ -335,7 +335,7 @@ describe("generateCompute (traced files outside node_modules)", () => {
  * deletes any earlier one before the adapter runs. The residual exposure is
  * `cleanDistDir: false` plus a prior standalone build, where the stale tree is
  * duplicate output — copying it, and re-unioning the traces inside it, only
- * pushes the bundle toward the 250MB Lambda limit.
+ * pushes the bundle toward the 512 MB compute bundle limit.
  */
 describe("generateCompute (stale dist-root standalone tree)", () => {
   let tempDir: string;
@@ -440,7 +440,7 @@ describe("generateCompute (stale dist-root standalone tree)", () => {
     expect(
       fs.existsSync(path.join(computeAppDir, ".next", "standalone")),
       "A stale <distDir>/standalone tree was copied into the bundle, roughly " +
-        "doubling it against the 250MB Lambda limit.",
+        "doubling it against the 512 MB compute bundle limit.",
     ).toBe(false);
     expect(
       fs.existsSync(
@@ -490,7 +490,7 @@ describe("generateCompute (stale dist-root standalone tree)", () => {
  * dirs and a stale `standalone` tree. Turbopack's `dev` is the headline case:
  * it is the entire dev-server dist dir and its FileSystem cache
  * (`.next/dev/cache/turbopack`, next/dist/lib/turbopack-cache-seed.ts:29) grows
- * to hundreds of MB after `next dev`, blowing past the 250MB Lambda limit.
+ * to hundreds of MB after `next dev`, blowing past the 512 MB compute bundle limit.
  */
 describe("generateCompute (dist-root prune of build/dev-only dirs)", () => {
   let tempDir: string;

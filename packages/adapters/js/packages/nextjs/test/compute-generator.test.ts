@@ -1518,7 +1518,7 @@ describe("generateCompute (assembleFromDistDir nft union)", () => {
     // Next writes its build-time incremental cache (webpack/SWC/minifier and
     // image-optimization caches) to .next/cache. It is regenerated per build
     // and never read at runtime, so copying it into compute only bloats the
-    // bundle against the 250MB Lambda limit.
+    // bundle against the 512 MB compute bundle limit.
     const cacheDir = path.join(
       distDir,
       "cache",
@@ -1737,7 +1737,7 @@ describe("generateCompute (assembleFromDistDir nft union)", () => {
     // The NFT trace may reference the symlinked directory path directly.
     // The assembleFromDistDir NFT loop must skip directories (including
     // symlinks to directories) to avoid copying entire packages and
-    // exceeding the 250MB Lambda bundle limit. Individual files within
+    // exceeding the 512 MB compute bundle limit. Individual files within
     // those packages are traced separately by other NFT entries.
     const swrPkgDir = path.join(projectDir, "node_modules", "swr");
     await fsp.mkdir(path.join(swrPkgDir, "dist"), { recursive: true });
@@ -2026,7 +2026,7 @@ describe("generateCompute (assembleFromDistDir nft union)", () => {
     // Companion to the symlinked-directory case: the entry resolves to a plain
     // directory. The skip is deliberate — the package's files are traced
     // individually, so copying the directory would only duplicate them and push
-    // the bundle past the 250MB Lambda limit.
+    // the bundle past the 512 MB compute bundle limit.
     const pkgDir = path.join(projectDir, "node_modules", "traced-pkg");
     await fsp.mkdir(pkgDir, { recursive: true });
     await fsp.writeFile(path.join(pkgDir, "index.js"), "// pkg entry\n");

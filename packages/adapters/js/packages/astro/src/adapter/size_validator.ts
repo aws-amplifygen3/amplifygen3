@@ -1,7 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 
-export const COMPUTE_BUNDLE_SIZE_LIMIT = 250 * 1024 * 1024; // 250 MB
+export const COMPUTE_BUNDLE_SIZE_LIMIT = 512 * 1024 * 1024; // 512 MB
 export const STATIC_ASSET_SIZE_LIMIT = 100 * 1024 * 1024; // 100 MB per file
 
 const BYTES_PER_MB = 1024 * 1024;

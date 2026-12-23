@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const COMPUTE_BUNDLE_SIZE_LIMIT = 250 * 1024 * 1024;
+const COMPUTE_BUNDLE_SIZE_LIMIT = 512 * 1024 * 1024;
 const STATIC_ASSET_SIZE_LIMIT = 100 * 1024 * 1024;
 const BYTES_PER_MB = 1024 * 1024;
 
