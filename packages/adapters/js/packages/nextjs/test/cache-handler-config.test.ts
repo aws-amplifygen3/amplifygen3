@@ -9,6 +9,7 @@ import {
   patchInlinedConfig,
   installPagesCacheTagWrapper,
   installOnDemandPurgeWrapper,
+  installIsrFallbackWrapper,
   bundleCacheHandler,
   CACHE_HANDLER_REQUIRE_EXPRESSION,
   CACHE_HANDLER_FILENAME,
@@ -322,6 +323,35 @@ describe("installOnDemandPurgeWrapper", () => {
 // `installPagesCacheTagWrapper`, then EXECUTE it, to prove (a) the merge parses
 // and runs with no SyntaxError/TypeError, (b) the pre-existing server.cjs body
 // still runs, and (c) the wrapper installs and stamps additively.
+describe("installIsrFallbackWrapper", () => {
+  it("prepends the ISR fallback installer so it runs before startServer", () => {
+    const source = makeStandaloneServerCjs({ basePath: "" });
+    const installed = installIsrFallbackWrapper(source);
+    expect(installed.endsWith(source)).toBe(true);
+    const head = installed.slice(0, installed.length - source.length);
+    expect(head).toContain("__amplifyIsrFallbackInstalled");
+    expect(head.startsWith(";(function")).toBe(true);
+    expect(installed.indexOf("__amplifyIsrFallbackInstalled")).toBeLessThan(
+      installed.indexOf("startServer("),
+    );
+  });
+
+  it("produces a server.cjs prologue that parses and installs on load", () => {
+    const installed = installIsrFallbackWrapper("");
+    const fakeHttp = { createServer: vi.fn(() => "server") };
+    const original = fakeHttp.createServer;
+    const sandboxGlobal: Record<string, any> = {};
+    const run = new Function("require", "globalThis", installed);
+    run((id: string) => {
+      if (id === "http") return fakeHttp;
+      if (id === "async_hooks") return require("async_hooks");
+      throw new Error(`unexpected require ${id}`);
+    }, sandboxGlobal);
+    expect(sandboxGlobal.__amplifyIsrFallbackInstalled).toBe(true);
+    expect(fakeHttp.createServer).not.toBe(original);
+  });
+});
+
 describe("installPagesCacheTagWrapper - merged server.cjs execution", () => {
   // A minimal fake `http.ServerResponse` whose prototype carries the
   // `writeHead`/`end` the installer monkeypatches. A fresh class per harness
@@ -677,6 +707,47 @@ describe("bundleCacheHandler", () => {
     const patched = await fsp.readFile(serverCjsPath, "utf-8");
     expect(patched).toContain("__amplifyOnDemandPurgeInstalled");
     expect(patched).toContain("@next/router-server-methods");
+  });
+
+  it("prepends the ISR fallback wrapper to the assembleFromDistDir server.cjs shape", async () => {
+    const serverCjsPath = path.join(computeAppDir, "server.cjs");
+    await fsp.writeFile(serverCjsPath, makeServerCjs({ basePath: "" }));
+
+    await bundleCacheHandler(makeBuildContext({ config: {} }), computeAppDir);
+
+    const patched = await fsp.readFile(serverCjsPath, "utf-8");
+    expect(patched.startsWith(";(function")).toBe(true);
+    expect(patched.indexOf("__amplifyIsrFallbackInstalled")).toBeLessThan(
+      patched.indexOf("const nextConfig"),
+    );
+  });
+
+  it("prepends the ISR fallback wrapper to the native standalone (ASI) server.cjs shape", async () => {
+    const serverCjsPath = path.join(computeAppDir, "server.cjs");
+    await fsp.writeFile(
+      serverCjsPath,
+      makeStandaloneServerCjs({ basePath: "" }),
+    );
+
+    await bundleCacheHandler(makeBuildContext({ config: {} }), computeAppDir);
+
+    const patched = await fsp.readFile(serverCjsPath, "utf-8");
+    expect(patched.indexOf("__amplifyIsrFallbackInstalled")).toBeLessThan(
+      patched.indexOf("startServer("),
+    );
+  });
+
+  it("does not install the ISR fallback wrapper when the customer has a custom cacheHandler", async () => {
+    const serverCjsPath = path.join(computeAppDir, "server.cjs");
+    const original = makeServerCjs({ basePath: "" });
+    await fsp.writeFile(serverCjsPath, original);
+
+    await bundleCacheHandler(
+      makeBuildContext({ config: { cacheHandler: "./customer-handler.js" } }),
+      computeAppDir,
+    );
+
+    expect(await fsp.readFile(serverCjsPath, "utf-8")).toBe(original);
   });
 
   it("skips bundling when the customer has a custom cacheHandler", async () => {
