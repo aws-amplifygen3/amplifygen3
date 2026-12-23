@@ -113,12 +113,3 @@ export const PRERENDERED_CACHE_CONTROL = "public, max-age=3600";
 export const PUBLIC_ASSET_CACHE_CONTROL = "public, max-age=0, s-maxage=3600";
 
 export const MIDDLEWARE_COMPUTE_NAME = "middleware";
-
-/**
- * Ensures `_next/data` routes are always matched by middleware, even when
- * excluded by negative lookahead patterns in the original matchers.
- * Per the Amplify Middleware-Adapter API spec, data routes must always be
- * forwarded through middleware so that server-side transitions behave
- * identically to full-page navigations.
- */
-export const NEXT_DATA_PATTERN = "^/_next/data/.*$";

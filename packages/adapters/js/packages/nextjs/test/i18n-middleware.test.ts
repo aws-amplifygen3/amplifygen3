@@ -6,6 +6,7 @@ import {
   localizeOptionsFor,
   pickMiddlewareNextConfig,
   renderAdapterImport,
+  pickBasePath,
   renderCreateHandlerCall,
   withNextConfig,
 } from "../src/runtime/i18n-middleware.js";
@@ -1389,6 +1390,29 @@ describe("renderCreateHandlerCall", () => {
     expect(renderCreateHandlerCall("adapter", nextConfig)).toBe(
       'createHandler(withNextConfig(middleware, {"i18n":{"locales":["en"],"defaultLocale":"en"}}), { contract: "adapter" })',
     );
+  });
+});
+
+describe("renderCreateHandlerCall basePath", () => {
+  it("passes the basePath without a contract", () => {
+    expect(renderCreateHandlerCall(undefined, undefined, "/docs")).toBe(
+      'createHandler(middleware, { basePath: "/docs" })',
+    );
+  });
+
+  it("passes the contract and the basePath", () => {
+    expect(renderCreateHandlerCall("adapter", undefined, "/docs")).toBe(
+      'createHandler(middleware, { contract: "adapter", basePath: "/docs" })',
+    );
+  });
+
+  it.each([
+    ["a basePath", { basePath: "/docs" }, "/docs"],
+    ["an empty basePath", { basePath: "" }, undefined],
+    ["no basePath", {}, undefined],
+    ["a non-object config", null, undefined],
+  ])("picks %s from the config", (_name, config, expected) => {
+    expect(pickBasePath(config)).toBe(expected);
   });
 });
 
