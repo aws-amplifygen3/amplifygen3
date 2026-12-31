@@ -1,5 +1,10 @@
 import type { NitroRouteRule } from "./types.js";
-import { buildCacheControlValue } from "./cache-control.js";
+import {
+  buildCacheControlValue,
+  disablesCaching,
+  hasCacheControl,
+  NO_CACHE_CONTROL,
+} from "./cache-control.js";
 
 /**
  * Suffix of the route-rule keys Nuxt auto-generates for a page's extracted
@@ -89,6 +94,11 @@ export function convertSwrToIsr(
  * directive into the manifest and strips any custom `cache-control` in favour
  * of the computed one, so the manifest and origin directives stay identical.
  *
+ * A rule that turns caching off (`swr: false` / `isr: false`) gets
+ * {@link NO_CACHE_CONTROL} unless it sets its own `cache-control`. Nitro merges
+ * every matching rule at request time, most specific first, so this value wins
+ * over a broader caching rule's stamped directive instead of inheriting it.
+ *
  * Mutates `routeRules` in place.
  */
 export function stampIsrCacheControlHeaders(
@@ -105,6 +115,10 @@ export function stampIsrCacheControlHeaders(
     const cacheControl = buildCacheControlValue(rule);
     if (cacheControl) {
       rule.headers = { ...rule.headers, "cache-control": cacheControl };
+    } else if (disablesCaching(rule) && !hasCacheControl(rule.headers)) {
+      // Nitro merges every matching rule, so `swr: false` alone would inherit
+      // a broader rule's stamped directive. State the exclusion explicitly.
+      rule.headers = { ...rule.headers, "cache-control": NO_CACHE_CONTROL };
     }
   }
 }

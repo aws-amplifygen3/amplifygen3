@@ -1,7 +1,12 @@
 import type { RouteConfiguration } from "@aws-amplifygen3/deployment-manifest";
 import type { NitroRouteRule } from "./types.js";
 import { routePatternToRegex } from "./glob-to-regex.js";
-import { buildCacheControlValue } from "./cache-control.js";
+import {
+  buildCacheControlValue,
+  disablesCaching,
+  hasCacheControl,
+  NO_CACHE_CONTROL,
+} from "./cache-control.js";
 
 /**
  * Converts Nitro `routeRules` into Amplify `RouteConfiguration` entries.
@@ -25,6 +30,7 @@ export class RouteRuleParser {
    */
   parseAll(routeRules: Record<string, NitroRouteRule>): RouteConfiguration[] {
     const redirectRoutes: RouteConfiguration[] = [];
+    const noCacheRoutes: RouteConfiguration[] = [];
     const cacheRoutes: RouteConfiguration[] = [];
     const corsRoutes: RouteConfiguration[] = [];
     const spaRoutes: RouteConfiguration[] = [];
@@ -39,6 +45,8 @@ export class RouteRuleParser {
       headerRules.delete(normalizedPattern);
       if (rule.redirect) {
         redirectRoutes.push(this.parseRedirect(pattern, rule));
+      } else if (disablesCaching(rule) && !rule.cors && rule.ssr !== false) {
+        noCacheRoutes.push(this.parseNoCache(pattern, rule));
       } else if (
         (rule.swr !== undefined && rule.swr !== false) ||
         (rule.isr !== undefined && rule.isr !== false)
@@ -60,6 +68,9 @@ export class RouteRuleParser {
 
     return [
       ...redirectRoutes,
+      // Before the caching routes: Hosting takes the first route that matches,
+      // so a broader swr route listed first would answer for an excluded path.
+      ...noCacheRoutes,
       ...cacheRoutes,
       ...corsRoutes,
       ...spaRoutes,
@@ -191,6 +202,24 @@ export class RouteRuleParser {
         kind: "compute",
         computeName: this.computeName,
       },
+    };
+  }
+
+  /**
+   * Generates a compute route for a rule that turns caching off
+   * (`swr: false` / `isr: false`). It keeps the rule's own headers and sends
+   * {@link NO_CACHE_CONTROL} unless the rule sets its own `cache-control`.
+   */
+  parseNoCache(pattern: string, rule: NitroRouteRule): RouteConfiguration {
+    const headers: Record<string, string> = { ...rule.headers };
+    if (!hasCacheControl(headers)) {
+      headers["cache-control"] = NO_CACHE_CONTROL;
+    }
+    return {
+      source: this.patternToSource(pattern),
+      target: { kind: "compute", computeName: this.computeName },
+      headers,
+      fallback: { kind: "compute", computeName: this.computeName },
     };
   }
 
