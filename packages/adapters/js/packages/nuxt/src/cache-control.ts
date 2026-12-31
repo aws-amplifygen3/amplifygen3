@@ -12,21 +12,14 @@ export const ONE_YEAR_SECONDS = 31536000;
  * `isr: false`). Nitro merges every route rule that matches a path, so without
  * an explicit value such a route inherits the directive stamped on a broader
  * caching rule (a catch-all `swr` rule, for example) and is cached anyway.
+ * `private` keeps shared caches from storing the response and leaves browser
+ * caching as it would be with no rule.
  */
-export const NO_CACHE_CONTROL = "private, no-store";
+export const NO_CACHE_CONTROL = "private";
 
 /** Whether a rule explicitly turns ISR/SWR caching off. */
 export function disablesCaching(rule: NitroRouteRule): boolean {
   return rule.swr === false || rule.isr === false;
-}
-
-/** Whether `headers` already sets `Cache-Control`, in any letter case. */
-export function hasCacheControl(
-  headers: Record<string, string> | undefined,
-): boolean {
-  return Object.keys(headers ?? {}).some(
-    (key) => key.toLowerCase() === "cache-control",
-  );
 }
 
 function assertNonNegativeAge(name: "isr" | "swr", value: number): void {

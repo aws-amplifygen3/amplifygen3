@@ -2,7 +2,6 @@ import type { NitroRouteRule } from "./types.js";
 import {
   buildCacheControlValue,
   disablesCaching,
-  hasCacheControl,
   NO_CACHE_CONTROL,
 } from "./cache-control.js";
 
@@ -90,9 +89,10 @@ export function convertSwrToIsr(
  *
  * Runs after {@link convertSwrToIsr} (so `swr` has already become `isr`) and
  * emits a concrete `s-maxage=N, stale-while-revalidate=M` value — never Nitro's
- * bare `stale-while-revalidate` token. `RouteRuleParser` still writes the same
- * directive into the manifest and strips any custom `cache-control` in favour
- * of the computed one, so the manifest and origin directives stay identical.
+ * bare `stale-while-revalidate` token. This origin value is authoritative for
+ * compute routes: `ManifestGenerator` leaves `cache-control` off their manifest
+ * routes, because a manifest header would replace the origin's and the first
+ * matching (often broadest) route would win over more specific rules.
  *
  * A rule that turns caching off (`swr: false` / `isr: false`) gets
  * {@link NO_CACHE_CONTROL} unless it sets its own `cache-control`. Nitro merges
@@ -115,12 +115,32 @@ export function stampIsrCacheControlHeaders(
     const cacheControl = buildCacheControlValue(rule);
     if (cacheControl) {
       rule.headers = { ...rule.headers, "cache-control": cacheControl };
-    } else if (disablesCaching(rule) && !hasCacheControl(rule.headers)) {
+    } else if (disablesCaching(rule)) {
       // Nitro merges every matching rule, so `swr: false` alone would inherit
-      // a broader rule's stamped directive. State the exclusion explicitly.
-      rule.headers = { ...rule.headers, "cache-control": NO_CACHE_CONTROL };
+      // a broader rule's stamped directive. State the exclusion explicitly,
+      // under the lowercase key the stamp uses: the merge is case-sensitive,
+      // so a `Cache-Control` key would sit beside the parent's `cache-control`
+      // and the parent's would be written last.
+      rule.headers = withLowercaseCacheControl(rule.headers, NO_CACHE_CONTROL);
     }
   }
+}
+
+/**
+ * `headers` with its `cache-control` (any letter case) moved under the
+ * lowercase key, or set to `fallback` when it has none.
+ */
+function withLowercaseCacheControl(
+  headers: Record<string, string> | undefined,
+  fallback: string,
+): Record<string, string> {
+  let value = fallback;
+  const rest: Record<string, string> = {};
+  for (const [key, v] of Object.entries(headers ?? {})) {
+    if (key.toLowerCase() === "cache-control") value = v;
+    else rest[key] = v;
+  }
+  return { ...rest, "cache-control": value };
 }
 
 function isSwrDerivedCacheBlock(

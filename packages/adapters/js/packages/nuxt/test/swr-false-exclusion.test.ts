@@ -1,73 +1,135 @@
 import { describe, expect, it } from "vitest";
 import { defu } from "defu";
+import { createRouter, toRouteMatcher } from "radix3";
+import type { RouteConfiguration } from "@aws-amplifygen3/deployment-manifest";
 import {
   convertSwrToIsr,
   stampIsrCacheControlHeaders,
 } from "../src/route-rule-normalizer.js";
-import { RouteRuleParser } from "../src/route-rule-parser.js";
+import { ManifestGenerator } from "../src/manifest-generator.js";
 import { NO_CACHE_CONTROL } from "../src/cache-control.js";
-import type { NitroRouteRule } from "../src/types.js";
+import type { NitroRouteRule, NuxtBuildInfo } from "../src/types.js";
 
-const CATCH_ALL = "/**";
-const ACCOUNT = "/account/**";
+/** Rules as the preset leaves them before the Nitro build. */
+function prepare(
+  rules: Record<string, NitroRouteRule>,
+): Record<string, NitroRouteRule> {
+  convertSwrToIsr(rules);
+  stampIsrCacheControlHeaders(rules);
+  return rules;
+}
 
-function rules(): Record<string, NitroRouteRule> {
-  return {
-    [CATCH_ALL]: { swr: 60 },
-    [ACCOUNT]: { swr: false },
+/** The rule Nitro applies to `path`: its own matcher and merge. */
+function originRule(
+  rules: Record<string, NitroRouteRule>,
+  path: string,
+): NitroRouteRule {
+  const matcher = toRouteMatcher(createRouter({ routes: rules }));
+  return defu({}, ...matcher.matchAll(path).reverse()) as NitroRouteRule;
+}
+
+function manifestRoutes(
+  rules: Record<string, NitroRouteRule>,
+  prerenderedPaths: string[] = [],
+): RouteConfiguration[] {
+  const info: NuxtBuildInfo = {
+    outputDir: "/app/.output",
+    publicDir: "/app/.output/public",
+    serverDir: "/app/.output/server",
+    hasSSR: true,
+    nuxtVersion: "3.14.0",
+    nitroConfig: {
+      routeRules: rules,
+      baseURL: "/",
+      publicAssets: [],
+      preset: "node-server",
+    },
+    prerenderedPages: [],
+    prerenderedPaths,
+    serverRoutes: [],
+    hasIPXImageOptimization: false,
   };
+  return new ManifestGenerator(info).generate().routes;
 }
 
-/** What Nitro serves for a path under both rules: most specific first. */
-function mergedForAccount(r: Record<string, NitroRouteRule>): NitroRouteRule {
-  return defu({}, r[ACCOUNT], r[CATCH_ALL]) as NitroRouteRule;
+function firstMatch(routes: RouteConfiguration[], path: string) {
+  return routes.find((route) => new RegExp(route.source).test(path));
 }
 
-describe("swr: false under a broader caching rule", () => {
-  it("does not inherit the broader rule's s-maxage on the origin response", () => {
-    const r = rules();
-    convertSwrToIsr(r);
-    stampIsrCacheControlHeaders(r);
+/** The Cache-Control a viewer gets for a compute path: manifest over origin. */
+function servedCacheControl(
+  rules: Record<string, NitroRouteRule>,
+  path: string,
+): string | undefined {
+  const route = firstMatch(manifestRoutes(rules), path);
+  return (
+    route?.headers?.["cache-control"] ??
+    originRule(rules, path).headers?.["cache-control"]
+  );
+}
 
-    expect(r[CATCH_ALL].headers?.["cache-control"]).toMatch(/^s-maxage=60/);
-    expect(mergedForAccount(r).headers?.["cache-control"]).toBe(
+describe("swr: false / isr: false under a broader caching rule", () => {
+  it("is not cached under a catch-all swr rule", () => {
+    const rules = prepare({
+      "/**": { swr: 60 },
+      "/account/**": { swr: false },
+    });
+
+    expect(servedCacheControl(rules, "/account/settings")).toBe(
       NO_CACHE_CONTROL,
     );
+    expect(servedCacheControl(rules, "/blog/post")).toMatch(/^s-maxage=60,/);
+  });
+
+  it("lets a more specific caching rule under the exclusion still cache", () => {
+    const rules = prepare({
+      "/account/**": { swr: false },
+      "/account/public/**": { swr: 300 },
+    });
+
+    expect(servedCacheControl(rules, "/account/public/faq")).toMatch(
+      /^s-maxage=300,/,
+    );
+    expect(servedCacheControl(rules, "/account/me")).toBe(NO_CACHE_CONTROL);
+  });
+
+  it("also covers an exclusion that sets cors", () => {
+    const rules = prepare({
+      "/**": { swr: 60 },
+      "/api/**": { swr: false, cors: true },
+    });
+
+    expect(servedCacheControl(rules, "/api/me")).toBe(NO_CACHE_CONTROL);
   });
 
   it("keeps a cache-control the excluded rule sets itself", () => {
-    const r: Record<string, NitroRouteRule> = {
-      [CATCH_ALL]: { swr: 60 },
-      [ACCOUNT]: { swr: false, headers: { "Cache-Control": "no-cache" } },
-    };
-    convertSwrToIsr(r);
-    stampIsrCacheControlHeaders(r);
+    const rules = prepare({
+      "/**": { swr: 60 },
+      "/account/**": { swr: false, headers: { "Cache-Control": "no-cache" } },
+    });
 
-    expect(r[ACCOUNT].headers).toEqual({ "Cache-Control": "no-cache" });
-  });
-
-  it("lists the excluded route before the caching route in the manifest", () => {
-    const r = rules();
-    convertSwrToIsr(r);
-    stampIsrCacheControlHeaders(r);
-    const routes = new RouteRuleParser("/", "default").parseAll(r);
-
-    const account = routes.findIndex((route) =>
-      new RegExp(route.source).test("/account/settings"),
+    const headers = originRule(rules, "/account/me").headers ?? {};
+    const cacheControl = Object.entries(headers).filter(
+      ([key]) => key.toLowerCase() === "cache-control",
     );
-    expect(routes[account].headers?.["cache-control"]).toBe(NO_CACHE_CONTROL);
-    expect(routes[account].target).toEqual({
-      kind: "compute",
-      computeName: "default",
-    });
+    expect(cacheControl).toEqual([["cache-control", "no-cache"]]);
   });
 
-  it("emits the exclusion even when the rules were not stamped first", () => {
-    const routes = new RouteRuleParser("/", "default").parseAll({
-      [ACCOUNT]: { isr: false },
-    });
+  it("adds no route for the exclusion, so static files still go to static", () => {
+    const rules = prepare({ "/**": { swr: false } });
+    const routes = manifestRoutes(rules);
 
-    expect(routes).toHaveLength(1);
-    expect(routes[0].headers).toEqual({ "cache-control": NO_CACHE_CONTROL });
+    expect(firstMatch(routes, "/robots.txt")?.target?.kind).toBe("static");
+  });
+
+  it("keeps the directive on a prerendered page served as a static file", () => {
+    const rules = prepare({ "/blog/**": { swr: 60 } });
+    const route = firstMatch(
+      manifestRoutes(rules, ["/blog/hello"]),
+      "/blog/hello",
+    );
+
+    expect(route?.target?.kind).toBe("static");
+    expect(route?.headers?.["cache-control"]).toMatch(/^s-maxage=60,/);
   });
 });

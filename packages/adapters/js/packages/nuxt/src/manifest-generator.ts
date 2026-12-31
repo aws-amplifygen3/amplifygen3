@@ -19,6 +19,31 @@ const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const PRERENDER_CACHE_CONTROL = "public, max-age=3600";
 
 /**
+ * Drops `cache-control` from a compute route made from an swr/isr rule.
+ *
+ * A manifest route header replaces the origin's, and the first matching route
+ * wins. A broad rule (`'/**': { swr: 60 }`) would then put its directive on
+ * every path under it, overriding a more specific rule such as
+ * `swr: false` or `swr: 300`. The adapter already stamps the directive on the
+ * compute response (`stampIsrCacheControlHeaders`), where Nitro merges the
+ * matching rules most specific first, so the origin value is the right one.
+ * Static file routes made from these rules keep their copy of the header,
+ * since no compute answers them.
+ */
+function withoutComputeCacheControl(
+  route: RouteConfiguration,
+): RouteConfiguration {
+  if (route.target?.kind !== "compute" || !route.headers) return route;
+  const headers = Object.fromEntries(
+    Object.entries(route.headers).filter(
+      ([key]) => key.toLowerCase() !== "cache-control",
+    ),
+  );
+  const { headers: _dropped, ...rest } = route;
+  return Object.keys(headers).length > 0 ? { ...rest, headers } : rest;
+}
+
+/**
  * Produces the complete Amplify HostingManifest from analyzed Nuxt build info.
  *
  * Route generation order (evaluated top-to-bottom by the data plane):
@@ -103,6 +128,8 @@ export class ManifestGenerator {
             ...route,
             target: { kind: "compute", computeName: COMPUTE_NAME },
           });
+        } else if (parser.isCacheRoute(route)) {
+          routes.push(withoutComputeCacheControl(route));
         } else {
           routes.push(route);
         }
