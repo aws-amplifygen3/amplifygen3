@@ -124,11 +124,29 @@ export function stampIsrCacheControlHeaders(
     }
     const cacheControl = buildCacheControlValue(rule);
     if (cacheControl) {
-      rule.headers = { ...rule.headers, "cache-control": cacheControl };
+      // The computed directive replaces a developer's own `cache-control` in
+      // any letter case, as the manifest always did. Nitro's merge is
+      // case-sensitive, so a `Cache-Control` key left beside the stamp would
+      // be written after it and win.
+      rule.headers = {
+        ...withoutCacheControl(rule.headers),
+        "cache-control": cacheControl,
+      };
     } else if (
       disablesCaching(rule) &&
       cachingPatterns.some((caching) => patternsOverlap(caching, pattern))
     ) {
+      for (const caching of cachingPatterns) {
+        if (outranksLiteral(caching, pattern)) {
+          console.warn(
+            `[nuxt] Warning: Route rule "${caching}" caches paths under "${pattern}", ` +
+              `which turns caching off. Nitro applies a rule with a ":param" or "*" ` +
+              `segment ahead of a literal one, so "${caching}" wins there and those ` +
+              `pages are cached. Use a literal pattern for the caching rule, or turn ` +
+              `caching off in a rule Nitro ranks higher.`,
+          );
+        }
+      }
       // Nitro merges every matching rule, so `swr: false` under a caching rule
       // would inherit that rule's stamped directive. State the exclusion
       // explicitly, under the lowercase key the stamp uses: the merge is
@@ -140,8 +158,84 @@ export function stampIsrCacheControlHeaders(
         "cache-control": own ?? NO_CACHE_CONTROL,
       };
       if (own === undefined) markExclusionStamp(rule);
+    } else if (
+      ownCacheControl(rule.headers) !== undefined &&
+      cachingPatterns.some((caching) => patternsOverlap(caching, pattern))
+    ) {
+      // A headers-only rule's `Cache-Control` that meets a caching rule must
+      // merge under the same key as the stamps, or it is written after them
+      // and wins at any depth.
+      rule.headers = {
+        ...withoutCacheControl(rule.headers),
+        "cache-control": ownCacheControl(rule.headers)!,
+      };
     }
   }
+}
+
+/**
+ * Whether Nitro applies `caching` ahead of an overlapping exclusion, so the
+ * exclusion's `cache-control` loses the merge and its pages are cached. A
+ * caching rule inside the exclusion is a deliberate cached section and is not
+ * reported.
+ */
+function outranksLiteral(caching: string, exclusion: string): boolean {
+  if (coveredBy(routeSegments(caching), routeSegments(exclusion))) {
+    return false;
+  }
+  return nitroRank(caching, exclusion) > 0;
+}
+
+type MatchFrame = { kind: "wildcard" | "dynamic" | "static"; key: string };
+
+/** Push order of a match category inside one radix3 route table. */
+const CATEGORY_ORDER = { wildcard: 0, dynamic: 1, static: 2 } as const;
+
+/**
+ * Where a pattern sits in radix3's `toRouteMatcher` table: one `dynamic` frame
+ * per `:param`/`*` segment, keyed by the literal prefix before it, then a
+ * final `wildcard` (for `**`) or `static` frame.
+ */
+function matchFrames(pattern: string): MatchFrame[] {
+  const frames: MatchFrame[] = [];
+  let prefix = "";
+  for (const segment of routeSegments(pattern)) {
+    if (isCatchAll(segment)) {
+      frames.push({ kind: "wildcard", key: prefix });
+      return frames;
+    }
+    if (isOneSegmentWildcard(segment)) {
+      frames.push({ kind: "dynamic", key: prefix });
+      prefix = "";
+    } else {
+      prefix += `/${segment}`;
+    }
+  }
+  frames.push({ kind: "static", key: prefix || "/" });
+  return frames;
+}
+
+/**
+ * Which of two patterns that match the same path Nitro applies: positive when
+ * `a` wins, negative when `b` wins, 0 when the order is not decided by the
+ * patterns. radix3 `matchAll` walks each table pushing wildcard matches
+ * (shortest key first), then each dynamic sub-table's matches, then the static
+ * match; Nitro reverses that list and `defu` keeps the first value, so the
+ * match pushed last wins.
+ */
+function nitroRank(a: string, b: string): number {
+  const left = matchFrames(a);
+  const right = matchFrames(b);
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const x = left[i];
+    const y = right[i];
+    if (x.kind === y.kind && x.key === y.key) continue;
+    if (x.kind !== y.kind) {
+      return CATEGORY_ORDER[x.kind] - CATEGORY_ORDER[y.kind];
+    }
+    return x.key.length - y.key.length;
+  }
+  return 0;
 }
 
 /**
@@ -164,6 +258,19 @@ export function patternsOverlap(a: string, b: string): boolean {
     if (!isOneSegmentWildcard(x) && !isOneSegmentWildcard(y) && x !== y) {
       return false;
     }
+  }
+}
+
+/** Whether every path `inner` matches is also matched by `outer`. */
+function coveredBy(inner: string[], outer: string[]): boolean {
+  for (let i = 0; ; i++) {
+    const x = inner[i];
+    const y = outer[i];
+    if (y === undefined) return x === undefined;
+    if (isCatchAll(y)) return true;
+    if (x === undefined || isCatchAll(x)) return false;
+    if (isOneSegmentWildcard(y)) continue;
+    if (isOneSegmentWildcard(x) || x !== y) return false;
   }
 }
 

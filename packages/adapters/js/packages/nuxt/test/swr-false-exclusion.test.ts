@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { defu } from "defu";
 import { createRouter, toRouteMatcher } from "radix3";
 import type { RouteConfiguration } from "@aws-amplifygen3/deployment-manifest";
@@ -66,9 +66,24 @@ function servedCacheControl(
 ): string | undefined {
   const route = firstMatch(manifestRoutes(rules), path);
   return (
-    route?.headers?.["cache-control"] ??
-    originRule(rules, path).headers?.["cache-control"]
+    lastCacheControl(route?.headers) ??
+    lastCacheControl(originRule(rules, path).headers)
   );
+}
+
+/**
+ * The `Cache-Control` a response ends up with when `headers` is applied in
+ * order with case-insensitive names, as Nitro's `setHeaders` does: the last
+ * key spelled any way wins.
+ */
+function lastCacheControl(
+  headers: Record<string, string> | undefined,
+): string | undefined {
+  let value: string | undefined;
+  for (const [key, v] of Object.entries(headers ?? {})) {
+    if (key.toLowerCase() === "cache-control") value = v;
+  }
+  return value;
 }
 
 describe("swr: false / isr: false under a broader caching rule", () => {
@@ -165,6 +180,60 @@ describe("swr: false / isr: false under a broader caching rule", () => {
 
     expect(servedCacheControl(rules, "/en/account/me")).toBe(NO_CACHE_CONTROL);
     expect(servedCacheControl(rules, "/en/blog")).toMatch(/^s-maxage=60,/);
+  });
+
+  it("warns when a :param caching rule outranks a literal exclusion", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const rules = prepare({
+        "/:lang/**": { swr: 60 },
+        "/en/account/**": { swr: false },
+      });
+      // Nitro ranks the :param rule first, so the page is still cached;
+      // the adapter cannot change that and says so at build time.
+      expect(servedCacheControl(rules, "/en/account/me")).toMatch(
+        /^s-maxage=60,/,
+      );
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          '"/:lang/**" caches paths under "/en/account/**"',
+        ),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("does not warn for the usual catch-all parent", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      prepare({ "/**": { swr: 60 }, "/account/**": { swr: false } });
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("lets the computed directive win over a mixed-case own Cache-Control", () => {
+    const rules = prepare({
+      "/**": { swr: 60 },
+      "/blog/**": { swr: 300, headers: { "Cache-Control": "no-store" } },
+    });
+
+    expect(servedCacheControl(rules, "/blog/p")).toMatch(/^s-maxage=300,/);
+  });
+
+  it("keeps the exclusion stamp over a mixed-case headers-only rule between", () => {
+    const rules = prepare({
+      "/**": { swr: 60 },
+      "/account/**": { headers: { "Cache-Control": "public, max-age=600" } },
+      "/account/private/**": { swr: false },
+    });
+
+    expect(servedCacheControl(rules, "/account/private/x")).toBe(
+      NO_CACHE_CONTROL,
+    );
+    expect(servedCacheControl(rules, "/account/x")).toBe("public, max-age=600");
   });
 
   it("does not override a headers-only parent's cache-control", () => {
