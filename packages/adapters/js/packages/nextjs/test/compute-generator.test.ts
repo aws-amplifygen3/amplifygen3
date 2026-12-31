@@ -2344,6 +2344,115 @@ describe("generated server.cjs", () => {
     );
     expect(unpatched.stderr).toContain("no attachRequestMeta");
   });
+
+  it("clears __NEXT_PRIVATE_ORIGIN after startServer so action redirects re-enter the edge", async () => {
+    // Security regression guard for the server-action redirect login bypass:
+    // Next renders an app-relative action redirect in-process by fetching
+    // process.env.__NEXT_PRIVATE_ORIGIN, which startServer sets to this
+    // compute's own localhost. That inner fetch skips the middleware compute,
+    // so an unauthenticated caller could read a middleware-guarded page. The
+    // entrypoint must delete __NEXT_PRIVATE_ORIGIN on every request (inside the
+    // patched attachRequestMeta, which runs after the listening handler set the
+    // var), forcing Next back to the per-request viewer origin so the inner
+    // fetch re-enters the edge where middleware runs. Done per request, not on a
+    // startup timer, so a slow cold start cannot leave the var set.
+    const projectDir = path.join(tempDir, "project");
+    const distDir = path.join(projectDir, ".next");
+    const amplifyDir = path.join(projectDir, ".amplify");
+    await fsp.mkdir(distDir, { recursive: true });
+    await generateCompute(
+      {
+        routing: {
+          beforeMiddleware: [],
+          beforeFiles: [],
+          afterFiles: [],
+          dynamicRoutes: [],
+          onMatch: [],
+          fallback: [],
+          shouldNormalizeNextData: false,
+          rsc: {
+            header: "RSC",
+            varyHeader: "RSC",
+            contentTypeHeader: "text/x-component",
+            prefetchHeader: "Next-Router-Prefetch",
+            suffixes: {
+              static: ".rsc",
+              dynamic: ".rsc",
+              prefetch: ".prefetch.rsc",
+            },
+          },
+        },
+        outputs: {
+          pages: [],
+          appPages: [],
+          pagesApi: [],
+          appRoutes: [],
+          prerenders: [],
+          staticFiles: [],
+          middleware: undefined,
+        },
+        projectDir,
+        repoRoot: tempDir,
+        distDir,
+        config: { experimental: { ppr: false } },
+        nextVersion: "16.3.0",
+        buildId: "b",
+      } as any,
+      amplifyDir,
+      "default",
+    );
+
+    const serverJs = await fsp.readFile(
+      path.join(amplifyDir, "compute", "default", "project", "server.cjs"),
+      "utf-8",
+    );
+    // Static guard: the entrypoint source deletes the env var.
+    expect(serverJs).toContain("delete process.env.__NEXT_PRIVATE_ORIGIN");
+
+    // Execution guard: run the entrypoint against a stub Next whose startServer
+    // sets __NEXT_PRIVATE_ORIGIN (as the real 'listening' handler does), then
+    // assert the entrypoint cleared it.
+    const appDir = path.join(amplifyDir, "compute", "default", "project");
+    const serverDir = path.join(
+      appDir,
+      "node_modules",
+      "next",
+      "dist",
+      "server",
+    );
+    await fsp.mkdir(path.join(serverDir, "lib"), { recursive: true });
+    await fsp.writeFile(
+      path.join(appDir, "node_modules", "next", "package.json"),
+      JSON.stringify({ name: "next", main: "./dist/server/next.js" }),
+    );
+    await fsp.writeFile(path.join(serverDir, "next.js"), "");
+    await fsp.writeFile(
+      path.join(serverDir, "next-server.js"),
+      "module.exports = { default: class { attachRequestMeta() {} } };",
+    );
+    // Stub startServer: set __NEXT_PRIVATE_ORIGIN (as the real listening handler
+    // does), then simulate an incoming request by calling the (now patched)
+    // attachRequestMeta and report the origin value seen during that request.
+    await fsp.writeFile(
+      path.join(serverDir, "lib", "start-server.js"),
+      [
+        "const S = require('../next-server').default;",
+        "module.exports.startServer = async () => {",
+        "  process.env.__NEXT_PRIVATE_ORIGIN = 'http://127.0.0.1:3000';",
+        "  const s = new S();",
+        "  s.attachRequestMeta();", // per-request clear fires here
+        "  console.log(JSON.stringify({ origin: process.env.__NEXT_PRIVATE_ORIGIN ?? null }));",
+        "};",
+      ].join("\n"),
+    );
+    const { spawnSync } = await import("node:child_process");
+    const r = spawnSync(process.execPath, ["server.cjs"], {
+      cwd: appDir,
+      encoding: "utf-8",
+    });
+    const line = r.stdout.trim().split("\n").pop()!;
+    expect(JSON.parse(line)).toEqual({ origin: null });
+  });
 });
 
 describe("containMiddlewareAssets", () => {
