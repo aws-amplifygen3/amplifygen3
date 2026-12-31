@@ -5,7 +5,6 @@ import {
   markExclusionStamp,
   NO_CACHE_CONTROL,
 } from "./cache-control.js";
-import { routePatternToRegex } from "./glob-to-regex.js";
 
 /**
  * Suffix of the route-rule keys Nuxt auto-generates for a page's extracted
@@ -117,7 +116,7 @@ export function stampIsrCacheControlHeaders(
       ([pattern, rule]) =>
         !pattern.startsWith("/_nuxt") && buildCacheControlValue(rule),
     )
-    .map(([pattern]) => new RegExp(routePatternToRegex(pattern)));
+    .map(([pattern]) => pattern);
 
   for (const [pattern, rule] of Object.entries(routeRules)) {
     if (pattern.startsWith("/_nuxt")) {
@@ -128,7 +127,7 @@ export function stampIsrCacheControlHeaders(
       rule.headers = { ...rule.headers, "cache-control": cacheControl };
     } else if (
       disablesCaching(rule) &&
-      cachingPatterns.some((matcher) => matcher.test(samplePath(pattern)))
+      cachingPatterns.some((caching) => patternsOverlap(caching, pattern))
     ) {
       // Nitro merges every matching rule, so `swr: false` under a caching rule
       // would inherit that rule's stamped directive. State the exclusion
@@ -146,16 +145,38 @@ export function stampIsrCacheControlHeaders(
 }
 
 /**
- * A concrete path the route pattern matches: each wildcard or parameter
- * segment becomes `x`. Used to ask whether a caching rule also matches it.
+ * Whether some path matches both Nitro route patterns, compared segment by
+ * segment: a literal matches the same literal, `*` and `:param` match any one
+ * segment, and a trailing `**` (or `**:name`) matches the rest of the path,
+ * including nothing. Used to ask whether a caching rule reaches an exclusion.
  */
-function samplePath(pattern: string): string {
-  return pattern
-    .split("/")
-    .map((segment) =>
-      segment.startsWith("*") || segment.startsWith(":") ? "x" : segment,
-    )
-    .join("/");
+export function patternsOverlap(a: string, b: string): boolean {
+  const left = routeSegments(a);
+  const right = routeSegments(b);
+  for (let i = 0; ; i++) {
+    const x = left[i];
+    const y = right[i];
+    if (x === undefined || y === undefined) {
+      const rest = (x === undefined ? right : left).slice(i);
+      return rest.length === 0 || (rest.length === 1 && isCatchAll(rest[0]));
+    }
+    if (isCatchAll(x) || isCatchAll(y)) return true;
+    if (!isOneSegmentWildcard(x) && !isOneSegmentWildcard(y) && x !== y) {
+      return false;
+    }
+  }
+}
+
+function routeSegments(pattern: string): string[] {
+  return pattern.split("/").filter((segment) => segment !== "");
+}
+
+function isCatchAll(segment: string): boolean {
+  return segment === "**" || segment.startsWith("**:");
+}
+
+function isOneSegmentWildcard(segment: string): boolean {
+  return segment === "*" || segment.startsWith(":");
 }
 
 function ownCacheControl(

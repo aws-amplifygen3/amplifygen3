@@ -93,8 +93,8 @@ describe("swr: false / isr: false under a broader caching rule", () => {
     expect(servedCacheControl(rules, "/account/public/faq")).toMatch(
       /^s-maxage=300,/,
     );
-    // Nothing caches the rest of the excluded section, so it is left as is.
-    expect(servedCacheControl(rules, "/account/me")).toBeUndefined();
+    // The caching child overlaps the exclusion, so the rest of it is marked.
+    expect(servedCacheControl(rules, "/account/me")).toBe(NO_CACHE_CONTROL);
   });
 
   it("also covers an exclusion that sets cors", () => {
@@ -138,6 +138,33 @@ describe("swr: false / isr: false under a broader caching rule", () => {
       });
       expect(page?.headers).toBeUndefined();
     }
+  });
+
+  it("keeps a stamped exclusion's header out of the manifest", () => {
+    // `/a/*` caches `/a/b` and overlaps `/a/**`, so the exclusion is stamped.
+    // Deeper paths are outside every caching rule and must stay static, with
+    // no `private` route header.
+    const rules = prepare({ "/a/*": { swr: 60 }, "/a/**": { swr: false } });
+    expect(rules["/a/**"].headers).toEqual({
+      "cache-control": NO_CACHE_CONTROL,
+    });
+
+    const routes = manifestRoutes(rules, ["/a/b/c"]);
+    for (const path of ["/a/b/c", "/a/b/logo.png"]) {
+      const route = firstMatch(routes, path);
+      expect(route?.target?.kind, path).toBe("static");
+      expect(route?.headers, path).toBeUndefined();
+    }
+  });
+
+  it("finds an overlap through a parameter segment", () => {
+    const rules = prepare({
+      "/en/**": { swr: 60 },
+      "/:lang/account/**": { swr: false },
+    });
+
+    expect(servedCacheControl(rules, "/en/account/me")).toBe(NO_CACHE_CONTROL);
+    expect(servedCacheControl(rules, "/en/blog")).toMatch(/^s-maxage=60,/);
   });
 
   it("does not override a headers-only parent's cache-control", () => {
