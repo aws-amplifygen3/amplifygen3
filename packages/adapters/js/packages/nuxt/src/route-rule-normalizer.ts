@@ -2,8 +2,10 @@ import type { NitroRouteRule } from "./types.js";
 import {
   buildCacheControlValue,
   disablesCaching,
+  markExclusionStamp,
   NO_CACHE_CONTROL,
 } from "./cache-control.js";
+import { routePatternToRegex } from "./glob-to-regex.js";
 
 /**
  * Suffix of the route-rule keys Nuxt auto-generates for a page's extracted
@@ -94,10 +96,12 @@ export function convertSwrToIsr(
  * routes, because a manifest header would replace the origin's and the first
  * matching (often broadest) route would win over more specific rules.
  *
- * A rule that turns caching off (`swr: false` / `isr: false`) gets
- * {@link NO_CACHE_CONTROL} unless it sets its own `cache-control`. Nitro merges
- * every matching rule at request time, most specific first, so this value wins
- * over a broader caching rule's stamped directive instead of inheriting it.
+ * A rule that turns caching off (`swr: false` / `isr: false`) and whose paths
+ * a caching rule also matches gets {@link NO_CACHE_CONTROL}, unless it sets its
+ * own `cache-control`. Nitro merges every matching rule at request time, most
+ * specific first, so this value wins over the caching rule's stamped directive
+ * instead of inheriting it. An exclusion no caching rule overlaps is left as
+ * written. The stamp is marked so `RouteRuleParser` ignores it in the manifest.
  *
  * Mutates `routeRules` in place.
  */
@@ -108,6 +112,13 @@ export function stampIsrCacheControlHeaders(
     return;
   }
 
+  const cachingPatterns = Object.entries(routeRules)
+    .filter(
+      ([pattern, rule]) =>
+        !pattern.startsWith("/_nuxt") && buildCacheControlValue(rule),
+    )
+    .map(([pattern]) => new RegExp(routePatternToRegex(pattern)));
+
   for (const [pattern, rule] of Object.entries(routeRules)) {
     if (pattern.startsWith("/_nuxt")) {
       continue;
@@ -115,32 +126,54 @@ export function stampIsrCacheControlHeaders(
     const cacheControl = buildCacheControlValue(rule);
     if (cacheControl) {
       rule.headers = { ...rule.headers, "cache-control": cacheControl };
-    } else if (disablesCaching(rule)) {
-      // Nitro merges every matching rule, so `swr: false` alone would inherit
-      // a broader rule's stamped directive. State the exclusion explicitly,
-      // under the lowercase key the stamp uses: the merge is case-sensitive,
-      // so a `Cache-Control` key would sit beside the parent's `cache-control`
-      // and the parent's would be written last.
-      rule.headers = withLowercaseCacheControl(rule.headers, NO_CACHE_CONTROL);
+    } else if (
+      disablesCaching(rule) &&
+      cachingPatterns.some((matcher) => matcher.test(samplePath(pattern)))
+    ) {
+      // Nitro merges every matching rule, so `swr: false` under a caching rule
+      // would inherit that rule's stamped directive. State the exclusion
+      // explicitly, under the lowercase key the stamp uses: the merge is
+      // case-sensitive, so a `Cache-Control` key would sit beside the
+      // parent's `cache-control` and the parent's would be written last.
+      const own = ownCacheControl(rule.headers);
+      rule.headers = {
+        ...withoutCacheControl(rule.headers),
+        "cache-control": own ?? NO_CACHE_CONTROL,
+      };
+      if (own === undefined) markExclusionStamp(rule);
     }
   }
 }
 
 /**
- * `headers` with its `cache-control` (any letter case) moved under the
- * lowercase key, or set to `fallback` when it has none.
+ * A concrete path the route pattern matches: each wildcard or parameter
+ * segment becomes `x`. Used to ask whether a caching rule also matches it.
  */
-function withLowercaseCacheControl(
+function samplePath(pattern: string): string {
+  return pattern
+    .split("/")
+    .map((segment) =>
+      segment.startsWith("*") || segment.startsWith(":") ? "x" : segment,
+    )
+    .join("/");
+}
+
+function ownCacheControl(
   headers: Record<string, string> | undefined,
-  fallback: string,
+): string | undefined {
+  return Object.entries(headers ?? {}).find(
+    ([key]) => key.toLowerCase() === "cache-control",
+  )?.[1];
+}
+
+function withoutCacheControl(
+  headers: Record<string, string> | undefined,
 ): Record<string, string> {
-  let value = fallback;
-  const rest: Record<string, string> = {};
-  for (const [key, v] of Object.entries(headers ?? {})) {
-    if (key.toLowerCase() === "cache-control") value = v;
-    else rest[key] = v;
-  }
-  return { ...rest, "cache-control": value };
+  return Object.fromEntries(
+    Object.entries(headers ?? {}).filter(
+      ([key]) => key.toLowerCase() !== "cache-control",
+    ),
+  );
 }
 
 function isSwrDerivedCacheBlock(

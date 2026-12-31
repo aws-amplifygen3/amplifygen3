@@ -1,7 +1,10 @@
 import type { RouteConfiguration } from "@aws-amplifygen3/deployment-manifest";
 import type { NitroRouteRule } from "./types.js";
 import { routePatternToRegex } from "./glob-to-regex.js";
-import { buildCacheControlValue } from "./cache-control.js";
+import {
+  buildCacheControlValue,
+  withoutExclusionStamp,
+} from "./cache-control.js";
 
 /**
  * Converts Nitro `routeRules` into Amplify `RouteConfiguration` entries.
@@ -30,10 +33,14 @@ export class RouteRuleParser {
     const spaRoutes: RouteConfiguration[] = [];
     const headerRules = new Map<string, Record<string, string>>();
 
-    for (const [pattern, rule] of Object.entries(routeRules)) {
+    for (const [pattern, stampedRule] of Object.entries(routeRules)) {
       if (pattern.startsWith("/_nuxt")) {
         continue;
       }
+      // The exclusion stamp is for the compute response only; as a manifest
+      // header it would make the rule a static-first headers route and send
+      // `private` on static files under it.
+      const rule = withoutExclusionStamp(stampedRule);
       const normalizedPattern = pattern.replace(/\/$/, "") || "/";
       // An empty later alias also replaces an earlier header-only rule.
       headerRules.delete(normalizedPattern);

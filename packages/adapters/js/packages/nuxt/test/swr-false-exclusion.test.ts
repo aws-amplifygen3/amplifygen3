@@ -44,7 +44,10 @@ function manifestRoutes(
       publicAssets: [],
       preset: "node-server",
     },
-    prerenderedPages: [],
+    prerenderedPages: prerenderedPaths.map((routePath) => ({
+      routePath,
+      htmlPath: `${routePath.slice(1)}/index.html`,
+    })),
     prerenderedPaths,
     serverRoutes: [],
     hasIPXImageOptimization: false,
@@ -90,7 +93,8 @@ describe("swr: false / isr: false under a broader caching rule", () => {
     expect(servedCacheControl(rules, "/account/public/faq")).toMatch(
       /^s-maxage=300,/,
     );
-    expect(servedCacheControl(rules, "/account/me")).toBe(NO_CACHE_CONTROL);
+    // Nothing caches the rest of the excluded section, so it is left as is.
+    expect(servedCacheControl(rules, "/account/me")).toBeUndefined();
   });
 
   it("also covers an exclusion that sets cors", () => {
@@ -115,11 +119,37 @@ describe("swr: false / isr: false under a broader caching rule", () => {
     expect(cacheControl).toEqual([["cache-control", "no-cache"]]);
   });
 
-  it("adds no route for the exclusion, so static files still go to static", () => {
-    const rules = prepare({ "/**": { swr: false } });
-    const routes = manifestRoutes(rules);
+  it("leaves static files and prerendered pages under an exclusion as on main", () => {
+    for (const rules of [
+      { "/**": { swr: false } },
+      { "/**": { isr: false }, "/blog/**": { isr: 60 } },
+      { "/account/**": { swr: false } },
+    ] as Record<string, NitroRouteRule>[]) {
+      const routes = manifestRoutes(prepare(rules), ["/account/terms"]);
 
-    expect(firstMatch(routes, "/robots.txt")?.target?.kind).toBe("static");
+      const asset = firstMatch(routes, "/account/logo.png");
+      expect(asset?.target?.kind).toBe("static");
+      expect(asset?.headers).toBeUndefined();
+
+      const page = firstMatch(routes, "/account/terms");
+      expect(page?.target).toEqual({
+        kind: "static",
+        cacheControl: "public, max-age=3600",
+      });
+      expect(page?.headers).toBeUndefined();
+    }
+  });
+
+  it("does not override a headers-only parent's cache-control", () => {
+    const rules = prepare({
+      "/**": { headers: { "Cache-Control": "public, max-age=600" } },
+      "/account/**": { swr: false },
+    });
+
+    expect(rules["/account/**"]).toEqual({ isr: false });
+    expect(firstMatch(manifestRoutes(rules), "/account/me")?.headers).toEqual({
+      "Cache-Control": "public, max-age=600",
+    });
   });
 
   it("keeps the directive on a prerendered page served as a static file", () => {

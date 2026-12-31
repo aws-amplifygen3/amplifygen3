@@ -22,6 +22,40 @@ export function disablesCaching(rule: NitroRouteRule): boolean {
   return rule.swr === false || rule.isr === false;
 }
 
+/**
+ * Marks a rule whose `cache-control` is the adapter's {@link NO_CACHE_CONTROL}
+ * stamp rather than the developer's own header. Non-enumerable and keyed with
+ * `Symbol.for`, so it survives a second copy of this module but not a clone of
+ * the rule (a clone falls back to treating the header as the developer's).
+ */
+const EXCLUSION_STAMP = Symbol.for(
+  "@aws-amplifygen3/adapter-nuxt:exclusion-stamp",
+);
+
+export function markExclusionStamp(rule: NitroRouteRule): void {
+  Object.defineProperty(rule, EXCLUSION_STAMP, {
+    value: true,
+    enumerable: false,
+    configurable: true,
+  });
+}
+
+/**
+ * The rule as the developer wrote it: without the adapter's exclusion stamp.
+ * The stamp only matters on the compute response, where Nitro merges rules;
+ * in the manifest it would turn the rule into a static-first headers route.
+ */
+export function withoutExclusionStamp(rule: NitroRouteRule): NitroRouteRule {
+  if (!(rule as Record<symbol, unknown>)[EXCLUSION_STAMP]) return rule;
+  const headers = Object.fromEntries(
+    Object.entries(rule.headers ?? {}).filter(
+      ([key]) => key.toLowerCase() !== "cache-control",
+    ),
+  );
+  const { headers: _stamped, ...rest } = rule;
+  return Object.keys(headers).length > 0 ? { ...rest, headers } : rest;
+}
+
 function assertNonNegativeAge(name: "isr" | "swr", value: number): void {
   if (typeof value === "number" && value < 0) {
     throw new Error(
