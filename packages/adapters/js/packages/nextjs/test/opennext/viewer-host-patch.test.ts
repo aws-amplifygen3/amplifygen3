@@ -74,4 +74,51 @@ describe("patchViewerHost (OpenNext standalone server.js)", () => {
       /viewer host patch failed/,
     );
   });
+
+  it("clears __NEXT_PRIVATE_ORIGIN so action redirects re-enter the edge", () => {
+    // Security regression guard for the Next 15.5 (OpenNext) server-action
+    // redirect login bypass: Next renders an app-relative action redirect
+    // in-process by fetching __NEXT_PRIVATE_ORIGIN (which startServer sets to
+    // this compute's own localhost) or, on 15.5, the request Host. That inner
+    // fetch skips the middleware compute. The patch must delete
+    // __NEXT_PRIVATE_ORIGIN after startServer so Next falls back to the viewer
+    // origin and the inner fetch re-enters the edge where middleware runs.
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "viewer-host-origin-"));
+    const nextDir = path.join(dir, "node_modules", "next", "dist", "server");
+    fs.mkdirSync(nextDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "node_modules", "next", "package.json"),
+      JSON.stringify({ name: "next", main: "./dist/server/next.js" }),
+    );
+    fs.writeFileSync(path.join(nextDir, "next.js"), "");
+    fs.writeFileSync(
+      path.join(nextDir, "next-server.js"),
+      "module.exports = { default: class { attachRequestMeta() {} } };",
+    );
+    // A standalone server.js whose "startServer" sets the private origin (as
+    // the real listening handler does), then reports it a tick later.
+    const serverJs = [
+      "const nextConfig = { experimental: { ppr: false } };",
+      "process.env.__NEXT_PRIVATE_STANDALONE_CONFIG = JSON.stringify(nextConfig);",
+      "require('next/dist/server/next-server');",
+      "process.env.__NEXT_PRIVATE_ORIGIN = 'http://127.0.0.1:3000';",
+      "setTimeout(() => {",
+      "  console.log(JSON.stringify({ origin: process.env.__NEXT_PRIVATE_ORIGIN ?? null }));",
+      "}, 100);",
+    ].join("\n");
+    const serverPath = path.join(dir, "server.js");
+    fs.writeFileSync(serverPath, serverJs);
+    patchViewerHost(serverPath);
+
+    const patched = fs.readFileSync(serverPath, "utf-8");
+    expect(patched).toContain("delete process.env.__NEXT_PRIVATE_ORIGIN");
+
+    const r = spawnSync(process.execPath, ["server.js"], {
+      cwd: dir,
+      encoding: "utf-8",
+    });
+    expect(JSON.parse(r.stdout.trim().split("\n").pop()!)).toEqual({
+      origin: null,
+    });
+  });
 });
