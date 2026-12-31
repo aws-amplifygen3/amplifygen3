@@ -2351,9 +2351,11 @@ describe("generated server.cjs", () => {
     // process.env.__NEXT_PRIVATE_ORIGIN, which startServer sets to this
     // compute's own localhost. That inner fetch skips the middleware compute,
     // so an unauthenticated caller could read a middleware-guarded page. The
-    // entrypoint must delete __NEXT_PRIVATE_ORIGIN once startServer resolves,
-    // forcing Next back to the per-request viewer origin (initURL) so the inner
-    // fetch re-enters the edge where middleware runs, matching Vercel.
+    // entrypoint must delete __NEXT_PRIVATE_ORIGIN on every request (inside the
+    // patched attachRequestMeta, which runs after the listening handler set the
+    // var), forcing Next back to the per-request viewer origin so the inner
+    // fetch re-enters the edge where middleware runs. Done per request, not on a
+    // startup timer, so a slow cold start cannot leave the var set.
     const projectDir = path.join(tempDir, "project");
     const distDir = path.join(projectDir, ".next");
     const amplifyDir = path.join(projectDir, ".amplify");
@@ -2428,16 +2430,19 @@ describe("generated server.cjs", () => {
       path.join(serverDir, "next-server.js"),
       "module.exports = { default: class { attachRequestMeta() {} } };",
     );
+    // Stub startServer: set __NEXT_PRIVATE_ORIGIN (as the real listening handler
+    // does), then simulate an incoming request by calling the (now patched)
+    // attachRequestMeta and report the origin value seen during that request.
     await fsp.writeFile(
       path.join(serverDir, "lib", "start-server.js"),
       [
+        "const S = require('../next-server').default;",
         "module.exports.startServer = async () => {",
         "  process.env.__NEXT_PRIVATE_ORIGIN = 'http://127.0.0.1:3000';",
-        "};",
-        // Report the value a tick after startServer resolves.
-        "setTimeout(() => {",
+        "  const s = new S();",
+        "  s.attachRequestMeta();", // per-request clear fires here
         "  console.log(JSON.stringify({ origin: process.env.__NEXT_PRIVATE_ORIGIN ?? null }));",
-        "}, 50);",
+        "};",
       ].join("\n"),
     );
     const { spawnSync } = await import("node:child_process");

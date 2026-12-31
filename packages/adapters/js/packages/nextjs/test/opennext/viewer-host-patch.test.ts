@@ -95,16 +95,17 @@ describe("patchViewerHost (OpenNext standalone server.js)", () => {
       path.join(nextDir, "next-server.js"),
       "module.exports = { default: class { attachRequestMeta() {} } };",
     );
-    // A standalone server.js whose "startServer" sets the private origin (as
-    // the real listening handler does), then reports it a tick later.
+    // A standalone server.js that sets the private origin (as the real listening
+    // handler does), then simulates an incoming request by calling the patched
+    // attachRequestMeta and reports the origin value seen during that request.
     const serverJs = [
       "const nextConfig = { experimental: { ppr: false } };",
       "process.env.__NEXT_PRIVATE_STANDALONE_CONFIG = JSON.stringify(nextConfig);",
-      "require('next/dist/server/next-server');",
+      "const S = require('next/dist/server/next-server').default;",
       "process.env.__NEXT_PRIVATE_ORIGIN = 'http://127.0.0.1:3000';",
-      "setTimeout(() => {",
-      "  console.log(JSON.stringify({ origin: process.env.__NEXT_PRIVATE_ORIGIN ?? null }));",
-      "}, 100);",
+      "const s = new S();",
+      "s.attachRequestMeta();", // per-request clear fires here
+      "console.log(JSON.stringify({ origin: process.env.__NEXT_PRIVATE_ORIGIN ?? null }));",
     ].join("\n");
     const serverPath = path.join(dir, "server.js");
     fs.writeFileSync(serverPath, serverJs);
