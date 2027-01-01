@@ -134,8 +134,24 @@ export function stampIsrCacheControlHeaders(
       };
     } else if (
       disablesCaching(rule) &&
-      cachingPatterns.some((caching) => patternsOverlap(caching, pattern))
+      cachingPatterns.some((caching) => reachesInto(caching, pattern))
     ) {
+      // A caching rule inside the exclusion is a deliberate cached section.
+      // Nitro may still apply the exclusion's stamp ahead of it (a `:param`
+      // exclusion outranks a literal child), and then that section is not
+      // cached; say so rather than change it silently.
+      for (const inner of cachingPatterns) {
+        if (
+          coveredBy(routeSegments(inner), routeSegments(pattern)) &&
+          nitroRank(inner, pattern) < 0
+        ) {
+          console.warn(
+            `[nuxt] Warning: Route rule "${pattern}" turns caching off and Nitro ` +
+              `applies it ahead of "${inner}", so paths under "${inner}" are not ` +
+              `cached. Use a literal pattern for "${pattern}" to keep "${inner}" cached.`,
+          );
+        }
+      }
       for (const caching of cachingPatterns) {
         if (outranksLiteral(caching, pattern)) {
           console.warn(
@@ -179,6 +195,19 @@ export function stampIsrCacheControlHeaders(
  * caching rule inside the exclusion is a deliberate cached section and is not
  * reported.
  */
+/**
+ * Whether `caching` can leak its stamped directive into `exclusion`: they
+ * overlap and the caching rule is not a section inside the exclusion. Only
+ * such a rule makes the exclusion need its own stamp; a caching rule inside
+ * it never applies to the rest of the exclusion's paths.
+ */
+function reachesInto(caching: string, exclusion: string): boolean {
+  return (
+    patternsOverlap(caching, exclusion) &&
+    !coveredBy(routeSegments(caching), routeSegments(exclusion))
+  );
+}
+
 function outranksLiteral(caching: string, exclusion: string): boolean {
   if (coveredBy(routeSegments(caching), routeSegments(exclusion))) {
     return false;

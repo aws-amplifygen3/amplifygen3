@@ -108,8 +108,8 @@ describe("swr: false / isr: false under a broader caching rule", () => {
     expect(servedCacheControl(rules, "/account/public/faq")).toMatch(
       /^s-maxage=300,/,
     );
-    // The caching child overlaps the exclusion, so the rest of it is marked.
-    expect(servedCacheControl(rules, "/account/me")).toBe(NO_CACHE_CONTROL);
+    // Nothing caches the rest of the excluded section, so it is left as is.
+    expect(servedCacheControl(rules, "/account/me")).toBeUndefined();
   });
 
   it("also covers an exclusion that sets cors", () => {
@@ -156,16 +156,16 @@ describe("swr: false / isr: false under a broader caching rule", () => {
   });
 
   it("keeps a stamped exclusion's header out of the manifest", () => {
-    // `/a/*` caches `/a/b` and overlaps `/a/**`, so the exclusion is stamped.
-    // Deeper paths are outside every caching rule and must stay static, with
-    // no `private` route header.
-    const rules = prepare({ "/a/*": { swr: 60 }, "/a/**": { swr: false } });
+    // `/:p/b` caches `/a/b` and reaches into `/a/**` from outside it, so the
+    // exclusion is stamped. Other paths under `/a` are outside every caching
+    // rule and must stay static, with no `private` route header.
+    const rules = prepare({ "/:p/b": { swr: 60 }, "/a/**": { swr: false } });
     expect(rules["/a/**"].headers).toEqual({
       "cache-control": NO_CACHE_CONTROL,
     });
 
-    const routes = manifestRoutes(rules, ["/a/b/c"]);
-    for (const path of ["/a/b/c", "/a/b/logo.png"]) {
+    const routes = manifestRoutes(rules, ["/a/c/d"]);
+    for (const path of ["/a/c/d", "/a/c/logo.png"]) {
       const route = firstMatch(routes, path);
       expect(route?.target?.kind, path).toBe("static");
       expect(route?.headers, path).toBeUndefined();
@@ -198,6 +198,33 @@ describe("swr: false / isr: false under a broader caching rule", () => {
         expect.stringContaining(
           '"/:lang/**" caches paths under "/en/account/**"',
         ),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps a literal caching rule inside a :param exclusion cached", () => {
+    const rules = prepare({
+      "/:lang/**": { swr: false },
+      "/en/**": { swr: 60 },
+    });
+
+    expect(rules["/:lang/**"]).toEqual({ isr: false });
+    expect(servedCacheControl(rules, "/en/blog")).toMatch(/^s-maxage=60,/);
+  });
+
+  it("warns when a stamped :param exclusion outranks a caching rule inside it", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const rules = prepare({
+        "/**": { swr: 30 },
+        "/:lang/**": { swr: false },
+        "/en/**": { swr: 60 },
+      });
+      expect(servedCacheControl(rules, "/de/x")).toBe(NO_CACHE_CONTROL);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('ahead of "/en/**"'),
       );
     } finally {
       warn.mockRestore();
