@@ -1,0 +1,13 @@
+{
+  "name": "@aws-amplifygen3/astro-ssr-base-index-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "astro build"
+  },
+  "dependencies": {
+    "astro": "^7.4.13",
+    "@aws-amplifygen3/adapter-astro": "*"
+  }
+}

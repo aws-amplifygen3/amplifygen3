@@ -778,12 +778,17 @@ export class ManifestGenerator {
               }
             }
 
-            const adjustedPattern = routeInfo.patternRegex
-              ? prependBasePath(basePath, pattern)
-              : prependBasePath(
-                  basePath,
-                  toTrailingSlashRegex(pattern, trailingSlash),
-                );
+            // Both index spellings must reach Astro, which applies trailingSlash.
+            // Prefixing its ^/$ pattern alone leaves the bare base unroutable.
+            const adjustedPattern =
+              routePath === "/" && basePath
+                ? basedIndexPattern(basePath)
+                : routeInfo.patternRegex
+                  ? prependBasePath(basePath, pattern)
+                  : prependBasePath(
+                      basePath,
+                      toTrailingSlashRegex(pattern, trailingSlash),
+                    );
 
             const route: RouteConfiguration = {
               source: adjustedPattern,
