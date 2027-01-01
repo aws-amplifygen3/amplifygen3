@@ -1,5 +1,16 @@
 # @aws-amplifygen3/adapter-nextjs
 
+## 1.1.2
+
+### Patch Changes
+
+- Fix deployments failing with "Routing rules contain N rule(s) the edge would not serve" for sites with about 10 or more prerendered pages, a regression in 1.1.1.
+
+  1.1.1 sends a prerendered page's generated file names (such as `/about.html`) to the server through rules that list every file. Those rules are too large for the hosting platform's routing rule limit, so it rejects the deployment. One short rule placed just before the static catch-all now sends those file names to the server, so the routes no longer grow with the number of pages. Page URLs are still served from static assets.
+
+- Raise the compute bundle size check from 250 MB to 512 MB, the hosting platform's limit for a compute bundle.
+- Run middleware on server-action redirects. Next.js renders an app-relative redirect from a server action with an in-process request to the compute's own address, which skipped the middleware the platform runs before routing. The redirect now goes through the public host, so middleware runs on it, as it does on other platforms.
+
 ## 1.1.1
 
 ### Patch Changes
