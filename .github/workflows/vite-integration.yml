@@ -1,0 +1,62 @@
+name: vite-integration
+
+on:
+  pull_request:
+    paths:
+      - "packages/adapters/js/packages/vite/**"
+      - "packages/adapters/js/packages/deployment-manifest/**"
+      - "packages/adapters/js/scripts/output-tests/**"
+      - ".github/workflows/vite-integration.yml"
+      - ".github/workflows/_adapter-integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The spa fixture runs once per supported Vite major: its package.json pins
+  # ^8, and the extra install argument downgrades in place for 6 and 7.
+  spa:
+    strategy:
+      fail-fast: false
+      matrix:
+        vite: ["vite@6", "vite@7", "vite@8"]
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: vite
+      package-name: "@aws-amplifygen3/adapter-vite"
+      fixture-dir: packages/vite/test/e2e/fixtures/spa-app
+      output-test: vite.mjs
+      fixture-env: '{"TEST_EXPECT":"spa"}'
+      fixture-install-flags: "--save-dev ${{ matrix.vite }}"
+      artifact-name: vite-spa-${{ matrix.vite }}-amplify-output
+
+  mpa:
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: vite
+      package-name: "@aws-amplifygen3/adapter-vite"
+      fixture-dir: packages/vite/test/e2e/fixtures/mpa-app
+      output-test: vite.mjs
+      fixture-env: '{"TEST_EXPECT":"mpa"}'
+      artifact-name: vite-mpa-amplify-output
+
+  base:
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: vite
+      package-name: "@aws-amplifygen3/adapter-vite"
+      fixture-dir: packages/vite/test/e2e/fixtures/base-app
+      output-test: vite.mjs
+      fixture-env: '{"TEST_EXPECT":"base"}'
+      artifact-name: vite-base-amplify-output
+
+  fullstack:
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: vite
+      package-name: "@aws-amplifygen3/adapter-vite"
+      fixture-dir: packages/vite/test/e2e/fixtures/fullstack-app
+      output-test: vite.mjs
+      fixture-env: '{"TEST_EXPECT":"fullstack"}'
+      artifact-name: vite-fullstack-amplify-output

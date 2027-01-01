@@ -186,6 +186,33 @@ describe("readAmplifyConfig", () => {
     expect(() => readAmplifyConfig(dir)).toThrow(/api/);
   });
 
+  it("parses a server's include list and converts separators", () => {
+    const dir = makeProject();
+    writeConfig(
+      dir,
+      "amplify.jsonc",
+      `{ "servers": { "api": { "entrypoint": "server.js", "include": ["templates", "locales\\\\fr"] } } }`,
+    );
+
+    expect(readAmplifyConfig(dir).servers.get("api")).toEqual({
+      entrypoint: "server.js",
+      include: ["templates", "locales/fr"],
+    });
+  });
+
+  it("throws naming the server when include is not an array of strings", () => {
+    const dir = makeProject();
+    writeConfig(
+      dir,
+      "amplify.jsonc",
+      `{ "servers": { "api": { "entrypoint": "server.js", "include": "templates" } } }`,
+    );
+
+    expect(() => readAmplifyConfig(dir)).toThrow(
+      /Invalid "include" for server "api".*expected an array/,
+    );
+  });
+
   it("(h) throws with the absolute path, decoded parse-error code, and offset for malformed JSONC", () => {
     const dir = makeProject();
     const target = writeConfig(dir, "amplify.jsonc", `{ "deploy": }`);

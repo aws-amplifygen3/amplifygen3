@@ -109,6 +109,11 @@ jobs:
           pack "$adapter_dir"
           pack packages/deployment-manifest
           pack packages/nodejs-server-runtime
+          # adapter-vite depends on adapter-nodejs. The overrides below route
+          # that transitive dependency to the workspace tarball too.
+          if [ "${{ inputs.adapter }}" != "nodejs" ]; then
+            pack packages/nodejs
+          fi
 
           # Route every @aws-amplifygen3/* dependency in the fixture to a local
           # tarball via npm overrides.

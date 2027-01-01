@@ -24,7 +24,7 @@ const SSR_FRAMEWORK = { name: "Next.js", hasServerCompute: true } as const;
 
 const STATIC_CATCH_ALL: RouteConfiguration = {
   source: "^/.*$",
-  target: { kind: "static" },
+  target: { kind: "static", cacheControl: "public, max-age=0, s-maxage=3600" },
   fallback: { kind: "static" },
 };
 

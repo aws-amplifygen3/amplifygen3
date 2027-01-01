@@ -14,7 +14,8 @@ with extra care.
 
 This file applies to everything under `packages/adapters/js/`. The repository
 root [`AGENTS.md`](../../../AGENTS.md) still applies; this file adds the
-adapter-specific rules. Direct user instructions take precedence.
+adapter-specific rules. [`packages/vite/AGENTS.md`](packages/vite/AGENTS.md)
+adds the rules for `adapter-vite`. Direct user instructions take precedence.
 
 ## Commands
 
@@ -60,6 +61,7 @@ into the framework's config, so the app's own build script runs them.
 | [Astro](https://docs.aws.amazon.com/amplify/latest/userguide/astro-support.html)         | Install `@aws-amplifygen3/adapter-astro`; `adapter: amplify()` in `astro.config.mjs`                                             | `npm run build` (`astro build`)             |
 | [Nuxt](https://docs.aws.amazon.com/amplify/latest/userguide/nuxt-support.html)           | Install `@aws-amplifygen3/adapter-nuxt`; set `nitro.preset` to `"@aws-amplifygen3/adapter-nuxt/nitro.config"`                    | `npm run build` (`nuxt build`)              |
 | [SvelteKit](https://docs.aws.amazon.com/amplify/latest/userguide/sveltekit-support.html) | Install `@aws-amplifygen3/adapter-sveltekit`; `adapter()` in the `sveltekit()` Vite plugin (Kit 3) or `svelte.config.js` (Kit 2) | `npm run build` (`vite build`)              |
+| Vite apps (static or native SSR)                                                         | Install `@aws-amplifygen3/adapter-vite`; `amplify()` in the Vite config's `plugins`                                              | `npm run build` (`vite build`)              |
 
 - Next.js: the build command detects the Next.js version, and works on every
   supported version. The `build` argument is optional: `aws amplifygen3 create`
@@ -69,14 +71,44 @@ into the framework's config, so the app's own build script runs them.
 - Node.js: the command runs the app's own `build` script first, when it has
   one. It infers nothing: the entrypoint comes from `--entrypoint` or
   `servers.<name>.entrypoint` in `amplify.jsonc`; see its README.
+- Vite: for apps Vite builds directly (React, Vue, Svelte, vanilla SPAs,
+  multi-page apps, native Vite SSR). A framework with its own adapter in this
+  table should use that adapter instead.
+  - Without a server, the deployment is static-only: the manifest's compute
+    map is empty.
+  - `servers.<name>` in `amplify.jsonc`, with `entrypoint` and `routes`, adds
+    a Node HTTP server. Prefix routes (`["/api"]`) put an API in front of the
+    static site. A root route (`["/"]`) makes it the page server for native
+    Vite SSR: emitted assets keep their static routes, and every other
+    request reaches the server.
+  - `amplify({ ssr: true })` packages an SSR entry that exports a fetch
+    handler (`export default (request) => Response`, `export default { fetch }`
+    or a named `fetch` export) behind the root route, inside a generated HTTP
+    server. A prefix-routed `amplify.jsonc` server shares that compute: the
+    generated server runs the API as its own process on an internal port and
+    proxies the prefixes to it. A `routes: ["/"]` server conflicts with the
+    option.
+  - `adapter-vite` packages either server through `adapter-nodejs`, which it
+    depends on, so the app needs no second install.
+  - Client and server builds can run in either order: a server-side build
+    (`vite build --ssr`, an SSR environment) refreshes the packaged server.
+    If the server cannot start (a missing entrypoint, or a static local
+    import that resolves to nothing), the build withholds the manifest
+    instead of deploying 502s.
+  - `vite dev` runs the declared server, or loads the `ssr` handler through
+    `ssrLoadModule`, behind the same routes, unless the app embeds Vite with
+    `server.middlewareMode` and owns dev itself.
+    `vite preview` runs the packaged server, routed by the emitted manifest.
+  - `amplify({ headers })` sets path-scoped response headers and per-file
+    `cacheControl` overrides.
 - Only the frameworks in this table are supported. `adapter-nodejs` is for
   plain Node.js HTTP servers, such as Express, Fastify, Hono and Nest. Don't
   tell a user that a full-stack framework without its own adapter here, such as
   React Router, Remix, TanStack Start, SolidStart or Analog, is supported, even
-  if it builds with `adapter-nodejs`, and don't add an adapter for one without
-  asking.
+  if it builds with `adapter-nodejs` or `adapter-vite`, and don't add an
+  adapter for one without asking.
 - The adapter names link to the Amplify user guide's page for that framework.
-  The guide has no Node.js page yet; use the package README.
+  The guide has no Node.js or Vite page yet; use the package README.
 - Each package's README is the source for its setup; update the README and
   this table together when a build command changes.
 
@@ -158,9 +190,13 @@ Never:
 ## Where Things Live
 
 - `packages/<framework>/`: one published adapter per framework (`nextjs`,
-  `astro`, `nuxt`, `sveltekit`, `nodejs`). Most keep build-time code in `src/`
-  and code that runs in compute in `src/runtime/`; the runtime files are
+  `astro`, `nuxt`, `sveltekit`, `vite`, `nodejs`). Most keep build-time code in
+  `src/` and code that runs in compute in `src/runtime/`; the runtime files are
   bundled into the app's output with esbuild, not run from the package.
+  `vite` has no `src/runtime/` because `adapter-nodejs` packages its compute.
+  For `amplify({ ssr })`, the plugin copies its compiled `src/ssr-runtime.ts`
+  beside the built SSR entry as `__amplify-runtime.mjs`, and the generated
+  server entry (`__amplify-ssr-server.mjs`) imports it.
 - `packages/nextjs/`: supports Next.js `>=15.5.15 <16 || >=16.2.0` (its
   `next` peer dependency): Next.js 15 from 15.5.15, and 16.2 and later. Don't
   tell a user 16.0 to 16.1, or anything older than 15.5.15, is supported.

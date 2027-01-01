@@ -15,6 +15,7 @@ import { validateHostingManifest } from "@aws-amplifygen3/deployment-manifest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { packageServer } from "./index.js";
+import { emitCompute } from "./compute-emitter.js";
 
 const PACKAGE_TIMEOUT_MS = 60_000;
 
@@ -324,6 +325,375 @@ describe("packageServer / standalone-server", () => {
       expect(result.computeNames).toEqual(["web"]);
       const manifest = readManifest() as { compute: Record<string, unknown> };
       expect(Object.keys(manifest.compute)).toEqual(["web"]);
+    },
+    PACKAGE_TIMEOUT_MS,
+  );
+});
+
+describe("packageServer / declared include", () => {
+  it(
+    "packages declared include files and directories beyond the trace",
+    async () => {
+      // The server selects templates at runtime through a variable path that
+      // no static trace can see. `include` is the explicit packaging contract.
+      writeFile(
+        "package.json",
+        JSON.stringify({ name: "app", type: "module" }),
+      );
+      writeFile(
+        "server.js",
+        `import http from "node:http";
+import { readFileSync } from "node:fs";
+const server = http.createServer((req, res) => {
+  const name = req.headers["x-template"];
+  res.end(readFileSync("templates/" + name, "utf8"));
+});
+server.listen(process.env.PORT, process.env.HOST);
+`,
+      );
+      writeFile("templates/invoices/receipt.hbs", "RECEIPT");
+      writeFile("templates/reports/overview (EU).hbs", "EU");
+      writeFile("locales/fr.json", "{}");
+      writeFile("locales/unrelated.txt", "x");
+
+      await packageServer({
+        projectRoot,
+        outputDir,
+        servers: {
+          api: {
+            entrypoint: "server.js",
+            include: ["templates", "locales/fr.json"],
+          },
+        },
+      });
+
+      const app = join(outputDir, "compute", "api", "app");
+      expect(
+        readFileSync(join(app, "templates/invoices/receipt.hbs"), "utf8"),
+      ).toBe("RECEIPT");
+      expect(existsSync(join(app, "templates/reports/overview (EU).hbs"))).toBe(
+        true,
+      );
+      expect(existsSync(join(app, "locales/fr.json"))).toBe(true);
+      // Only the named file, not its siblings: include is exact.
+      expect(existsSync(join(app, "locales/unrelated.txt"))).toBe(false);
+    },
+    PACKAGE_TIMEOUT_MS,
+  );
+
+  it(
+    "packages the in-project targets of declared symlinks so links resolve in compute",
+    async () => {
+      // A declared symlink is recreated in the artifact, so every in-project
+      // target it needs ships with it or the link dangles in compute. This
+      // covers a directory link, a file link, and a descendant reached
+      // through a directory link.
+      writeFile(
+        "package.json",
+        JSON.stringify({ name: "app", type: "module" }),
+      );
+      writeFile(
+        "server.js",
+        `import http from "node:http";
+const server = http.createServer((req, res) => res.end("ok"));
+server.listen(process.env.PORT, process.env.HOST);
+`,
+      );
+      writeFile("editions/current/fr/today.txt", "CURRENT_FR");
+      writeFile("editions/notes/active.txt", "ACTIVE_NOTE");
+      writeFile("editions/selection/guide.txt", "SELECTION");
+      symlinkSync(
+        "editions/current",
+        join(projectRoot, "current-edition"),
+        "dir",
+      );
+      symlinkSync(
+        "editions/notes/active.txt",
+        join(projectRoot, "today.txt"),
+        "file",
+      );
+      symlinkSync("editions/selection", join(projectRoot, "selected"), "dir");
+
+      await packageServer({
+        projectRoot,
+        outputDir,
+        servers: {
+          api: {
+            entrypoint: "server.js",
+            include: ["current-edition", "today.txt", "selected/guide.txt"],
+          },
+        },
+      });
+
+      const app = join(outputDir, "compute", "api", "app");
+      // Reading through each declared path follows the recreated links.
+      expect(
+        readFileSync(join(app, "current-edition", "fr", "today.txt"), "utf8"),
+      ).toBe("CURRENT_FR");
+      expect(readFileSync(join(app, "today.txt"), "utf8")).toBe("ACTIVE_NOTE");
+      expect(readFileSync(join(app, "selected", "guide.txt"), "utf8")).toBe(
+        "SELECTION",
+      );
+    },
+    PACKAGE_TIMEOUT_MS,
+  );
+
+  it(
+    "rejects a declared link whose target escapes the project",
+    async () => {
+      writeStandaloneProject();
+      writeFileSync(join(outsideDir, "secret.txt"), "outside", "utf8");
+      symlinkSync(
+        join(outsideDir, "secret.txt"),
+        join(projectRoot, "escape.txt"),
+        "file",
+      );
+      await expect(
+        packageServer({
+          projectRoot,
+          outputDir,
+          servers: {
+            api: { entrypoint: "server.js", include: ["escape.txt"] },
+          },
+        }),
+      ).rejects.toThrow(/outside the project root/);
+    },
+    PACKAGE_TIMEOUT_MS,
+  );
+
+  it(
+    "warns when an include entry names nothing",
+    async () => {
+      writeStandaloneProject();
+      const warnings: string[] = [];
+      const original = console.warn;
+      console.warn = (message?: unknown) => {
+        warnings.push(String(message));
+      };
+      try {
+        await packageServer({
+          projectRoot,
+          outputDir,
+          servers: {
+            api: { entrypoint: "server.js", include: ["missing/dir"] },
+          },
+        });
+      } finally {
+        console.warn = original;
+      }
+      expect(
+        warnings.some((w) => w.includes('include names "missing/dir"')),
+      ).toBe(true);
+      expect(existsSync(join(outputDir, "deployment-manifest.json"))).toBe(
+        true,
+      );
+    },
+    PACKAGE_TIMEOUT_MS,
+  );
+});
+
+describe("packageServer / conditional exports", () => {
+  const conditionalDep = () => {
+    writeFile(
+      "node_modules/report-dep/package.json",
+      JSON.stringify({
+        name: "report-dep",
+        exports: {
+          ".": {
+            "node-addons": { import: "./active.mjs", require: "./active.cjs" },
+            node: { import: "./fallback.mjs", require: "./fallback.cjs" },
+            default: "./fallback.mjs",
+          },
+        },
+      }),
+    );
+    writeFile(
+      "node_modules/report-dep/active.mjs",
+      'export const flavor = "active-esm";\n',
+    );
+    writeFile(
+      "node_modules/report-dep/active.cjs",
+      'module.exports = { flavor: "active-cjs" };\n',
+    );
+    writeFile(
+      "node_modules/report-dep/fallback.mjs",
+      'export const flavor = "fallback-esm";\n',
+    );
+    writeFile(
+      "node_modules/report-dep/fallback.cjs",
+      'module.exports = { flavor: "fallback-cjs" };\n',
+    );
+  };
+
+  it(
+    "packages the exports branches the Node runtime selects",
+    async () => {
+      // Node enables `node-addons` by default, so a package that lists that
+      // branch first serves it at runtime. The trace must select the same
+      // entry files for both `import` and `require`.
+      writeFile(
+        "package.json",
+        JSON.stringify({ name: "app", type: "module" }),
+      );
+      writeFile(
+        "server.js",
+        `import http from "node:http";
+import { flavor } from "report-dep";
+import required from "./required.cjs";
+const server = http.createServer((req, res) =>
+  res.end(flavor + " " + required.flavor),
+);
+server.listen(process.env.PORT, process.env.HOST);
+`,
+      );
+      writeFile("required.cjs", 'module.exports = require("report-dep");\n');
+      conditionalDep();
+
+      await packageServer({
+        projectRoot,
+        outputDir,
+        servers: { api: { entrypoint: "server.js" } },
+      });
+
+      const dep = join(
+        outputDir,
+        "compute",
+        "api",
+        "app",
+        "node_modules",
+        "report-dep",
+      );
+      expect(existsSync(join(dep, "active.mjs"))).toBe(true);
+      expect(existsSync(join(dep, "active.cjs"))).toBe(true);
+      // `NODE_OPTIONS=--no-addons` resolves the fallback branch instead. The
+      // artifact carries the union, so it loads with the add-ons flag on or
+      // off.
+      expect(existsSync(join(dep, "fallback.mjs"))).toBe(true);
+      expect(existsSync(join(dep, "fallback.cjs"))).toBe(true);
+    },
+    PACKAGE_TIMEOUT_MS,
+  );
+
+  it(
+    "traces extra runtime conditions the deployment declares",
+    async () => {
+      writeFile(
+        "package.json",
+        JSON.stringify({ name: "app", type: "module" }),
+      );
+      writeFile(
+        "server.js",
+        `import http from "node:http";
+import { flavor } from "season-dep";
+const server = http.createServer((req, res) => res.end(flavor));
+server.listen(process.env.PORT, process.env.HOST);
+`,
+      );
+      writeFile(
+        "node_modules/season-dep/package.json",
+        JSON.stringify({
+          name: "season-dep",
+          exports: {
+            ".": {
+              winter: "./special.mjs",
+              node: "./plain.mjs",
+              default: "./plain.mjs",
+            },
+          },
+        }),
+      );
+      writeFile(
+        "node_modules/season-dep/special.mjs",
+        'export const flavor = "special";\n',
+      );
+      writeFile(
+        "node_modules/season-dep/plain.mjs",
+        'export const flavor = "plain";\n',
+      );
+
+      const emit = (computeName: string, conditions?: string[]) =>
+        emitCompute({
+          projectRoot,
+          outputDir,
+          computeName,
+          serverEntry: "server.js",
+          moduleSystem: "esm",
+          ...(conditions ? { runtimeConditions: conditions } : {}),
+        });
+      await emit("plain");
+      await emit("seasonal", ["winter"]);
+
+      const dep = (name: string) =>
+        join(outputDir, "compute", name, "app", "node_modules", "season-dep");
+      expect(existsSync(join(dep("plain"), "plain.mjs"))).toBe(true);
+      expect(existsSync(join(dep("plain"), "special.mjs"))).toBe(false);
+      expect(existsSync(join(dep("seasonal"), "special.mjs"))).toBe(true);
+      // The artifact carries the union, so it still serves a runtime that
+      // does not enable the declared condition.
+      expect(existsSync(join(dep("seasonal"), "plain.mjs"))).toBe(true);
+    },
+    PACKAGE_TIMEOUT_MS,
+  );
+
+  it(
+    "packages every combination of the declared runtime conditions",
+    async () => {
+      // The runtime may launch with any subset of the declared conditions.
+      // `retail` alone selects the retail branch. The trace reaches it only by
+      // resolving under that subset: resolving with all conditions or with
+      // none misses it.
+      writeFile(
+        "package.json",
+        JSON.stringify({ name: "app", type: "module" }),
+      );
+      writeFile(
+        "server.js",
+        `import http from "node:http";
+import { tier } from "tiers-dep";
+const server = http.createServer((req, res) => res.end(tier));
+server.listen(process.env.PORT, process.env.HOST);
+`,
+      );
+      writeFile(
+        "node_modules/tiers-dep/package.json",
+        JSON.stringify({
+          name: "tiers-dep",
+          exports: {
+            ".": {
+              wholesale: "./wholesale.mjs",
+              retail: "./retail.mjs",
+              node: "./regular.mjs",
+            },
+          },
+        }),
+      );
+      for (const name of ["wholesale", "retail", "regular"]) {
+        writeFile(
+          `node_modules/tiers-dep/${name}.mjs`,
+          `export const tier = "${name}";\n`,
+        );
+      }
+
+      await emitCompute({
+        projectRoot,
+        outputDir,
+        computeName: "tiers",
+        serverEntry: "server.js",
+        moduleSystem: "esm",
+        runtimeConditions: ["wholesale", "retail", "node"],
+      });
+
+      const dep = join(
+        outputDir,
+        "compute",
+        "tiers",
+        "app",
+        "node_modules",
+        "tiers-dep",
+      );
+      expect(existsSync(join(dep, "wholesale.mjs"))).toBe(true);
+      expect(existsSync(join(dep, "retail.mjs"))).toBe(true);
+      expect(existsSync(join(dep, "regular.mjs"))).toBe(true);
     },
     PACKAGE_TIMEOUT_MS,
   );

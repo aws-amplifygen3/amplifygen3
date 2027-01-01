@@ -8,6 +8,13 @@ export { RoutePrefixError } from "./prefix.js";
 
 const ROOT_PREFIX = "/";
 const STATIC_CATCH_ALL_SOURCE = "^/.*$";
+/**
+ * A manifest with any route loses the platform's zero-route default caching:
+ * a response served without an explicit cacheControl gets `no-cache`. Browser
+ * revalidation with an hour at the edge is the safe general-purpose value for
+ * static files this adapter cannot classify further.
+ */
+const STATIC_CACHE_CONTROL = "public, max-age=0, s-maxage=3600";
 const REGEX_METACHARACTERS = /[.*+?^${}()|[\]\\]/g;
 
 /**
@@ -49,10 +56,28 @@ interface NormalizedPrefix {
   prefix: string;
 }
 
+/**
+ * How a root route (`"/"`) relates to the other declared prefixes.
+ *
+ * In a contiguous route list the root swallows everything, so declaring it
+ * alongside a prefix is a mistake. A caller that places its own static plan
+ * between them (prefix routes ahead of it, the root route behind it) composes
+ * the two meaningfully: the prefixes beat static files, and the root catches
+ * what no static file answers. Nested non-root prefixes (`/api` and
+ * `/api/v2`) stay conflicts either way, because nothing is ever evaluated
+ * between them.
+ */
+export interface PrefixCompositionOptions {
+  rootComposesWithPrefixes?: boolean;
+}
+
 function assertNoPrefixConflicts(
   computeName: string,
   entries: readonly NormalizedPrefix[],
+  options: PrefixCompositionOptions,
 ): void {
+  const composes = (ancestor: string): boolean =>
+    options.rootComposesWithPrefixes === true && ancestor === ROOT_PREFIX;
   for (const [index, left] of entries.entries()) {
     for (const right of entries.slice(index + 1)) {
       if (left.prefix === right.prefix) {
@@ -61,13 +86,19 @@ function assertNoPrefixConflicts(
         );
       }
 
-      if (isAncestorPrefix(left.prefix, right.prefix)) {
+      if (
+        isAncestorPrefix(left.prefix, right.prefix) &&
+        !composes(left.prefix)
+      ) {
         throw new RoutePrefixError(
           `Server "${computeName}": route prefix "${left.declaredPrefix}" already matches every path beneath it, so nested prefix "${right.declaredPrefix}" is unreachable. Remove one of them.`,
         );
       }
 
-      if (isAncestorPrefix(right.prefix, left.prefix)) {
+      if (
+        isAncestorPrefix(right.prefix, left.prefix) &&
+        !composes(right.prefix)
+      ) {
         throw new RoutePrefixError(
           `Server "${computeName}": route prefix "${right.declaredPrefix}" already matches every path beneath it, so nested prefix "${left.declaredPrefix}" is unreachable. Remove one of them.`,
         );
@@ -84,13 +115,14 @@ function assertNoPrefixConflicts(
  */
 export function listStaticShadowingPrefixes(
   server: NormalizedServer,
+  options: PrefixCompositionOptions = {},
 ): StaticShadowingPrefix[] {
   const normalized = server.routePrefixes.map((declaredPrefix) => ({
     declaredPrefix,
     prefix: normalizePrefix(server.computeName, declaredPrefix),
   }));
 
-  assertNoPrefixConflicts(server.computeName, normalized);
+  assertNoPrefixConflicts(server.computeName, normalized, options);
 
   return normalized.map(({ declaredPrefix, prefix }) => ({
     declaredPrefix,
@@ -112,14 +144,16 @@ export function listStaticShadowingPrefixes(
  */
 export function buildApiPrefixRoutes(
   server: NormalizedServer,
+  options: PrefixCompositionOptions = {},
 ): RouteConfiguration[] {
-  const routes: RouteConfiguration[] = listStaticShadowingPrefixes(server).map(
-    ({ source }) => ({
-      source,
-      target: { kind: "compute", computeName: server.computeName },
-      fallback: { kind: "compute", computeName: server.computeName },
-    }),
-  );
+  const routes: RouteConfiguration[] = listStaticShadowingPrefixes(
+    server,
+    options,
+  ).map(({ source }) => ({
+    source,
+    target: { kind: "compute", computeName: server.computeName },
+    fallback: { kind: "compute", computeName: server.computeName },
+  }));
 
   for (const route of routes) {
     assertValidRegex(route.source);
@@ -149,7 +183,7 @@ export function buildStaticWithApiRoutes(
 
   routes.push({
     source: STATIC_CATCH_ALL_SOURCE,
-    target: { kind: "static" },
+    target: { kind: "static", cacheControl: STATIC_CACHE_CONTROL },
     fallback: { kind: "static" },
   });
 

@@ -24,6 +24,7 @@
     "packages/nuxt",
     "packages/astro",
     "packages/sveltekit",
+    "packages/vite",
     "packages/nodejs"
   ],
   "scripts": {

@@ -54,6 +54,7 @@ exports[`packageServer / static-with-api > matches the static-plus-API manifest 
       },
       "source": "^/.*$",
       "target": {
+        "cacheControl": "public, max-age=0, s-maxage=3600",
         "kind": "static",
       },
     },

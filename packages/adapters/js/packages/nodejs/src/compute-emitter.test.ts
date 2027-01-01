@@ -208,7 +208,7 @@ describe("emitCompute", () => {
       const computeDir = join(outputDir, "compute", "default");
       const bundle = readFileSync(join(computeDir, "index.js"), "utf8");
       expect(bundle).not.toContain(CUSTOMER_MARKER);
-      expect(bundle).toContain('serverEntry: "./app/server.mjs"');
+      expect(bundle).toContain('"./app/server.mjs"');
 
       const copied = join(computeDir, "app", "server.mjs");
       expect(readFileSync(copied, "utf8")).toBe(ESM_SERVER);
@@ -442,6 +442,263 @@ server.listen(process.env.PORT, process.env.HOST);
   );
 
   it(
+    "starts the application in its packaged project directory",
+    async () => {
+      // Application code reads project-relative paths as it does from the
+      // project directory in dev. The launcher moves the process to the
+      // packaged app root before any application code runs.
+      writeProjectFile(
+        "server.mjs",
+        `import http from "node:http";
+import { readFileSync } from "node:fs";
+const server = http.createServer((req, res) => {
+  try {
+    res.writeHead(200);
+    res.end(readFileSync("content/greeting.txt", "utf8"));
+  } catch (err) {
+    res.writeHead(500);
+    res.end(err.code ?? "ERR");
+  }
+});
+server.listen(process.env.PORT, process.env.HOST);
+`,
+      );
+      writeProjectFile("content/greeting.txt", "relative read ok");
+
+      const compute = await emitCompute({
+        projectRoot,
+        outputDir,
+        computeName: "api",
+        serverEntry: "server.mjs",
+        moduleSystem: "esm",
+        includePaths: ["content/greeting.txt"],
+      });
+
+      const port = await freePort();
+      launcher = await startAndAwaitReady(
+        join(outputDir, compute.directory),
+        port,
+      );
+
+      const response = await request(port);
+      expect(response.status).toBe(200);
+      expect(response.body).toBe("relative read ok");
+    },
+    EMIT_TIMEOUT_MS,
+  );
+
+  it(
+    "starts the application in a nominated working directory",
+    async () => {
+      // A monorepo app runs its dev command from its own package directory
+      // while the Amplify project root is the repository. The caller
+      // nominates the directory the build ran from, so relative reads
+      // resolve as in dev.
+      writeProjectFile(
+        "apps/store/server.mjs",
+        `import http from "node:http";
+import { readFileSync } from "node:fs";
+const server = http.createServer((req, res) => {
+  try {
+    res.writeHead(200);
+    res.end(readFileSync("content/greeting.txt", "utf8"));
+  } catch (err) {
+    res.writeHead(500);
+    res.end(err.code ?? "ERR");
+  }
+});
+server.listen(process.env.PORT, process.env.HOST);
+`,
+      );
+      writeProjectFile("apps/store/content/greeting.txt", "storefront copy");
+      writeProjectFile("content/greeting.txt", "repository copy");
+
+      const compute = await emitCompute({
+        projectRoot,
+        outputDir,
+        computeName: "api",
+        serverEntry: "apps/store/server.mjs",
+        moduleSystem: "esm",
+        workingDirectory: "apps/store",
+        includePaths: ["apps/store/content/greeting.txt"],
+      });
+
+      const port = await freePort();
+      launcher = await startAndAwaitReady(
+        join(outputDir, compute.directory),
+        port,
+      );
+
+      const response = await request(port);
+      expect(response.status).toBe(200);
+      expect(response.body).toBe("storefront copy");
+
+      await expect(
+        emitCompute({
+          projectRoot,
+          outputDir,
+          computeName: "bad",
+          serverEntry: "apps/store/server.mjs",
+          moduleSystem: "esm",
+          workingDirectory: "../outside",
+        }),
+      ).rejects.toThrow(/workingDirectory/);
+    },
+    EMIT_TIMEOUT_MS,
+  );
+
+  it(
+    "serves from directories whose names look percent-encoded or carry a number sign",
+    async () => {
+      // `store%20north` and `launch#2` are literal directory names. A URL
+      // join would decode or truncate them, so the launcher builds its paths
+      // with path operations and hands the ESM loader a pathToFileURL
+      // conversion of the entry.
+      const reader = `import http from "node:http";
+import { readFileSync } from "node:fs";
+const server = http.createServer((req, res) => {
+  try {
+    res.writeHead(200);
+    res.end(readFileSync("edition.txt", "utf8"));
+  } catch (err) {
+    res.writeHead(500);
+    res.end(err.code ?? "ERR");
+  }
+});
+server.listen(process.env.PORT, process.env.HOST);
+`;
+      for (const [name, dir] of [
+        ["percent", "apps/store%20north"],
+        ["hash", "apps/launch#2"],
+      ] as const) {
+        writeProjectFile(`${dir}/server.mjs`, reader);
+        writeProjectFile(`${dir}/edition.txt`, `${name} edition`);
+        const compute = await emitCompute({
+          projectRoot,
+          outputDir,
+          computeName: name,
+          serverEntry: `${dir}/server.mjs`,
+          moduleSystem: "esm",
+          workingDirectory: dir,
+          includePaths: [`${dir}/edition.txt`],
+        });
+        const port = await freePort();
+        launcher = await startAndAwaitReady(
+          join(outputDir, compute.directory),
+          port,
+        );
+        const response = await request(port);
+        expect(response.status).toBe(200);
+        expect(response.body).toBe(`${name} edition`);
+        launcher.kill("SIGTERM");
+        launcher = undefined;
+      }
+    },
+    EMIT_TIMEOUT_MS,
+  );
+
+  it(
+    "creates the nominated directory even when nothing packages into it",
+    async () => {
+      // A build invoked from a tools directory selects no runtime files under
+      // it. The directory must still exist in the artifact, or the launcher
+      // silently keeps the platform's working directory and relative reads
+      // resolve from the wrong place.
+      writeProjectFile(
+        "apps/store/server.mjs",
+        `import http from "node:http";
+import { readFileSync } from "node:fs";
+const server = http.createServer((req, res) => {
+  try {
+    res.writeHead(200);
+    res.end(readFileSync("../../apps/store/edition.txt", "utf8"));
+  } catch (err) {
+    res.writeHead(500);
+    res.end(err.code ?? "ERR");
+  }
+});
+server.listen(process.env.PORT, process.env.HOST);
+`,
+      );
+      writeProjectFile("apps/store/edition.txt", "relative edition");
+      writeProjectFile("tools/preview/package.json", "{}\n");
+
+      const compute = await emitCompute({
+        projectRoot,
+        outputDir,
+        computeName: "api",
+        serverEntry: "apps/store/server.mjs",
+        moduleSystem: "esm",
+        workingDirectory: "tools/preview",
+        includePaths: ["apps/store/edition.txt"],
+      });
+
+      expect(
+        lstatSync(
+          join(outputDir, compute.directory, "app", "tools", "preview"),
+        ).isDirectory(),
+      ).toBe(true);
+      const port = await freePort();
+      launcher = await startAndAwaitReady(
+        join(outputDir, compute.directory),
+        port,
+      );
+      const response = await request(port);
+      expect(response.status).toBe(200);
+      expect(response.body).toBe("relative edition");
+    },
+    EMIT_TIMEOUT_MS,
+  );
+
+  it(
+    "carries every nominated application directory, and only valid ones",
+    async () => {
+      // A child process the server spawns (the Vite adapter's multiplexed
+      // API) starts in a directory that may hold no packaged file. A spawn
+      // into a missing directory fails at runtime.
+      writeProjectFile(
+        "apps/store/server.mjs",
+        `import http from "node:http";
+const server = http.createServer((req, res) => res.end("ok"));
+server.listen(process.env.PORT, process.env.HOST);
+`,
+      );
+      writeProjectFile("tools/release%20kit/notes.txt", "build tools\n");
+
+      const compute = await emitCompute({
+        projectRoot,
+        outputDir,
+        computeName: "api",
+        serverEntry: "apps/store/server.mjs",
+        moduleSystem: "esm",
+        applicationDirectories: ["tools/release%20kit", "data/exports"],
+      });
+      for (const dir of [
+        ["tools", "release%20kit"],
+        ["data", "exports"],
+      ]) {
+        expect(
+          lstatSync(
+            join(outputDir, compute.directory, "app", ...dir),
+          ).isDirectory(),
+        ).toBe(true);
+      }
+
+      await expect(
+        emitCompute({
+          projectRoot,
+          outputDir,
+          computeName: "api",
+          serverEntry: "apps/store/server.mjs",
+          moduleSystem: "esm",
+          applicationDirectories: ["../outside"],
+        }),
+      ).rejects.toThrow(/applicationDirectories entry .* must stay inside/);
+    },
+    EMIT_TIMEOUT_MS,
+  );
+
+  it(
     "produces a runnable artifact for a CommonJS customer entry",
     async () => {
       writeProjectFile("server.js", CJS_SERVER);
@@ -527,7 +784,7 @@ server.listen(process.env.PORT, process.env.HOST);
 
       const computeDir = join(outputDir, compute.directory);
       expect(readFileSync(join(computeDir, "index.js"), "utf8")).toContain(
-        'serverEntry: "./app/src/app/server.mjs"',
+        '"./app/src/app/server.mjs"',
       );
 
       const port = await freePort();

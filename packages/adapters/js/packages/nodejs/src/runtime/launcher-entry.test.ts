@@ -342,7 +342,7 @@ describe("launcher-entry", () => {
 
       const artifact = readFileSync(outfile, "utf8");
       expect(artifact).not.toMatch(/\bhandler\b/);
-      expect(artifact).toContain('serverEntry: "./server.mjs"');
+      expect(artifact).toContain('"./server.mjs"');
       expect(artifact).toContain('moduleSystem: "esm"');
       expect(artifact).not.toContain("__AMPLIFY_SERVER_ENTRY__");
     },
