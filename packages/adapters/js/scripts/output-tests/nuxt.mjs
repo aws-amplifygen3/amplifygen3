@@ -55,25 +55,25 @@ test("emits the routeRules redirects (307 /old-home, 301 /promo)", () => {
   );
 });
 
-test("applies ISR cache-control to /products (isr: 60)", () => {
-  const products = findRoute(manifest, (r) =>
-    new RegExp(r.source).test("/products/1"),
-  );
-  assert(products, "no /products route");
-  assert(
-    products.headers?.["cache-control"]?.includes("s-maxage=60"),
-    "/products should carry s-maxage=60",
-  );
-});
-
-test("applies SWR cache-control to /blog (swr: 300)", () => {
-  const blog = findRoute(manifest, (r) => /\^\/blog\$/.test(r.source));
-  assert(blog, "no /blog route");
-  assert(
-    blog.headers?.["cache-control"]?.includes("s-maxage=300"),
-    "/blog should carry s-maxage=300",
-  );
-});
+// ISR/SWR cache-control comes from the compute response, where Nitro merges
+// the matching rules; the manifest routes leave it to the origin (see
+// ManifestGenerator). Checked end to end in the serve block below.
+for (const [urlPath, isRoute] of [
+  ["/products/1", (r) => new RegExp(r.source).test("/products/1")],
+  ["/blog", (r) => /\^\/blog\$/.test(r.source)],
+]) {
+  test(`routes ${urlPath} to the compute without a manifest cache-control`, () => {
+    const route = findRoute(manifest, isRoute);
+    assert(route, `no ${urlPath} route`);
+    assertEqual(route.target?.kind, "compute", `${urlPath} target`);
+    assert(
+      !Object.keys(route.headers ?? {}).some(
+        (key) => key.toLowerCase() === "cache-control",
+      ),
+      `${urlPath} manifest route should not set cache-control`,
+    );
+  });
+}
 
 test("attaches the custom header to /headers", () => {
   const headers = findRoute(manifest, (r) => /headers/.test(r.source));
@@ -99,6 +99,26 @@ const parameterHtml = fs.readFileSync(
   "utf8",
 );
 await serve(amplifyDir, async (base) => {
+  for (const [urlPath, directive, label] of [
+    ["/products/1", "s-maxage=60", "ISR (isr: 60)"],
+    ["/blog", "s-maxage=300", "SWR (swr: 300)"],
+  ]) {
+    await testAsync(
+      `serves ${urlPath} with the ${label} cache-control`,
+      async () => {
+        const response = await fetch(`${base}${urlPath}`, {
+          signal: AbortSignal.timeout(10_000),
+        });
+        const cacheControl = response.headers.get("cache-control") ?? "";
+        assert(
+          cacheControl.includes(directive),
+          `${urlPath} cache-control was "${cacheControl}", expected ${directive}`,
+        );
+        await response.body?.cancel();
+      },
+    );
+  }
+
   for (const [urlPath, status, location] of [
     ["/old-products/a/b?x=1", 301, "/products/a/b?x=1"],
     ["/old-docs/a", 307, "https://example.com/docs/a"],
