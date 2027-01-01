@@ -134,7 +134,9 @@ provides the one for your platform.
 
 A standalone server owns every request path. The server must start listening
 when its entrypoint is loaded and must use `HOST` and `PORT` from the
-environment.
+environment. Hosted requests for a directory-style URL can arrive without
+their trailing slash (`/docs/` as `/docs`), so handle both spellings the same
+way.
 
 ```js
 // server.mjs
@@ -236,12 +238,16 @@ await writeFile(
 
 The caller remains responsible for validating the completed manifest and
 keeping the contributed routes ahead of the static catch-all. Route evaluation
-is first-match-wins.
+is first-match-wins. `contributeServer` also accepts a root route (`"/"`)
+beside prefixes. It returns that route as a `^/.*$` compute route, which the
+caller places after its static file routes, in place of a static catch-all,
+so the server answers only the paths no static file serves.
 
 ## Programmatic server declarations and inference
 
 Callers pass `servers` as a map from compute name to an object with a required
-project-relative `entrypoint` and optional `routes`:
+project-relative `entrypoint`, optional `routes` and an optional `include` list
+(see "Dependency tracing"):
 
 ```jsonc
 {
@@ -334,6 +340,19 @@ and route target definitions.
   loads the customer entrypoint. It sets `NODE_ENV=production` only when
   `NODE_ENV` is absent; an existing value is preserved. Other environment
   variables pass through normally.
+- The process starts in the packaged application directory (`app/`), so
+  project-relative reads such as `fs.readFile("content/en.txt")` resolve
+  against the same tree they read in local development. Child processes the
+  application spawns inherit that directory, and the dependency trace
+  resolves `process.cwd()` joins and bare relative reads from it. Directory
+  names such as `Summer%20Sale` or `launch#2` are treated as literal names.
+- A `contributeServer` caller can start the process in a subdirectory of
+  `app/` with the `workingDirectory` option. The Vite adapter passes the
+  invocation directory of the server build that produced the entry, so an
+  npm-workspace app reads its own package's files. The artifact contains that
+  directory even when no packaged file lives in it. `applicationDirectories`
+  names further directories the artifact must contain, such as the one a child
+  process of the server starts in.
 - Application stdout and stderr remain process stdout and stderr. Launcher and
   lifecycle diagnostics use the `[nodejs]` prefix.
 - The server runs behind proxies that terminate HTTPS, the same as behind a
@@ -403,7 +422,20 @@ referenced by a literal path — and copies exactly that closure into `app/`. An
 install typically carries far more than one server loads, so tracing keeps the
 artifact small without shipping `node_modules` wholesale. The entrypoint's
 governing `package.json` chain is always included so its module system resolves
-identically to local execution.
+identically to local execution. Conditional `exports` and `imports` maps
+resolve under every condition set the compute's Node runtime can run with,
+and the artifact carries the union. Those sets are Node's defaults (`node`
+and `node-addons`), the `--no-addons` fallback, and each of them combined
+with every subset of up to five extra conditions that a `contributeServer`
+caller declares in `runtimeConditions`. Within each set, the
+`import`/`require` split and the package's declared key order pick the
+branch as Node does, so the runtime can launch with any subset of the
+declared `--conditions` flags. Past five extra conditions, full enumeration
+would double per flag. If the caller also passes `runtimeConditionGroups`
+(one declared set per contributor, at most five sets), the trace covers
+every combination of those sets, since a runtime launches with one declared
+set or several together. Otherwise it covers running with all of the extra
+conditions and with none. In both cases the build prints a warning.
 
 Tracing also scopes what the build _reads_, not just what it packages: a
 directory the trace selected nothing from is never opened. An unrelated subtree —
@@ -417,8 +449,40 @@ a read whose path it can evaluate statically — a literal, or a literal joined
 onto `__dirname` or `import.meta.url` — and nothing else. A path assembled from
 a variable (`path.join(root, name)`) is invisible to it, and because the file is
 not a module the omission is **not** reported: it simply is not in the artifact
-and the first request that reads it fails. Keep such paths literal, or pass
-`--no-trace`.
+and the first request that reads it fails. Declare such files with the server's
+`include` list, keep the paths literal, or pass `--no-trace`.
+
+```jsonc
+{
+  "servers": {
+    "api": {
+      "entrypoint": "dist/server.js",
+      "routes": ["/api"],
+      // packaged beyond the trace (a directory brings its whole subtree)
+      "include": ["templates", "locales/fr.json"],
+    },
+  },
+}
+```
+
+`include` lists files and directories the code selects at runtime, such as a
+template, locale or data file picked from a variable. Entries are
+project-relative and validated like the entrypoint, and an entry that names
+nothing prints a build warning. A declared symlink ships with its in-project
+target, so a directory link, a file link or a path through one reads in
+compute the way it does locally. A link that escapes the project fails the
+build.
+
+In your own compiled sources, where minifiers rewrite the surrounding
+expressions, the trace also packages every short string literal (a path, a
+file name, or a bare file-like word) that names an existing file in the
+project. It resolves each literal against the directory of every traced source
+file, the application's working directory, and the directories other literals
+name. As a result, a string that only equals a real file's name (a download
+file name, for example) packages that file too. This can only add files to the
+artifact. An added symlink that escapes the project fails the build, as any
+packaged link does. If the artifact size matters, rename such a file or move
+it out of the traced tree.
 
 What tracing cannot see is a module loaded through a path built at runtime (for
 example `require(process.env.PLUGIN)`). Such references are reported as warnings

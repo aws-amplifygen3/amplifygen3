@@ -30,6 +30,7 @@ exports[`buildStaticWithApiRoutes > matches the complete static-plus-API route s
     },
     "source": "^/.*$",
     "target": {
+      "cacheControl": "public, max-age=0, s-maxage=3600",
       "kind": "static",
     },
   },

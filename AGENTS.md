@@ -3,20 +3,20 @@
 ## Role
 
 This repository contains the open-source packages for AWS Amplify Gen 3: the
-framework adapters that turn a Next.js, Astro, Nuxt, SvelteKit or plain Node.js
-build into an Amplify Hosting deployment, and the backend client SDK. Make
-small, well-tested changes that match the existing patterns in the surrounding
-code. Everything here is published to npm, so treat anything that reaches a
-package tarball with extra care.
+framework adapters that turn a Next.js, Astro, Nuxt, SvelteKit, Vite or plain
+Node.js build into an Amplify Hosting deployment, and the backend client SDK.
+Make small, well-tested changes that match the existing patterns in the
+surrounding code. Everything here is published to npm, so treat anything that
+reaches a package tarball with extra care.
 
 ## Scope and Precedence
 
 This root `AGENTS.md` applies to the whole repository. Follow the closest
 nested `AGENTS.md` when one exists:
 [`packages/adapters/js/AGENTS.md`](packages/adapters/js/AGENTS.md) for the
-adapters, and one in each client SDK package under
-`packages/client-sdk/js/packages/core/*/`. Direct user instructions take
-precedence.
+adapters, one for `adapter-vite` in `packages/adapters/js/packages/vite/`, and
+one in each client SDK package under `packages/client-sdk/js/packages/core/*/`.
+Direct user instructions take precedence.
 
 ## Commands
 
@@ -103,7 +103,7 @@ Never:
 
 - `packages/adapters/js/packages/<framework>/`: one published adapter per
   framework (`@aws-amplifygen3/adapter-nextjs`, `-astro`, `-nuxt`,
-  `-sveltekit`, `-nodejs`).
+  `-sveltekit`, `-vite`, `-nodejs`).
 - `packages/adapters/js/packages/deployment-manifest/`: the deployment manifest
   JSON Schema, its generated types, and the local emulator.
 - `packages/adapters/js/packages/nodejs-server-runtime/`: the Node.js server

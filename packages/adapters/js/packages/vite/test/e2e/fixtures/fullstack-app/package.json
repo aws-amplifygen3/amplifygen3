@@ -1,0 +1,13 @@
+{
+  "name": "@aws-amplifygen3/test-vite-fullstack-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "vite": "^8.0.0",
+    "@aws-amplifygen3/adapter-vite": "file:../../../..",
+    "@aws-amplifygen3/adapter-nodejs": "file:../../../../../nodejs"
+  }
+}

@@ -50,14 +50,37 @@ export interface ContributeServerOptions {
    * one trace.
    */
   readonly include?: TraceSelection | null;
+  /**
+   * Extra Node resolution conditions the deployed runtime enables (see
+   * `EmitComputeOptions.runtimeConditions`): the calling adapter's declared
+   * runtime contract, so conditional `exports`/`imports` branches trace the
+   * way that runtime resolves them.
+   */
+  readonly runtimeConditions?: readonly string[];
+  /**
+   * The contributor condition sets the union above was built from (see
+   * `EmitComputeOptions.runtimeConditionGroups`).
+   */
+  readonly runtimeConditionGroups?: readonly (readonly string[])[];
+  /**
+   * The working directory the application expects, app-root-relative POSIX
+   * (see `EmitComputeOptions.workingDirectory`).
+   */
+  readonly workingDirectory?: string;
+  /**
+   * Further directories guaranteed to exist in the artifact (see
+   * `EmitComputeOptions.applicationDirectories`).
+   */
+  readonly applicationDirectories?: readonly string[];
 }
 
 /**
  * Plain data for the caller to compose into the manifest it owns.
  *
- * `compute` merges into the manifest's `compute` map and `routes` is inserted
+ * `compute` merges into the manifest's `compute` map. Prefix `routes` go
  * **ahead of** the caller's static catch-all, because route matching is
- * first-match-wins, both in hosting and in the local emulator.
+ * first-match-wins, both in hosting and in the local emulator. A root route
+ * (`"/"`) goes after the caller's static plan (see `buildContributionRoutes`).
  */
 export interface ServerContribution {
   readonly compute: Record<string, ManagedCompute>;
@@ -131,8 +154,11 @@ export function resolveContribution(
  * Routes for one resolved server, in the order the caller must keep them.
  *
  * A standalone server owns every path. A server fronting static output owns
- * only its declared prefixes, so the returned list carries no catch-all: the
- * caller's own static route remains the fallback and must stay last.
+ * only its declared prefixes. Without a root route the returned list carries
+ * no catch-all, and the caller's own static route remains the fallback and
+ * must stay last. A root route (`"/"`) may be declared alongside prefixes
+ * here, because the caller composes the routes around its own static plan.
+ * The prefix routes must go before that plan and the root route after it.
  */
 export function buildContributionRoutes(
   resolved: ResolvedContribution,
@@ -141,7 +167,9 @@ export function buildContributionRoutes(
     case "standalone-server":
       return buildStandaloneRoutes(resolved.server);
     case "static-with-api":
-      return buildApiPrefixRoutes(resolved.server);
+      return buildApiPrefixRoutes(resolved.server, {
+        rootComposesWithPrefixes: true,
+      });
     default:
       return assertNever(resolved.kind);
   }
@@ -188,6 +216,17 @@ async function emitContribution(
     serverEntry: entrypoint,
     moduleSystem: resolveEntrypointModuleSystem(projectRoot, entrypoint),
     trace: options.trace,
+    includePaths: server.includePaths,
+    runtimeConditions: options.runtimeConditions,
+    ...(options.runtimeConditionGroups === undefined
+      ? {}
+      : { runtimeConditionGroups: options.runtimeConditionGroups }),
+    ...(options.workingDirectory === undefined
+      ? {}
+      : { workingDirectory: options.workingDirectory }),
+    ...(options.applicationDirectories === undefined
+      ? {}
+      : { applicationDirectories: options.applicationDirectories }),
     ...(options.include === undefined ? {} : { include: options.include }),
   });
 
@@ -205,8 +244,9 @@ async function emitContribution(
  * - **The caller owns the output directory lifecycle.** This call writes only
  *   inside `<outputDir>/compute/<computeName>/` and never creates, clears, or
  *   recreates `outputDir` itself.
- * - **`routes` must be inserted ahead of the caller's static catch-all**, since
- *   matching is first-match-wins.
+ * - **Prefix `routes` must be inserted ahead of the caller's static
+ *   catch-all**, since matching is first-match-wins. A root route (`"/"`)
+ *   goes after the caller's static plan.
  * - **Route prefixes are preserved verbatim.** A prefix is anchored, never
  *   rewritten, so the customer's server receives `/api/users` exactly as sent.
  *

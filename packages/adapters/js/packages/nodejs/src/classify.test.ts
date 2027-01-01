@@ -19,7 +19,7 @@ function declaredServer(
   computeName = "api",
   entrypoint = "api/server.js",
 ): NormalizedServer {
-  return { computeName, entrypoint, routePrefixes: ["/api"] };
+  return { computeName, entrypoint, routePrefixes: ["/api"], includePaths: [] };
 }
 
 function rootServer(
@@ -70,6 +70,7 @@ describe("classifyWorkload supported workloads", () => {
         computeName: "default",
         entrypoint: "server.mjs",
         routePrefixes: ["/"],
+        includePaths: [],
       },
     });
   });
@@ -254,6 +255,7 @@ describe("classifyWorkload inferred entrypoint validation", () => {
         computeName: "default",
         entrypoint: "dist/server.js",
         routePrefixes: ["/"],
+        includePaths: [],
       },
     });
   });

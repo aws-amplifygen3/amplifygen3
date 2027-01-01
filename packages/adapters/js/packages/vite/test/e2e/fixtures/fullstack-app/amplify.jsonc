@@ -1,0 +1,12 @@
+{
+  "name": "vite-fullstack-fixture",
+  // The API server fronting this site.
+  "servers": {
+    "api": { "entrypoint": "server.mjs", "routes": ["/api"] },
+  },
+  "deploy": {
+    "install": "npm ci",
+    "build": "npm run build",
+    "output_directory": ".amplify",
+  },
+}

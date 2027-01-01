@@ -1,6 +1,9 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
+  readdirSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -75,6 +78,47 @@ export interface EmitComputeOptions {
    * library caller takes.
    */
   readonly include?: TraceSelection | null;
+  /**
+   * Declared project-relative files or directories packaged beyond the traced
+   * closure (`servers.<name>.include`), for files the server selects at
+   * runtime. The trace this call derives expands them. Ignored when a
+   * precomputed `include` selection is supplied, because the orchestrator
+   * that computed that selection already expanded them.
+   */
+  readonly includePaths?: readonly string[];
+  /**
+   * Extra Node resolution conditions the deployed runtime enables (beyond the
+   * default `node` and `node-addons`), so the trace selects the same
+   * conditional-exports branches that runtime will load. Ignored when a
+   * precomputed `include` selection is supplied.
+   */
+  readonly runtimeConditions?: readonly string[];
+  /**
+   * The declared condition sets whose union is `runtimeConditions`, one per
+   * contributor (for example, separate builds of one app that each declare
+   * their own conditions). When the union exceeds the subset-enumeration
+   * limit and there are at most five sets, the trace covers every combination
+   * of these sets instead of collapsing to all-or-none, so a runtime launched
+   * with any contributor's declaration (or several together) still finds its
+   * branches. Ignored when a precomputed `include` selection is supplied.
+   */
+  readonly runtimeConditionGroups?: readonly (readonly string[])[];
+  /**
+   * The working directory the application expects, app-root-relative POSIX
+   * ("" or absent = the app root): the launcher moves the process there
+   * before any application code runs. For example, a caller can nominate the
+   * directory its build was invoked from, so an app inside an npm workspace
+   * reads project-relative paths the same way its own dev command does.
+   */
+  readonly workingDirectory?: string;
+  /**
+   * Further app-root-relative POSIX directories guaranteed to exist in the
+   * artifact even when no packaged file lives under them. A child process the
+   * server spawns may start in one (for example, an API server the
+   * application runs as a separate process), and a spawn into a missing
+   * directory fails at runtime.
+   */
+  readonly applicationDirectories?: readonly string[];
 }
 
 function toPosixRelative(entry: string): string {
@@ -507,14 +551,20 @@ function ensureApplicationPackageScope(appDir: string): void {
  * canonical project root.
  *
  * nft's notes about references it could not resolve statically are surfaced as
- * warnings so a customer whose runtime-built `require` was pruned has a
- * diagnostic pointing at the fix (make it static, or disable tracing).
+ * warnings, together with the trace's own notes (lookup budget, runtime
+ * condition coverage), so a customer whose runtime-built `require` was pruned
+ * has a diagnostic pointing at the fix (make it static, list the file in
+ * `include`, or disable tracing).
  */
 export async function traceIncludeSet(
   projectRoot: string,
   serverEntry: string,
   computeName: string,
   trace: boolean | undefined,
+  includePaths?: readonly string[],
+  runtimeConditions?: readonly string[],
+  workingDirectory?: string,
+  runtimeConditionGroups?: readonly (readonly string[])[],
 ): Promise<TraceSelection | null> {
   if (trace === false) {
     return null;
@@ -524,7 +574,20 @@ export async function traceIncludeSet(
   const traced = await traceProjectDependencies(
     realProjectRoot,
     toPosixRelative(serverEntry),
+    runtimeConditions,
+    workingDirectory,
+    runtimeConditionGroups,
   );
+  const files = new Set(traced.files);
+  for (const declared of includePaths ?? []) {
+    const expanded = expandIncludePath(realProjectRoot, declared);
+    if (expanded.length === 0) {
+      console.warn(
+        `[nodejs] servers.${computeName}.include names "${declared}", but no file exists there, so it adds nothing to the artifact.`,
+      );
+    }
+    for (const file of expanded) files.add(file);
+  }
 
   if (traced.warnings.length > 0) {
     const preview = traced.warnings.slice(0, 5).join("\n  ");
@@ -533,14 +596,96 @@ export async function traceIncludeSet(
         ? `\n  …and ${traced.warnings.length - 5} more`
         : "";
     console.warn(
-      `[nodejs] Dependency trace for server "${computeName}" could not statically resolve some references. ` +
-        "If a module is loaded through a runtime-built path it may be missing from the artifact; " +
-        "make the require/import static, or disable tracing to package the whole project.\n  " +
+      `[nodejs] Dependency trace for server "${computeName}" finished with warnings. ` +
+        "A module loaded through a runtime-built path may be missing from the artifact. " +
+        "Make the require/import static, add the file to the server's include list, or disable tracing to package the whole project.\n  " +
         `${preview}${more}`,
     );
   }
 
-  return selectionFromFiles(traced.files);
+  return selectionFromFiles(files);
+}
+
+/**
+ * The project-relative POSIX files one declared `include` entry names: the
+ * file itself, or every entry below a named directory. Symlinks stay leaf
+ * entries, as the trace records them, so the copy's own symlink policy still
+ * decides what a link may point at. A path that resolves outside the project,
+ * or names nothing, expands to nothing, so the artifact can only gain real
+ * in-project files.
+ */
+function expandIncludePath(
+  realProjectRoot: string,
+  declared: string,
+): string[] {
+  const absolute = path.resolve(realProjectRoot, declared);
+  if (!isInside(realProjectRoot, absolute) && absolute !== realProjectRoot) {
+    return [];
+  }
+  const files: string[] = [];
+  const pushLeaf = (candidate: string): void => {
+    files.push(
+      path.relative(realProjectRoot, candidate).split(path.sep).join("/"),
+    );
+  };
+  const seen = new Set<string>();
+  const visit = (candidate: string): void => {
+    if (seen.has(candidate)) return;
+    seen.add(candidate);
+    let stat;
+    try {
+      stat = lstatSync(candidate);
+    } catch {
+      return;
+    }
+    if (stat.isSymbolicLink()) {
+      // The link itself ships (the copy recreates it), and a target inside
+      // the project ships with it: a packaged link must resolve in compute,
+      // not dangle. An out-of-project or unresolvable target is left to the
+      // copy's own symlink containment policy.
+      pushLeaf(candidate);
+      let real: string;
+      try {
+        real = realpathSync(candidate);
+      } catch {
+        return;
+      }
+      if (isInside(realProjectRoot, real)) visit(real);
+      return;
+    }
+    if (stat.isDirectory()) {
+      for (const entry of readdirSync(candidate)) {
+        visit(path.join(candidate, entry));
+      }
+      return;
+    }
+    pushLeaf(candidate);
+  };
+  // A declared path that traverses links (`selected/guide.txt` through a
+  // directory link) must package each link on the way and the real files
+  // they lead to, or the declared spelling cannot resolve in compute.
+  let prefix = realProjectRoot;
+  const segments = path.relative(realProjectRoot, absolute).split(path.sep);
+  for (const segment of segments.slice(0, -1)) {
+    prefix = path.join(prefix, segment);
+    let stat;
+    try {
+      stat = lstatSync(prefix);
+    } catch {
+      break;
+    }
+    if (stat.isSymbolicLink()) {
+      pushLeaf(prefix);
+      try {
+        prefix = realpathSync(prefix);
+      } catch {
+        return files;
+      }
+      if (!isInside(realProjectRoot, prefix)) return files;
+    }
+  }
+  visit(path.join(prefix, segments[segments.length - 1]));
+  return files;
 }
 
 /**
@@ -557,6 +702,26 @@ export async function emitCompute(
 ): Promise<ManagedCompute> {
   const { projectRoot, outputDir, computeName, moduleSystem } = options;
   const serverEntry = toPosixRelative(options.serverEntry);
+  const applicationRelative = (value: string, label: string): string => {
+    const relative = toPosixRelative(value);
+    if (
+      relative.split("/").includes("..") ||
+      path.posix.isAbsolute(relative) ||
+      path.win32.isAbsolute(value)
+    ) {
+      throw new Error(
+        `Compute emission failed for server "${computeName}": ${label} "${value}" must stay inside the application.`,
+      );
+    }
+    return relative;
+  };
+  const workingDirectory = applicationRelative(
+    options.workingDirectory ?? "",
+    "workingDirectory",
+  );
+  const applicationDirectories = (options.applicationDirectories ?? []).map(
+    (dir) => applicationRelative(dir, "applicationDirectories entry"),
+  );
 
   const absoluteServerEntry = path.join(projectRoot, serverEntry);
   if (!isFile(absoluteServerEntry)) {
@@ -595,6 +760,10 @@ export async function emitCompute(
             serverEntry,
             computeName,
             options.trace,
+            options.includePaths,
+            options.runtimeConditions,
+            workingDirectory,
+            options.runtimeConditionGroups,
           );
 
     const boundary: CopyBoundary = {
@@ -611,6 +780,15 @@ export async function emitCompute(
     mkdirSync(appDir, { recursive: true });
     await copyCustomerApplication(boundary.realProjectRoot, appDir, boundary);
     ensureApplicationPackageScope(appDir);
+    // Nominated directories must exist in the artifact even when no packaged
+    // file lives under them (a tools directory a build was invoked from). The
+    // launcher starts the application in `workingDirectory`, relative reads
+    // resolve from it, and a spawned child's directory must exist before the
+    // spawn.
+    for (const dir of [workingDirectory, ...applicationDirectories]) {
+      if (!dir) continue;
+      mkdirSync(path.join(appDir, ...dir.split("/")), { recursive: true });
+    }
 
     writeFileSync(
       path.join(computeDir, "package.json"),
@@ -628,6 +806,7 @@ export async function emitCompute(
           `./${path.posix.join(APP_DIRNAME, serverEntry)}`,
         ),
         __AMPLIFY_MODULE_SYSTEM__: JSON.stringify(moduleSystem),
+        __AMPLIFY_APP_CWD__: JSON.stringify(workingDirectory),
       },
     });
   } catch (err) {

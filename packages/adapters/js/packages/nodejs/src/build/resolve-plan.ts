@@ -219,6 +219,9 @@ function toServersConfig(
     if (declaration.routes !== undefined) {
       entry.routes = [...declaration.routes];
     }
+    if (declaration.include !== undefined) {
+      entry.include = [...declaration.include];
+    }
     config[serverName] = entry;
   }
 

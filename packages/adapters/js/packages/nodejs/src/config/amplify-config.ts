@@ -45,6 +45,11 @@ export interface AmplifyServerConfig {
   readonly entrypoint: string;
   readonly routes?: readonly string[];
   readonly staticDirectory?: string;
+  /**
+   * Project-relative files or directories packaged with the server beyond its
+   * traced dependency closure. A directory includes its whole subtree.
+   */
+  readonly include?: readonly string[];
 }
 
 /** The subset of the Amplify config that the build command consumes. */
@@ -211,6 +216,13 @@ function readServer(
     );
   }
 
+  const include = declaration["include"];
+  if (include !== undefined && !isStringArray(include)) {
+    throw new AmplifyConfigError(
+      `Invalid "include" for server "${name}" in ${configPath}: expected an array of project-relative path strings, received ${describeValue(include)}.`,
+    );
+  }
+
   const staticDirectory = declaration["static_directory"];
   if (
     staticDirectory !== undefined &&
@@ -230,6 +242,9 @@ function readServer(
   return {
     entrypoint: toPosixSeparators(entrypoint),
     ...(routes === undefined ? {} : { routes: [...routes] }),
+    ...(include === undefined
+      ? {}
+      : { include: include.map(toPosixSeparators) }),
     ...(staticDirectory === undefined
       ? {}
       : { staticDirectory: toPosixSeparators(staticDirectory) }),

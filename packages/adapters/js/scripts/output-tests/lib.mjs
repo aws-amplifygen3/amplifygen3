@@ -102,10 +102,14 @@ export function isManagedCompute(compute) {
 // The checks every adapter's `.amplify` output must satisfy, factored out so each
 // framework test starts from the same baseline (manifest + static + compute)
 // before layering on its fixture-specific assertions.
+// `staticOnly` is for output that deploys no compute at all, such as a Vite
+// fixture without a server: the manifest must then declare an empty compute
+// map, and routes may miss to the platform's 404 by design, so no fallback is
+// required.
 export function runSharedManifestChecks(
   manifest,
   amplifyDir,
-  { requireCompute = true } = {},
+  { requireCompute = true, staticOnly = false } = {},
 ) {
   test("manifest is version 1", () => {
     assertEqual(manifest.version, 1, "manifest version");
@@ -125,7 +129,9 @@ export function runSharedManifestChecks(
       // when the condition fails, and a compute target cannot miss.
       const kind = route.target?.kind;
       const needsFallback =
-        (kind === "static" || kind === "rewrite") && !route.condition;
+        !staticOnly &&
+        (kind === "static" || kind === "rewrite") &&
+        !route.condition;
       if (needsFallback) {
         assert(route.fallback, `route ${route.source} missing fallback`);
       }
@@ -206,10 +212,21 @@ export function runSharedManifestChecks(
     assert(manifest.compute, "manifest.compute missing");
     const managed = Object.values(manifest.compute).filter(isManagedCompute);
     assert(
-      !requireCompute || managed.length > 0,
+      staticOnly || !requireCompute || managed.length > 0,
       "no managed compute entry in manifest.compute",
     );
   });
+
+  if (staticOnly) {
+    test("declares an empty compute map", () => {
+      assert(manifest.compute, "manifest.compute missing");
+      assertEqual(
+        Object.keys(manifest.compute).length,
+        0,
+        "compute entry count",
+      );
+    });
+  }
 
   test("every managed compute entrypoint exists on disk", () => {
     for (const [name, compute] of Object.entries(manifest.compute)) {

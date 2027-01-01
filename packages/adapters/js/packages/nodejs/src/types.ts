@@ -11,6 +11,13 @@ export const DEFAULT_SERVER_NAME = "default";
 export interface ServerDeclaration {
   entrypoint: string;
   routes?: string[];
+  /**
+   * Project-relative files or directories packaged with the server beyond its
+   * traced dependency closure. Use it for files the code selects at runtime
+   * (a template, locale or data file picked from a variable), which no static
+   * trace can see. A directory includes its whole subtree.
+   */
+  include?: readonly string[];
 }
 
 export type ServersConfig = Record<string, ServerDeclaration>;
@@ -19,6 +26,8 @@ export interface NormalizedServer {
   computeName: string;
   entrypoint: string;
   routePrefixes: string[];
+  /** Validated project-relative POSIX paths from the declaration's `include`. */
+  includePaths: string[];
 }
 
 function validateServerName(name: string): void {
@@ -49,30 +58,38 @@ export function toPosixSeparators(candidate: string): string {
 }
 
 function validateEntrypoint(name: string, declared: string): string {
+  return validateProjectRelativePath(name, "entrypoint", declared);
+}
+
+function validateProjectRelativePath(
+  name: string,
+  label: string,
+  declared: string,
+): string {
   if (!declared || declared.trim().length === 0) {
-    throw new Error(`Server "${name}": entrypoint must not be empty.`);
+    throw new Error(`Server "${name}": ${label} must not be empty.`);
   }
 
-  const entrypoint = toPosixSeparators(declared);
+  const candidate = toPosixSeparators(declared);
 
-  if (entrypoint.startsWith("/") || WINDOWS_ROOTED_RE.test(entrypoint)) {
+  if (candidate.startsWith("/") || WINDOWS_ROOTED_RE.test(candidate)) {
     throw new Error(
-      `Server "${name}": entrypoint "${declared}" must be a path relative to the project, not a rooted one. Drive letters, UNC shares, and leading slashes are all rejected.`,
+      `Server "${name}": ${label} "${declared}" must be a path relative to the project, not a rooted one. Drive letters, UNC shares, and leading slashes are all rejected.`,
     );
   }
 
-  const normalized = normalizePath(entrypoint);
+  const normalized = normalizePath(candidate);
   if (
     normalized.startsWith("..") ||
     normalized.includes("/..") ||
     normalized === ".."
   ) {
     throw new Error(
-      `Server "${name}": entrypoint "${declared}" escapes the project directory via parent traversal.`,
+      `Server "${name}": ${label} "${declared}" escapes the project directory via parent traversal.`,
     );
   }
 
-  return entrypoint;
+  return candidate;
 }
 
 function normalizePath(p: string): string {
@@ -118,10 +135,15 @@ export function normalizeServers(config: ServersConfig): NormalizedServer[] {
       validateRoutePrefix(name, prefix);
     }
 
+    const includePaths = (declaration.include ?? []).map((candidate) =>
+      validateProjectRelativePath(name, "include entry", candidate),
+    );
+
     return {
       computeName: name,
       entrypoint,
       routePrefixes,
+      includePaths,
     };
   });
 }

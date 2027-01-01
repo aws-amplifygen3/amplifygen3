@@ -12,6 +12,7 @@ compute bundles, and static assets.
 | Astro 5+                            | [`@aws-amplifygen3/adapter-astro`](packages/astro)         | `adapter: amplify()` in `astro.config.mjs`                                                |
 | Nuxt (Nitro)                        | [`@aws-amplifygen3/adapter-nuxt`](packages/nuxt)           | `nitro.preset` in `nuxt.config.ts`                                                        |
 | SvelteKit 2 and 3                   | [`@aws-amplifygen3/adapter-sveltekit`](packages/sveltekit) | `sveltekit({ adapter })` in `vite.config.js` (3); `kit.adapter` in `svelte.config.js` (2) |
+| Vite 6–8 (static or native SSR)     | [`@aws-amplifygen3/adapter-vite`](packages/vite)           | `amplify()` in the Vite config's `plugins`                                                |
 | Node.js HTTP server (any framework) | [`@aws-amplifygen3/adapter-nodejs`](packages/nodejs)       | `npx @aws-amplifygen3/adapter-nodejs build`                                               |
 
 Two supporting packages are used by the adapters and are not installed
@@ -32,6 +33,10 @@ Every adapter emits the same layout:
 ├── static/                    # files served directly
 └── compute/<name>/            # one directory per server, with an index.js entrypoint
 ```
+
+A static-only deployment (`adapter-vite` with no `amplify.jsonc` server and no
+`ssr` option) emits no `compute/` directories and an empty compute map in the
+manifest.
 
 `deployment-manifest.json` is validated against the schema in
 `packages/deployment-manifest` at build time. The same package ships a local

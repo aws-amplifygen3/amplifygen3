@@ -31,7 +31,16 @@
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
-  "exports": "./dist/index.js",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./config": {
+      "types": "./dist/config/amplify-config.d.ts",
+      "default": "./dist/config/amplify-config.js"
+    }
+  },
   "files": [
     "dist/",
     "LICENSE",

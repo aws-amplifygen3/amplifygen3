@@ -44,6 +44,7 @@ describe("normalizeServers", () => {
         computeName: "api",
         entrypoint: "src/server.ts",
         routePrefixes: ["/"],
+        includePaths: [],
       });
     });
 
@@ -58,6 +59,7 @@ describe("normalizeServers", () => {
         computeName: "api",
         entrypoint: "src/api.ts",
         routePrefixes: ["/api", "/graphql"],
+        includePaths: [],
       });
     });
 
@@ -73,11 +75,13 @@ describe("normalizeServers", () => {
         computeName: "api",
         entrypoint: "src/api.ts",
         routePrefixes: ["/api"],
+        includePaths: [],
       });
       expect(result.find((s) => s.computeName === "web")).toEqual({
         computeName: "web",
         entrypoint: "src/web.ts",
         routePrefixes: ["/app"],
+        includePaths: [],
       });
     });
 
@@ -275,6 +279,42 @@ describe("normalizeServers", () => {
     });
   });
 
+  describe("include declarations", () => {
+    it("normalizes include entries to POSIX separators", () => {
+      const config: ServersConfig = {
+        api: {
+          entrypoint: "server.js",
+          include: ["templates\\invoices", "locales/en.json"],
+        },
+      };
+      expect(normalizeServers(config)[0].includePaths).toEqual([
+        "templates/invoices",
+        "locales/en.json",
+      ]);
+    });
+
+    it("rejects an include entry that escapes the project", () => {
+      const config: ServersConfig = {
+        api: { entrypoint: "server.js", include: ["../outside"] },
+      };
+      expect(() => normalizeServers(config)).toThrow(/escapes the project/);
+    });
+
+    it("rejects a rooted include entry", () => {
+      const config: ServersConfig = {
+        api: { entrypoint: "server.js", include: ["/etc/data"] },
+      };
+      expect(() => normalizeServers(config)).toThrow(/relative to the project/);
+    });
+
+    it("rejects an empty include entry", () => {
+      const config: ServersConfig = {
+        api: { entrypoint: "server.js", include: [" "] },
+      };
+      expect(() => normalizeServers(config)).toThrow(/must not be empty/);
+    });
+  });
+
   describe("type contract", () => {
     it("NormalizedServer has exact planned shape", () => {
       const config: ServersConfig = { api: { entrypoint: "server.js" } };
@@ -282,7 +322,12 @@ describe("normalizeServers", () => {
       const server: NormalizedServer = result[0];
 
       const keys = Object.keys(server).sort();
-      expect(keys).toEqual(["computeName", "entrypoint", "routePrefixes"]);
+      expect(keys).toEqual([
+        "computeName",
+        "entrypoint",
+        "includePaths",
+        "routePrefixes",
+      ]);
     });
 
     it("maps declaration 'routes' to normalized 'routePrefixes' without mutation", () => {

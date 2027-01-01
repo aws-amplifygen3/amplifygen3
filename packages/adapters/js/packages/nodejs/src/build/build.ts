@@ -273,7 +273,13 @@ async function resolveBuildInclude(
     // Unreachable: the caller has already rejected an empty server map.
     return null;
   }
-  return traceIncludeSet(projectRoot, entry.entrypoint, name, trace);
+  return traceIncludeSet(
+    projectRoot,
+    entry.entrypoint,
+    name,
+    trace,
+    entry.include,
+  );
 }
 
 /**

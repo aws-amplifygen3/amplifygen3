@@ -6,6 +6,7 @@ import { findMatchingRoute } from "../../../deployment-manifest/src/emulator/rou
 import type { NormalizedServer } from "../types.js";
 import {
   RoutePrefixError,
+  buildApiPrefixRoutes,
   buildStaticWithApiRoutes,
   listStaticShadowingPrefixes,
 } from "./static-with-api.js";
@@ -41,7 +42,10 @@ describe("buildStaticWithApiRoutes", () => {
       },
       {
         source: "^/.*$",
-        target: { kind: "static" },
+        target: {
+          kind: "static",
+          cacheControl: "public, max-age=0, s-maxage=3600",
+        },
         fallback: { kind: "static" },
       },
     ]);
@@ -211,6 +215,29 @@ describe("buildStaticWithApiRoutes prefix conflicts", () => {
     ).toThrow(/"\/".*"\/api"|"\/api".*"\/"/);
   });
 
+  it("lets a root route compose with prefixes when the caller owns the static plan", () => {
+    // A contributing caller interposes its static plan: prefixes go ahead of
+    // it, the root route behind it, so both are reachable.
+    const routes = buildApiPrefixRoutes(server("api", ["/api", "/"]), {
+      rootComposesWithPrefixes: true,
+    });
+    expect(routes.map((route) => route.source)).toEqual([
+      "^/api(?:/.*)?$",
+      "^/.*$",
+    ]);
+    for (const route of routes) {
+      expect(route.target).toEqual({ kind: "compute", computeName: "api" });
+    }
+
+    // Nested non-root prefixes stay conflicts: nothing is evaluated between
+    // them, static plan or not.
+    expect(() =>
+      buildApiPrefixRoutes(server("api", ["/api", "/api/v1"]), {
+        rootComposesWithPrefixes: true,
+      }),
+    ).toThrow(RoutePrefixError);
+  });
+
   it("accepts sibling prefixes that share a textual prefix", () => {
     expect(() =>
       buildStaticWithApiRoutes(server("api", ["/api", "/apixyz"]), "static"),
@@ -250,6 +277,7 @@ describe("buildStaticWithApiRoutes under the real route evaluator", () => {
     for (const path of ["/", "/index.html", "/assets/app.css"]) {
       expect(findMatchingRoute(routes, path)?.target).toEqual({
         kind: "static",
+        cacheControl: "public, max-age=0, s-maxage=3600",
       });
     }
   });
@@ -257,7 +285,10 @@ describe("buildStaticWithApiRoutes under the real route evaluator", () => {
   it("does not select compute for a path that merely starts with the prefix text", () => {
     const matched = findMatchingRoute(routes, "/apixyz");
 
-    expect(matched?.target).toEqual({ kind: "static" });
+    expect(matched?.target).toEqual({
+      kind: "static",
+      cacheControl: "public, max-age=0, s-maxage=3600",
+    });
     expect(matched?.target?.kind).not.toBe("compute");
   });
 });
