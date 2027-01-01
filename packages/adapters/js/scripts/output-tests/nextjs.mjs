@@ -4,17 +4,20 @@
 //   node scripts/output-tests/nextjs.mjs [amplifyDir]
 //
 // The fixture (packages/nextjs/test/fixtures/integration-test-fixture) exercises
-// immutable /_next/static assets, config redirects (308 /old-home, 307 /promo),
-// a /rewritten-ssr rewrite, and SSR/ISR/dynamic/API routes served by compute.
+// immutable /_next/static assets, config redirects (308 /old-home, 307 /promo,
+// 308 /old-products/:id), a /rewritten-ssr rewrite, and SSR/ISR/dynamic/API
+// routes served by compute.
 
 import {
   resolveAmplifyDir,
   loadManifest,
   runSharedManifestChecks,
-  redirectTargets,
   findRoute,
   test,
+  testAsync,
   assert,
+  assertEqual,
+  serve,
   finish,
 } from "./lib.mjs";
 
@@ -46,18 +49,6 @@ test("serves hashed static assets immutably (/_next/static)", () => {
   );
 });
 
-test("emits the config redirects (308 /old-home, 307 /promo)", () => {
-  const redirects = redirectTargets(manifest);
-  assert(
-    redirects.some((r) => r.code === 308 && r.uri === "/"),
-    "missing 308 redirect to /",
-  );
-  assert(
-    redirects.some((r) => r.code === 307 && r.uri === "/products/1"),
-    "missing 307 redirect to /products/1",
-  );
-});
-
 test("emits a route for the /rewritten-ssr rewrite", () => {
   const rewrite = findRoute(
     manifest,
@@ -73,6 +64,28 @@ test("routes API + SSR/ISR/dynamic pages to compute", () => {
       (r) => new RegExp(segment).test(r.source) && r.target?.kind === "compute",
     );
     assert(route, `no compute route for /${segment}`);
+  }
+});
+
+// Expected values are what `next start` answers for the same build.
+await serve(amplifyDir, async (base) => {
+  for (const [urlPath, status, location] of [
+    ["/old-home", 308, "/"],
+    ["/old-home?utm=1", 308, "/?utm=1"],
+    ["/promo?tag=a&tag=b", 307, "/products/1?tag=a&tag=b"],
+    ["/old-products/7", 308, "/products/7?ref=old"],
+    ["/old-products/7?utm=1", 308, "/products/7?utm=1&ref=old"],
+    ["/old-products/7?ref=new", 308, "/products/7?ref=old"],
+  ]) {
+    await testAsync(`redirects ${urlPath} as Next does`, async () => {
+      const response = await fetch(`${base}${urlPath}`, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000),
+      });
+      assertEqual(response.status, status, urlPath);
+      assertEqual(response.headers.get("location"), location, urlPath);
+      await response.body?.cancel();
+    });
   }
 });
 

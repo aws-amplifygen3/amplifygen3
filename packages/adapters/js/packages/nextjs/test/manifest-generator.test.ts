@@ -19,6 +19,7 @@ import {
 import { validateHostingManifest } from "@aws-amplifygen3/deployment-manifest";
 import type {
   BuildContext,
+  Route,
   RouteHas,
   RoutesManifestHeader,
 } from "../src/types.js";
@@ -561,48 +562,97 @@ describe("generateHostingManifest", () => {
     });
   });
 
-  it("converts beforeMiddleware redirects to redirect routes", () => {
-    const ctx = createMinimalBuildContext({
-      routing: {
-        beforeMiddleware: [
-          {
-            sourceRegex: "^/old-path$",
-            destination: "/new-path",
-            status: 301,
-          },
-        ],
-        beforeFiles: [],
-        afterFiles: [],
-        dynamicRoutes: [],
-        onMatch: [],
-        fallback: [],
-        shouldNormalizeNextData: false,
-        rsc: {
-          header: "RSC",
-          varyHeader: "RSC",
-          contentTypeHeader: "text/x-component",
-          prefetchHeader: "Next-Router-Prefetch",
-          suffixes: {
-            static: ".rsc",
-            dynamic: ".rsc",
-            prefetch: ".prefetch.rsc",
-          },
-        },
-      },
-    });
-    const manifest = generateHostingManifest(ctx);
+  // The router sends a redirect target as written and has no way to append the
+  // request's query, so next.config redirects are answered by the compute.
+  describe("next.config redirects", () => {
+    // Shapes as Next 16.4 passes them: `priority` is set only on Next's own
+    // trailing-slash redirects.
+    const generate = (beforeMiddleware: Route[]) => {
+      const { routing } = createMinimalBuildContext();
+      return generateHostingManifest(
+        createMinimalBuildContext({
+          routing: { ...routing, beforeMiddleware },
+        }),
+      ).routes;
+    };
 
-    const redirect = manifest.routes.find(
-      (r) => r.target.kind === "redirect" && r.source === "^/old-path$",
-    );
-    expect(redirect).toBeDefined();
-    expect(redirect!.target).toEqual({
-      kind: "redirect",
-      statusCode: 301,
-      targetUri: "/new-path",
+    it("sends a redirect to the compute, ahead of every other route", () => {
+      const routes = generate([
+        {
+          source: "/:page(about|contact)",
+          sourceRegex: "^(?:\\/(about|contact))(?:\\/)?$",
+          headers: { Location: "/" },
+          status: 308,
+        },
+      ]);
+
+      expect(routes[0]).toEqual({
+        source: "^(?:\\/(about|contact))(?:\\/)?$",
+        target: { kind: "compute", computeName: "default" },
+        fallback: { kind: "static" },
+      });
     });
-    // Unconditioned: keeps the static fallback.
-    expect(redirect!.fallback).toEqual({ kind: "static" });
+
+    it("keeps has/missing conditions, without a fallback", () => {
+      const [route] = generate([
+        {
+          source: "/gated",
+          sourceRegex: "^\\/gated(?:\\/)?$",
+          headers: { Location: "/new" },
+          status: 307,
+          has: [{ type: "query", key: "go", value: "1" }],
+          missing: [{ type: "header", key: "x-skip" }],
+        },
+      ]);
+
+      expect(route).toEqual({
+        source: "^\\/gated(?:\\/)?$",
+        target: { kind: "compute", computeName: "default" },
+        condition: {
+          and: [
+            { operationType: "Query", key: "go", value: "1", operation: "Eq" },
+            {
+              operationType: "Header",
+              key: "x-skip",
+              value: "",
+              operation: "Missing",
+            },
+          ],
+        },
+      });
+    });
+
+    it("sends a redirect for the root to the compute", () => {
+      const [route] = generate([
+        {
+          source: "/",
+          sourceRegex: "^\\/(?:\\/)?$",
+          headers: { Location: "/home" },
+          status: 307,
+        },
+      ]);
+
+      expect(route.target).toEqual({ kind: "compute", computeName: "default" });
+    });
+
+    it("keeps a source with a trailing slash at the edge", () => {
+      // The compute receives /old/x/ as /old/x, which this rule does not match.
+      const [route] = generate([
+        {
+          source: "/old/:slug/",
+          sourceRegex: "^\\/old(?:\\/([^\\/]+?))\\/(?:\\/)?$",
+          headers: { Location: "/new/$1/" },
+          status: 308,
+        },
+      ]);
+
+      expect(route.target).toEqual({
+        kind: "redirect",
+        statusCode: 308,
+        targetUri: "/new/$1/",
+      });
+      expect(route.fallback).toEqual({ kind: "static" });
+    });
   });
 
   it("resolves redirect target from headers.Location when destination is missing", () => {
@@ -615,6 +665,7 @@ describe("generateHostingManifest", () => {
               "^(?:\\/((?!\\.well-known(?:\\/.*)?)(?:[^/]+\\/)*[^/\\.]+))$",
             headers: { Location: "/$1/" },
             status: 308,
+            priority: true,
           },
         ],
         beforeFiles: [],
@@ -660,6 +711,7 @@ describe("generateHostingManifest", () => {
             headers: { Location: "/$1" },
             status: 308,
             missing: [{ type: "header", key: "x-nextjs-data" }],
+            priority: true,
           },
         ],
         beforeFiles: [],
@@ -706,6 +758,7 @@ describe("generateHostingManifest", () => {
           {
             sourceRegex: "^/some-path$",
             status: 301,
+            priority: true,
           },
         ],
         beforeFiles: [],
@@ -1933,7 +1986,7 @@ describe("generateHostingManifest — public/ filesystem routing", () => {
     const manifest = generateHostingManifest(ctx);
     const publicIdx = indexOfSource(manifest, "logo\\.svg");
     const redirectIdx = manifest.routes.findIndex(
-      (r) => r.source === "^/old$" && r.target?.kind === "redirect",
+      (r) => r.source === "^/old$" && r.target?.kind === "compute",
     );
     const beforeFilesIdx = manifest.routes.findIndex(
       (r) => r.source === "^/bf-rewrite$" && r.target?.kind === "compute",
@@ -2268,7 +2321,7 @@ describe("generateHostingManifest — redirect has/missing condition mapping", (
 
     const manifest = generateHostingManifest(ctx);
     const redirect = manifest.routes.find(
-      (r) => r.target.kind === "redirect" && r.source === "^/old$",
+      (r) => r.target.kind === "compute" && r.source === "^/old$",
     );
 
     expect(redirect!.condition).toEqual(expected);
@@ -2350,7 +2403,7 @@ describe("generateHostingManifest — headers() rules", () => {
 
     const manifest = generateHostingManifest(ctx);
     const redirectIdx = manifest.routes.findIndex(
-      (r) => r.target.kind === "redirect" && r.source === "^/old$",
+      (r) => r.target.kind === "compute" && r.source === "^/old$",
     );
     const headerIdx = manifest.routes.findIndex(
       (r) => r.target.kind === "headers",
@@ -2388,7 +2441,7 @@ describe("generateHostingManifest — headers() rules", () => {
 
     const manifest = generateHostingManifest(ctx);
     const redirectIdx = manifest.routes.findIndex(
-      (r) => r.target.kind === "redirect" && r.source === "^/old$",
+      (r) => r.target.kind === "compute" && r.source === "^/old$",
     );
     const headerIdx = manifest.routes.findIndex(
       (r) => r.target.kind === "headers",

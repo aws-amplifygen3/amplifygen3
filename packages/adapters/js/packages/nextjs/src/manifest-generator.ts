@@ -112,7 +112,11 @@ export function generateHostingManifest(ctx: BuildContext): HostingManifest {
   // 1. Redirect rules from routing.beforeMiddleware
   for (const route of ctx.routing.beforeMiddleware) {
     if (route.status && route.status >= 300 && route.status < 400) {
-      routes.push(transformRouteToRedirect(route));
+      routes.push(
+        isEdgeRedirect(route)
+          ? transformRouteToRedirect(route)
+          : transformRouteToCompute(route, computeName),
+      );
     }
   }
 
@@ -962,6 +966,19 @@ function transformHeaderRule(rule: RoutesManifestHeader): RouteConfiguration {
     result.condition = condition;
   }
   return result;
+}
+
+/**
+ * The router sends `targetUri` without the request's query string, which Next
+ * keeps, so next.config redirects go to the compute, where Next applies them.
+ *
+ * Two kinds stay at the edge because the router strips a trailing slash before
+ * the compute sees the path: Next's own trailing-slash redirects (`priority`),
+ * and rules whose source ends in a slash, which would no longer match.
+ */
+function isEdgeRedirect(route: Route): boolean {
+  const source = route.source ?? "";
+  return route.priority === true || (source !== "/" && source.endsWith("/"));
 }
 
 function transformRouteToRedirect(route: Route): RouteConfiguration {

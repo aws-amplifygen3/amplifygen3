@@ -186,7 +186,7 @@ points at the nested `index.js` accordingly.
 
 The adapter generates `deployment-manifest.json` conforming to the Amplify deployment specification. Key sections:
 
-- `routes` — ordered regex route rules: static assets (immutable cache), image optimization, per-page compute routes with trailing-slash redirects, error pages (404/500), catch-all fallback
+- `routes` — ordered regex route rules: static assets (immutable cache), image optimization, per-page compute routes with trailing-slash redirects, error pages (404/500), catch-all fallback. On Next.js 16.2 and later, `redirects()` rules are compute routes, so Next.js keeps the request's query string; a rule whose `source` ends in `/` stays an edge redirect, which drops it
 - `compute` — `NodeJs-24.x` runtime with an `index.js` entrypoint. On the OpenNext path, a monorepo (npm-workspaces) app nests the standalone server under the app package path, so the entrypoint is declared as `<packagePath>/index.js` (e.g. `apps/web/index.js`) to match the actual bundle layout
 - `staticAssets` — path to static directory
 - `imageSettings` — sizes, domains, remotePatterns, formats, minimumCacheTTL, dangerouslyAllowSVG (read from Next.js build output)

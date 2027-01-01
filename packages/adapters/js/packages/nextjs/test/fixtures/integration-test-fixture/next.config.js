@@ -12,10 +12,16 @@ module.exports = {
 
   async redirects() {
     return [
-      // Permanent redirect: exercises a 308 redirect route target.
+      // Permanent redirect: exercises a 308 redirect.
       { source: "/old-home", destination: "/", permanent: true },
-      // Temporary redirect: exercises a 307 redirect route target.
+      // Temporary redirect: exercises a 307 redirect.
       { source: "/promo", destination: "/products/1", permanent: false },
+      // Path param plus a query of its own: exercises merging with the request's.
+      {
+        source: "/old-products/:id",
+        destination: "/products/:id?ref=old",
+        permanent: true,
+      },
     ];
   },
 
