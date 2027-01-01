@@ -9,7 +9,7 @@
   1.1.1 sends a prerendered page's generated file names (such as `/about.html`) to the server through rules that list every file. Those rules are too large for the hosting platform's routing rule limit, so it rejects the deployment. One short rule placed just before the static catch-all now sends those file names to the server, so the routes no longer grow with the number of pages. Page URLs are still served from static assets.
 
 - Raise the compute bundle size check from 250 MB to 512 MB, the hosting platform's limit for a compute bundle.
-- Clear `__NEXT_PRIVATE_ORIGIN` on every request instead of on a startup timer. The timer could fire before the server's listening handler set the variable, on a slow cold start or with a non-IP `HOSTNAME`, and leave it set.
+- Run middleware on server-action redirects. Next.js renders an app-relative redirect from a server action with an in-process request to the compute's own address, which skipped the middleware the platform runs before routing. The redirect now goes through the public host, so middleware runs on it, as it does on other platforms.
 
 ## 1.1.1
 
