@@ -122,7 +122,7 @@
     "@simplewebauthn/browser": "13.3.0",
     "@smithy/core": "^3.0.0",
     "@smithy/signature-v4": "^4.0.0 || ^5.0.0",
-    "better-auth": "1.7.7",
+    "better-auth": "1.7.16",
     "tslib": "2.8.1"
   },
   "peerDependencies": {
