@@ -1,5 +1,11 @@
 # @aws-amplifygen3/adapter-sveltekit
 
+## 1.0.2
+
+### Patch Changes
+
+- Raise the compute bundle size check from 250 MB to 512 MB, the hosting platform's limit for a compute bundle.
+
 ## 1.0.1
 
 ### Patch Changes
