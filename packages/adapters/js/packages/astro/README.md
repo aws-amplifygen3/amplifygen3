@@ -75,3 +75,9 @@ npm run build             # compile and bundle
 npm test                  # unit and property tests
 npm run test:integration  # scaffolds real Astro apps; needs network access
 ```
+
+### Client address
+
+SSR pages, endpoints and middleware can read Astro's `clientAddress`. In Amplify Gen 3 managed compute, the adapter uses the `CloudFront-Viewer-Address` supplied by the hosting ingress, stripping the source port. The managed ingress replaces viewer-supplied values of this header. Outside managed compute, or when this header is absent or invalid, the adapter uses the HTTP socket peer. It does not infer a client address from `X-Forwarded-For`, `Forwarded` or `X-Real-IP`.
+
+This assumes Gen 3's managed CloudFront ingress; exposing the compute server through another ingress requires that ingress to enforce the same header trust boundary. A proxy in front of CloudFront is the viewer from CloudFront's perspective. Local emulator requests report the local connection peer.

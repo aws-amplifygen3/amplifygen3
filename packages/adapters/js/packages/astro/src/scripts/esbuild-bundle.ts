@@ -10,7 +10,7 @@
  * Algorithm:
  * 1. Copy runtime files (proxy-entrypoint.ts, middleware-adapter.ts,
  *    middleware-http-server.ts, middleware-proxy-entrypoint.ts,
- *    astro-middleware.ts, bundle-files.ts) into dist/bundle/runtime/.
+ *    astro-middleware.ts, bundle-files.ts, client-address.ts) into dist/bundle/runtime/.
  * 2. Recursively resolve and copy all external packages and their transitive
  *    deps from the monorepo node_modules into dist/bundle/node_modules/.
  *    - Symlinks are dereferenced (workspace packages are symlinks).
@@ -43,6 +43,7 @@ const RUNTIME_FILES = [
   // are bundled into the middleware compute at build time, so their sources ship.
   "astro-middleware.ts",
   "bundle-files.ts",
+  "client-address.ts",
 ];
 
 export interface BundleOptions {

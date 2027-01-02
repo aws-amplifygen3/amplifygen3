@@ -10,6 +10,7 @@
  * uses the same Fetch API contract so the server logic is identical.
  */
 
+import { incomingAddress, attachClientAddress } from "./client-address.js";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -52,11 +53,15 @@ export async function toFetchRequest(
     }
   }
 
+  const address = incomingAddress(req);
   const method = req.method ?? "GET";
   const body =
     method === "GET" || method === "HEAD" ? undefined : await readBody(req);
 
-  return new Request(url, { method, headers, body });
+  return attachClientAddress(
+    new Request(url, { method, headers, body }),
+    address,
+  );
 }
 
 /** Collects the request body, or undefined when there is none to send. */
