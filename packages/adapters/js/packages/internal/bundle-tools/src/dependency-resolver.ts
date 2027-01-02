@@ -83,8 +83,8 @@ export function copyPublishedTree(
  *
  * The declarations are in lockstep with @opennextjs/aws, whose vendored copy
  * resolves them from the consumer root: esbuild at OpenNext's exact pin,
- * @ast-grep/napi at OpenNext's range. One copy dedupes only while they agree,
- * so an OpenNext upgrade must move both (see packages/nextjs/package.json).
+ * @ast-grep/napi at an exact version its patches are tested with. An OpenNext
+ * upgrade must move both (see packages/nextjs/package.json).
  */
 export function isPlatformBinaryPackage(name: string): boolean {
   return (

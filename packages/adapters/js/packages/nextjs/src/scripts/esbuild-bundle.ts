@@ -50,11 +50,12 @@ const opennextBundleDir = path.join(bundleOutputDir, "opennext");
 const searchRoots = [packageDir, monorepoRoot];
 
 // esbuild and @ast-grep/napi are declared in lockstep with @opennextjs/aws
-// (esbuild at its exact pin, @ast-grep/napi at its range): the vendored
-// OpenNext resolves both from the consumer root, and one copy dedupes only
-// while the declarations agree. An OpenNext upgrade must move both; the
-// verifyOutsideWorkspace probe below fails the build if @ast-grep/napi is
-// dropped, and the esbuild version check fails it if the pins diverge.
+// (esbuild at its exact pin, @ast-grep/napi at an exact version its patches
+// are tested with): the vendored OpenNext resolves both from the consumer
+// root, and `npx` would install the newest version a range allows. An
+// OpenNext upgrade must move both; the verifyOutsideWorkspace probe below
+// fails the build if @ast-grep/napi is dropped, and the esbuild version check
+// fails it if the pins diverge.
 const EXTERNAL_PACKAGES = ["esbuild", "@opennextjs/aws"];
 
 // Left external but not copied on their own: the owning package is already a
