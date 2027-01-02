@@ -49,10 +49,10 @@ const bundleNodeModules = path.join(bundleOutputDir, "node_modules");
 const opennextBundleDir = path.join(bundleOutputDir, "opennext");
 const searchRoots = [packageDir, monorepoRoot];
 
-// esbuild and @ast-grep/napi are declared in lockstep with @opennextjs/aws
-// (esbuild at its exact pin, @ast-grep/napi at its range): the vendored
-// OpenNext resolves both from the consumer root, and one copy dedupes only
-// while the declarations agree. An OpenNext upgrade must move both; the
+// The vendored OpenNext resolves esbuild and @ast-grep/napi from the consumer
+// root, so both are pinned exactly: esbuild at OpenNext's own pin, and
+// @ast-grep/napi at a version its patch rules are tested on, because a new
+// patch release can reject them. An OpenNext upgrade must check both; the
 // verifyOutsideWorkspace probe below fails the build if @ast-grep/napi is
 // dropped, and the esbuild version check fails it if the pins diverge.
 const EXTERNAL_PACKAGES = ["esbuild", "@opennextjs/aws"];
