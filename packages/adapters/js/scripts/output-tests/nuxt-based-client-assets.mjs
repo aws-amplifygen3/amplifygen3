@@ -99,18 +99,44 @@ export async function observe(origin, dir, base, layout = "based") {
       kind === "page" ? `${prefix}/prerendered/` : `${prefix}/${relative}`;
     await request(kind, requested, path.join(publicDir, relative));
   }
+  const hasSSR = Object.keys(manifest.compute ?? {}).length > 0;
+  const imageSources = [];
+  for (const id of hasSSR ? ["base-image", "already-based-image"] : []) {
+    const tag = [...html.matchAll(/<img\b[^>]*>/g)]
+      .map((match) => match[0])
+      .find((value) => value.includes(`id="${id}"`));
+    assert(tag, `image ${id} rendered`);
+    const srcset = tag.match(/\bsrcset="([^"]+)"/)?.[1];
+    assert(srcset, `image ${id} has a srcset`);
+    for (const candidate of srcset.replaceAll("&amp;", "&").split(",")) {
+      const url = new URL(candidate.trim().split(/\s+/)[0], origin);
+      imageSources.push({
+        id,
+        endpoint: url.pathname,
+        source: url.searchParams.get("url"),
+        widthAllowed: manifest.imageSettings.sizes.includes(
+          Number(url.searchParams.get("w")),
+        ),
+      });
+      await request(
+        "image",
+        url.pathname + url.search,
+        path.join(publicDir, "sample.png"),
+      );
+    }
+  }
   await request("missing", `${prefix}/_nuxt/not-emitted.js`);
   if (prefix) {
     await request("outside", requestedFiles[0].slice(prefix.length));
     await request("outside", "/control.txt");
   }
-  const hasSSR = Object.keys(manifest.compute ?? {}).length > 0;
   if (hasSSR) {
     const body = await request("ssr", `${prefix}/ssr-only`);
     rows.at(-1).rendersFixture = body.includes('id="counter"');
   }
   return {
     rows,
+    imageSources,
     hasSSR,
     prefix,
     layout,
@@ -144,6 +170,26 @@ export function verify(result, command) {
       "compute only for build",
     );
   });
+  test("local image originals match the public base", () => {
+    assertEqual(
+      result.imageSources.length,
+      result.hasSSR ? 4 : 0,
+      "optimized images in SSR builds",
+    );
+    for (const image of result.imageSources) {
+      assertEqual(
+        image.source,
+        `${result.prefix}/sample.png`,
+        "source under app base",
+      );
+      assertEqual(
+        image.endpoint,
+        process.env.TEST_IMAGE_ENDPOINT || `${result.prefix}/_ipx`,
+        "optimizer endpoint",
+      );
+      assert(image.widthAllowed, "generated width in manifest allowlist");
+    }
+  });
   for (const row of result.rows) {
     test(`${row.method} ${row.requested} (${row.kind}, round ${row.round})`, () => {
       if (row.kind === "missing" || row.kind === "outside") {
@@ -157,6 +203,12 @@ export function verify(result, command) {
       }
       if (row.method === "HEAD") assertEqual(row.size, 0, "HEAD body");
       else assert(row.matchesFile, "own emitted file bytes");
+      if (row.kind === "image") {
+        assert(
+          (row.headers["content-type"] || "").includes("image/png"),
+          "PNG MIME, not fallback HTML",
+        );
+      }
       if (row.kind === "asset" || row.kind === "concurrent") {
         assertEqual(
           row.firstRoute?.target.kind,

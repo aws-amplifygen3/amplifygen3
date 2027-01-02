@@ -111,7 +111,7 @@ export default defineNuxtModule<AmplifyImageModuleOptions>({
         [AMPLIFY_PROVIDER_NAME]: {
           name: AMPLIFY_PROVIDER_NAME,
           provider: providerPath,
-          options: { baseURL },
+          options: { baseURL, appBaseURL },
         },
       },
     });
