@@ -56,4 +56,13 @@ describe("published dependencies", () => {
   it("lists only platform-binary packages in dependencies", () => {
     expect(dependencies.filter((n) => !isPlatformBinaryPackage(n))).toEqual([]);
   });
+
+  // `npx` installs the newest version a range allows, so a range lets an
+  // upstream release change what every build runs.
+  it("pins every dependency to an exact version", () => {
+    const ranges = Object.entries(manifest.dependencies ?? {}).filter(
+      ([, version]) => !/^\d+\.\d+\.\d+$/.test(version),
+    );
+    expect(ranges).toEqual([]);
+  });
 });
