@@ -38,6 +38,7 @@ import {
 } from "../../../../test-utils/e2e";
 import { nextjsAdapterFrameworkConfig } from "../framework-config";
 import { CACHE_HANDLER_FILENAME } from "../../src/cache-handler-config.js";
+import { ISR_FALLBACK_HEADER } from "../../src/runtime/isr-fallback.js";
 
 const fixtureBasePath = path.join(__dirname, "..", "fixtures");
 const fixturePath = path.join(fixtureBasePath, "isr-app");
@@ -75,9 +76,12 @@ interface HttpResponseWithHeaders {
   body: string;
 }
 
-function httpGet(url: string): Promise<HttpResponseWithHeaders> {
+function httpGet(
+  url: string,
+  headers: http.OutgoingHttpHeaders = {},
+): Promise<HttpResponseWithHeaders> {
   return new Promise((resolve, reject) => {
-    const req = http.get(url, (res) => {
+    const req = http.get(url, { headers }, (res) => {
       let body = "";
       res.on("data", (chunk: Buffer) => {
         body += chunk.toString();
@@ -181,6 +185,32 @@ function extractInlinedNextConfig(source: string): Record<string, any> {
     }
   }
   throw new Error("could not find the end of the inlined nextConfig literal");
+}
+
+/**
+ * The `_rsc` value Next expects for a plain `rsc: 1` request (no prefetch or
+ * router-state headers); a mismatch is redirected. Computed with the fixture's
+ * own Next.js so the test follows its hashing.
+ */
+async function rscCacheBustingParam(): Promise<string> {
+  const modulePath = path.join(
+    fixturePath,
+    "node_modules",
+    "next",
+    "dist",
+    "shared",
+    "lib",
+    "router",
+    "utils",
+    "cache-busting-search-param.js",
+  );
+  const { computeCacheBustingSearchParam } = require(modulePath);
+  return await computeCacheBustingSearchParam(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  );
 }
 
 describe.skipIf(!process.env.TEST_E2E)(
@@ -293,6 +323,69 @@ describe.skipIf(!process.env.TEST_E2E)(
         ).toBeDefined();
         expect(cacheControl).toMatch(/s-maxage/);
         expect(cacheControl).toMatch(/stale-while-revalidate/);
+      });
+    });
+
+    describe("ISR render failure falls back to the build-time page (issue #153)", () => {
+      // app/isr-throws renders at build time and throws at runtime, so every
+      // request is an edge miss whose render fails. On origin/main this
+      // answered 500 with no fallback.
+      it("serves the build-time page with 200 instead of a 500", async () => {
+        const res = await httpGet(`http://127.0.0.1:${port}/isr-throws`);
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toContain("ISR Throws Page");
+        expect(res.body).toContain("Rendered at build time.");
+        expect(res.headers[ISR_FALLBACK_HEADER]).toBe("build");
+      });
+
+      it("carries the App Router purge tags so revalidatePath can purge the edge copy", async () => {
+        const res = await httpGet(`http://127.0.0.1:${port}/isr-throws`);
+        expect(res.statusCode).toBe(200);
+        const tags = String(res.headers["x-amplify-cache-tags"] ?? "").split(
+          ",",
+        );
+        expect(tags).toContain("_N_T_/isr-throws");
+        expect(tags).toContain("_N_T_/isr-throws/page");
+      });
+
+      it("caps the fallback copy's edge lifetime at 30 seconds", async () => {
+        const res = await httpGet(`http://127.0.0.1:${port}/isr-throws`);
+        expect(res.statusCode).toBe(200);
+        // revalidate is 60; the fallback is clamped like Next's own retained
+        // entry after a failed regeneration (3 to 30 s).
+        expect(res.headers["cache-control"]).toMatch(/s-maxage=30\b/);
+        expect(res.headers["cache-control"]).toMatch(/stale-while-revalidate/);
+      });
+
+      it("answers every concurrent request with the fallback", async () => {
+        const responses = await Promise.all(
+          Array.from({ length: 12 }, () =>
+            httpGet(`http://127.0.0.1:${port}/isr-throws`),
+          ),
+        );
+        expect(responses.map((r) => r.statusCode)).toEqual(Array(12).fill(200));
+      });
+
+      it("serves the build-time RSC payload to client navigations", async () => {
+        const res = await httpGet(
+          `http://127.0.0.1:${port}/isr-throws?_rsc=${await rscCacheBustingParam()}`,
+          { rsc: "1" },
+        );
+        expect(res.statusCode).toBe(200);
+        expect(res.headers["content-type"]).toMatch(/text\/x-component/);
+        expect(res.headers[ISR_FALLBACK_HEADER]).toBe("build");
+      });
+
+      it("leaves a healthy ISR render untouched", async () => {
+        const res = await httpGet(`http://127.0.0.1:${port}/isr`);
+        expect(res.statusCode).toBe(200);
+        expect(res.headers[ISR_FALLBACK_HEADER]).toBeUndefined();
+      });
+
+      it("passes a dynamic page's 500 through", async () => {
+        const res = await httpGet(`http://127.0.0.1:${port}/dynamic-throws`);
+        expect(res.statusCode).toBe(500);
+        expect(res.headers[ISR_FALLBACK_HEADER]).toBeUndefined();
       });
     });
 

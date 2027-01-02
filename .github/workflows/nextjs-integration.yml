@@ -36,3 +36,16 @@ jobs:
       fixture-build-command: "build"
       fixture-install-flags: ""
       artifact-name: nextjs-trailing-slash-amplify-output
+
+  # ISR pages whose render throws at runtime must still answer with their
+  # build-time page on a cache miss (issue #153).
+  isr-fallback:
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: nextjs
+      package-name: "@aws-amplifygen3/adapter-nextjs"
+      fixture-dir: packages/nextjs/test/fixtures/isr-fallback-fixture
+      output-test: nextjs-isr-fallback.mjs
+      fixture-build-command: "build"
+      fixture-install-flags: ""
+      artifact-name: nextjs-isr-fallback-amplify-output

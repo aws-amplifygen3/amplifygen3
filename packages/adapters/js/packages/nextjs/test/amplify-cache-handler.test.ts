@@ -4,6 +4,10 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
+import {
+  ISR_FALLBACK_HEADER,
+  ISR_FALLBACK_HEADER_KEY,
+} from "../src/runtime/isr-fallback.js";
 
 // Use require for https to get the same module singleton as the CJS cache handler.
 const https = require("https");
@@ -1524,5 +1528,459 @@ describe("ensureRouteHandlerStaleWhileRevalidate drift guard", () => {
       fsp.readFile(sibling, "utf8"),
     ]);
     expect(extract(a, here)).toBe(extract(b, sibling));
+  });
+});
+
+describe("ISR fallback (issue #153)", () => {
+  const storage = () => (globalThis as any).__amplifyIsrFallbackStorage;
+  const fallbackApi = () => (globalThis as any).__amplifyIsrFallback;
+  const underFallback = <T>(fn: () => Promise<T>) =>
+    storage().run({ fallback: true }, fn);
+  const appPage = { kind: "APP_PAGE", isRoutePPREnabled: false };
+
+  let root: string;
+  let serverDistDir: string;
+  let handler: InstanceType<typeof CacheHandler>;
+  const savedBytes = process.env.AMPLIFY_ISR_FALLBACK_CACHE_BYTES;
+
+  async function writeBuild(
+    routes: Record<string, object>,
+    pages: Record<string, { tags?: string; html?: string; dir?: string }>,
+  ) {
+    await fsp.writeFile(
+      path.join(root, "prerender-manifest.json"),
+      JSON.stringify({ version: 4, routes, dynamicRoutes: {} }),
+    );
+    for (const [key, page] of Object.entries(pages)) {
+      const base = path.join(
+        page.dir ?? path.join(serverDistDir, "app"),
+        key === "/" ? "index" : key.slice(1),
+      );
+      await fsp.mkdir(path.dirname(base), { recursive: true });
+      await fsp.writeFile(`${base}.html`, page.html ?? `<p>build ${key}</p>`);
+      await fsp.writeFile(`${base}.rsc`, `rsc ${key}`);
+      await fsp.writeFile(
+        `${base}.meta`,
+        JSON.stringify({
+          headers: page.tags
+            ? { "x-next-cache-tags": page.tags, "x-nextjs-prerender": "1" }
+            : { "x-nextjs-prerender": "1" },
+        }),
+      );
+    }
+  }
+
+  const isrRoute = (revalidate: number | false, extra: object = {}) => ({
+    initialRevalidateSeconds: revalidate,
+    initialExpireSeconds: 31536000,
+    srcRoute: null,
+    dataRoute: "/x.rsc",
+    ...extra,
+  });
+
+  beforeEach(async () => {
+    CacheHandler._resetForTests();
+    // What the server wrapper publishes when it installs.
+    (globalThis as any)[ISR_FALLBACK_HEADER_KEY] = ISR_FALLBACK_HEADER;
+    root = await fsp.mkdtemp(path.join(os.tmpdir(), "amplify-isr-fallback-"));
+    serverDistDir = path.join(root, "server");
+    await fsp.mkdir(serverDistDir, { recursive: true });
+    handler = new CacheHandler({ serverDistDir });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(async () => {
+    if (savedBytes === undefined) {
+      delete process.env.AMPLIFY_ISR_FALLBACK_CACHE_BYTES;
+    } else {
+      process.env.AMPLIFY_ISR_FALLBACK_CACHE_BYTES = savedBytes;
+    }
+    vi.restoreAllMocks();
+    CacheHandler._resetForTests();
+    delete (globalThis as any)[ISR_FALLBACK_HEADER_KEY];
+    await fsp.rm(root, { recursive: true, force: true });
+  });
+
+  it("still misses an ISR page outside the fallback flag, even with a build prerender", async () => {
+    await writeBuild({ "/demo": isrRoute(10) }, { "/demo": {} });
+    expect(await handler.get("/demo", appPage)).toBeNull();
+    expect(
+      await storage().run({ fallback: false }, () =>
+        handler.get("/demo", appPage),
+      ),
+    ).toBeNull();
+  });
+
+  it("serves the build prerender under the flag, fresh, with purge tags and a clamped lifetime", async () => {
+    await writeBuild(
+      { "/demo": isrRoute(10) },
+      { "/demo": { tags: "_N_T_/layout,_N_T_/demo/page,_N_T_/demo" } },
+    );
+    const before = Date.now();
+    const entry = await underFallback(() => handler.get("/demo", appPage));
+    expect(entry).not.toBeNull();
+    expect(entry.lastModified).toBeGreaterThanOrEqual(before);
+    expect(entry.cacheControl).toEqual({ revalidate: 10, expire: 31536000 });
+    expect(entry.value.kind).toBe("APP_PAGE");
+    expect(entry.value.html).toBe("<p>build /demo</p>");
+    expect(entry.value.rscData.toString()).toBe("rsc /demo");
+    expect(entry.value.headers["x-amplify-cache-tags"]).toBe(
+      "_N_T_/layout,_N_T_/demo/page,_N_T_/demo",
+    );
+    expect(entry.value.headers[ISR_FALLBACK_HEADER]).toBe("build");
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.stringContaining("ISR render of /demo failed"),
+    );
+  });
+
+  it("stamps the header name the wrapper published, and none without it", async () => {
+    await writeBuild({ "/demo": isrRoute(10) }, { "/demo": {} });
+    (globalThis as any)[ISR_FALLBACK_HEADER_KEY] = "x-renamed-fallback";
+    const renamed = await underFallback(() => handler.get("/demo", appPage));
+    expect(renamed.value.headers["x-renamed-fallback"]).toBe("build");
+    expect(renamed.value.headers[ISR_FALLBACK_HEADER]).toBeUndefined();
+    delete (globalThis as any)[ISR_FALLBACK_HEADER_KEY];
+    const unnamed = await underFallback(() => handler.get("/demo", appPage));
+    expect(unnamed.value.html).toBe("<p>build /demo</p>");
+    expect(unnamed.value.headers[ISR_FALLBACK_HEADER]).toBeUndefined();
+  });
+
+  it("clamps the fallback lifetime to Next's 3 to 30 second retained-entry window", async () => {
+    await writeBuild(
+      {
+        "/slow": isrRoute(3600),
+        "/fast": isrRoute(1),
+        "/static": isrRoute(false),
+      },
+      { "/slow": {}, "/fast": {}, "/static": {} },
+    );
+    const slow = await underFallback(() => handler.get("/slow", appPage));
+    const fast = await underFallback(() => handler.get("/fast", appPage));
+    const stat = await underFallback(() => handler.get("/static", appPage));
+    expect(slow.cacheControl.revalidate).toBe(30);
+    expect(fast.cacheControl.revalidate).toBe(3);
+    expect(stat.cacheControl.revalidate).toBe(30);
+  });
+
+  it("reads a Next 16.4 scoped route-cache key, including the root route", async () => {
+    const prefix =
+      "/route-cache/APP_PAGE/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+    await writeBuild(
+      { "/blog/hello": isrRoute(10), "/": isrRoute(10) },
+      {
+        "/blog/hello": { dir: path.join(serverDistDir, prefix.slice(1), "$") },
+        "/": { dir: path.join(serverDistDir, prefix.slice(1), "$") },
+      },
+    );
+    const nested = await underFallback(() =>
+      handler.get(`${prefix}/$/blog/hello`, appPage),
+    );
+    const rootEntry = await underFallback(() =>
+      handler.get(`${prefix}/$/index`, appPage),
+    );
+    expect(nested.value.html).toBe("<p>build /blog/hello</p>");
+    expect(rootEntry.value.html).toBe("<p>build /</p>");
+  });
+
+  it("reads a standalone build's legacy app/ file for a scoped key it owns", async () => {
+    const prefix =
+      "/route-cache/APP_PAGE/709afd1ba6c33493de255ce065d4f1be69fe87e6c4ad3d59d0606f32bc7d4e0c";
+    await writeBuild(
+      { "/legacy": isrRoute(10), "/other": isrRoute(10) },
+      {
+        "/legacy": { tags: "_N_T_/legacy" },
+        "/other": {},
+      },
+    );
+    const metaPath = (page: string) =>
+      path.join(serverDistDir, "app", `${page}.meta`);
+    const own = JSON.parse(await fsp.readFile(metaPath("legacy"), "utf8"));
+    own.routeCache = { key: `${prefix}/$/legacy`, isFallback: false };
+    await fsp.writeFile(metaPath("legacy"), JSON.stringify(own));
+    const other = JSON.parse(await fsp.readFile(metaPath("other"), "utf8"));
+    other.routeCache = {
+      key: `${prefix}-not-this-one/$/other`,
+      isFallback: false,
+    };
+    await fsp.writeFile(metaPath("other"), JSON.stringify(other));
+
+    const entry = await underFallback(() =>
+      handler.get(`${prefix}/$/legacy`, appPage),
+    );
+    expect(entry.value.html).toBe("<p>build /legacy</p>");
+    expect(entry.value.headers["x-amplify-cache-tags"]).toBe("_N_T_/legacy");
+    // A legacy file owned by a different scoped key is never served.
+    expect(
+      await underFallback(() => handler.get(`${prefix}/$/other`, appPage)),
+    ).toBeNull();
+  });
+
+  it("does not mutate the memoized prerender it copies", async () => {
+    await writeBuild({ "/demo": isrRoute(10) }, { "/demo": { tags: "t1" } });
+    const first = await underFallback(() => handler.get("/demo", appPage));
+    first.value.headers["x-mutated"] = "1";
+    const second = await underFallback(() => handler.get("/demo", appPage));
+    expect(second.value.headers["x-mutated"]).toBeUndefined();
+  });
+
+  it("prefers this instance's last good render over the build prerender", async () => {
+    await writeBuild({ "/demo": isrRoute(10) }, { "/demo": {} });
+    const rendered = {
+      kind: "APP_PAGE",
+      html: "<p>runtime</p>",
+      rscData: Buffer.from("rsc runtime"),
+      headers: { "x-next-cache-tags": "_N_T_/demo" },
+      status: 200,
+    };
+    await handler.set("/demo", rendered, {
+      ...appPage,
+      cacheControl: { revalidate: 120, expire: 3600 },
+    });
+    const entry = await underFallback(() => handler.get("/demo", appPage));
+    expect(entry.value.html).toBe("<p>runtime</p>");
+    expect(entry.value.headers[ISR_FALLBACK_HEADER]).toBe("last-good");
+    expect(entry.value.headers["x-amplify-cache-tags"]).toBe("_N_T_/demo");
+    expect(entry.cacheControl).toEqual({ revalidate: 30, expire: 3600 });
+    // The stored render keeps no fallback marker of its own.
+    expect((rendered.headers as any)[ISR_FALLBACK_HEADER]).toBeUndefined();
+  });
+
+  it("serves a last good render for a dynamic path that has no build prerender", async () => {
+    await writeBuild({}, {});
+    expect(
+      await underFallback(() => handler.get("/blog/runtime", appPage)),
+    ).toBeNull();
+    await handler.set(
+      "/blog/runtime",
+      { kind: "APP_PAGE", html: "<p>r</p>", headers: {} },
+      { ...appPage, cacheControl: { revalidate: 60 } },
+    );
+    const entry = await underFallback(() =>
+      handler.get("/blog/runtime", appPage),
+    );
+    expect(entry.value.html).toBe("<p>r</p>");
+    expect(fallbackApi().canFallback("APP_PAGE", "/blog/runtime")).toBe(true);
+  });
+
+  it("does not remember static, postponed or non-page entries", async () => {
+    await writeBuild({}, {});
+    await handler.set(
+      "/static",
+      { kind: "APP_PAGE", html: "s", headers: {} },
+      { ...appPage, cacheControl: { revalidate: false } },
+    );
+    await handler.set(
+      "/ppr",
+      { kind: "APP_PAGE", html: "p", postponed: "state", headers: {} },
+      { ...appPage, cacheControl: { revalidate: 60 } },
+    );
+    await handler.set(
+      "/api",
+      { kind: "APP_ROUTE", body: Buffer.from("x"), headers: {}, status: 200 },
+      { kind: "APP_ROUTE", cacheControl: { revalidate: 60 } },
+    );
+    for (const key of ["/static", "/ppr"]) {
+      expect(await underFallback(() => handler.get(key, appPage))).toBeNull();
+    }
+    expect(fallbackApi().canFallback("APP_PAGE", "/api")).toBe(false);
+  });
+
+  it("leaves partially prerendered routes and FETCH entries alone under the flag", async () => {
+    await writeBuild(
+      { "/ppr": isrRoute(10, { renderingMode: "PARTIALLY_STATIC" }) },
+      { "/ppr": {} },
+    );
+    expect(await underFallback(() => handler.get("/ppr", appPage))).toBeNull();
+    expect(fallbackApi().canFallback("APP_PAGE", "/ppr")).toBe(false);
+    expect(
+      await underFallback(() =>
+        handler.get("fetch-key", { kind: "FETCH", tags: [] }),
+      ),
+    ).toBeNull();
+  });
+
+  it("evicts least recently used entries past the byte cap", async () => {
+    await writeBuild({}, {});
+    process.env.AMPLIFY_ISR_FALLBACK_CACHE_BYTES = "2000";
+    const page = (n: number) => ({
+      kind: "APP_PAGE",
+      html: "x".repeat(600) + n,
+      headers: {},
+    });
+    const ctx = { ...appPage, cacheControl: { revalidate: 60 } };
+    await handler.set("/a", page(1), ctx);
+    await handler.set("/b", page(2), ctx);
+    // Touch /a so /b is the least recently used.
+    await underFallback(() => handler.get("/a", appPage));
+    await handler.set("/c", page(3), ctx);
+    expect(
+      await underFallback(() => handler.get("/a", appPage)),
+    ).not.toBeNull();
+    expect(await underFallback(() => handler.get("/b", appPage))).toBeNull();
+    expect(
+      await underFallback(() => handler.get("/c", appPage)),
+    ).not.toBeNull();
+    expect(fallbackApi().canFallback("APP_PAGE", "/b")).toBe(false);
+    // An entry larger than the cap is never stored.
+    await handler.set(
+      "/huge",
+      { kind: "APP_PAGE", html: "x".repeat(5000), headers: {} },
+      ctx,
+    );
+    expect(await underFallback(() => handler.get("/huge", appPage))).toBeNull();
+  });
+
+  it("evicts remembered renders on revalidateTag, even without deployment env", async () => {
+    await writeBuild({}, {});
+    const ctx = { ...appPage, cacheControl: { revalidate: 60 } };
+    await handler.set(
+      "/tagged",
+      {
+        kind: "APP_PAGE",
+        html: "t",
+        headers: { "x-next-cache-tags": "_N_T_/tagged,posts" },
+      },
+      ctx,
+    );
+    await handler.set(
+      "/other",
+      {
+        kind: "APP_PAGE",
+        html: "o",
+        headers: { "x-next-cache-tags": "_N_T_/other" },
+      },
+      ctx,
+    );
+    await handler.revalidateTag("posts");
+    expect(
+      await underFallback(() => handler.get("/tagged", appPage)),
+    ).toBeNull();
+    expect(
+      await underFallback(() => handler.get("/other", appPage)),
+    ).not.toBeNull();
+    await handler.revalidateTag(["_N_T_/other"], { expire: 0 });
+    expect(
+      await underFallback(() => handler.get("/other", appPage)),
+    ).toBeNull();
+  });
+
+  it("serves the fallback without the flag inside a page's failure window", async () => {
+    await writeBuild({ "/demo": isrRoute(10) }, { "/demo": {} });
+    expect(await handler.get("/demo", appPage)).toBeNull();
+    fallbackApi().markFailed("APP_PAGE", "/demo");
+    // A request whose lookup Next runs outside the flagged context still gets
+    // the fallback while the window (the clamped lifetime, 10 s) is open.
+    const entry = await handler.get("/demo", appPage);
+    expect(entry.value.headers[ISR_FALLBACK_HEADER]).toBe("build");
+    expect(await handler.get("/other", appPage)).toBeNull();
+  });
+
+  it("closes the failure window when it lapses", async () => {
+    await writeBuild({ "/demo": isrRoute(10) }, { "/demo": {} });
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    fallbackApi().markFailed("APP_PAGE", "/demo");
+    clock.mockReturnValue(now + 9_000);
+    expect(await handler.get("/demo", appPage)).not.toBeNull();
+    clock.mockReturnValue(now + 10_001);
+    expect(await handler.get("/demo", appPage)).toBeNull();
+  });
+
+  it("closes the failure window on a successful render and on revalidateTag", async () => {
+    await writeBuild(
+      { "/demo": isrRoute(10), "/other": isrRoute(10) },
+      { "/demo": {}, "/other": {} },
+    );
+    fallbackApi().markFailed("APP_PAGE", "/demo");
+    await handler.set(
+      "/demo",
+      { kind: "APP_PAGE", html: "<p>new</p>", headers: {} },
+      { ...appPage, cacheControl: { revalidate: 10 } },
+    );
+    expect(await handler.get("/demo", appPage)).toBeNull();
+
+    fallbackApi().markFailed("APP_PAGE", "/other");
+    await handler.revalidateTag("anything");
+    expect(await handler.get("/other", appPage)).toBeNull();
+  });
+
+  it("tells the wrapper which matched pages can fall back", async () => {
+    await writeBuild(
+      {
+        "/demo": isrRoute(10, { dataRoute: "/demo.rsc" }),
+        "/pages-isr": isrRoute(10, {
+          dataRoute: "/_next/data/b/pages-isr.json",
+        }),
+      },
+      {},
+    );
+    const api = fallbackApi();
+    expect(api.canFallback("APP_PAGE", "/demo")).toBe(true);
+    expect(api.canFallback("APP_PAGE", "/unknown")).toBe(false);
+    expect(api.canFallback("PAGES", "/pages-isr")).toBe(false);
+  });
+
+  it("leaves Pages Router entries out: the wrapper cannot see which page failed", async () => {
+    await writeBuild({}, {});
+    await handler.set(
+      "/pages-isr",
+      { kind: "PAGES", html: "p", pageData: { a: 1 }, headers: {} },
+      { kind: "PAGES", cacheControl: { revalidate: 60 } },
+    );
+    expect(fallbackApi().canFallback("PAGES", "/pages-isr")).toBe(false);
+    expect(
+      await underFallback(() => handler.get("/pages-isr", { kind: "PAGES" })),
+    ).toBeNull();
+  });
+
+  it("maps keys under /index back to the page path", async () => {
+    await writeBuild(
+      { "/index/about": isrRoute(10), "/index": isrRoute(10) },
+      { "/index/index/about": {}, "/index/index": {} },
+    );
+    // Next stores /index/about as /index/index/about and /index as /index/index.
+    const nested = await underFallback(() =>
+      handler.get("/index/index/about", appPage),
+    );
+    expect(nested.value.html).toBe("<p>build /index/index/about</p>");
+    const page = await underFallback(() =>
+      handler.get("/index/index", appPage),
+    );
+    expect(page.value.html).toBe("<p>build /index/index</p>");
+  });
+
+  it("maps a plain root key /index to /", async () => {
+    await writeBuild({ "/": isrRoute(10) }, { "/": {} });
+    const entry = await underFallback(() => handler.get("/index", appPage));
+    expect(entry).not.toBeNull();
+  });
+
+  it("reports a flagged lookup that found no fallback", async () => {
+    await writeBuild({ "/demo": isrRoute(10) }, { "/demo": {} });
+    const missed: Record<string, unknown> = { fallback: true };
+    await storage().run(missed, () => handler.get("/nothing", appPage));
+    expect(missed.fallbackMissed).toBe(true);
+    const found: Record<string, unknown> = { fallback: true };
+    await storage().run(found, () => handler.get("/demo", appPage));
+    expect(found.fallbackMissed).toBe(false);
+  });
+
+  it("retries reading the manifest after a failed read", async () => {
+    expect(fallbackApi().canFallback("APP_PAGE", "/demo")).toBe(false);
+    await writeBuild({ "/demo": isrRoute(10) }, { "/demo": {} });
+    expect(fallbackApi().canFallback("APP_PAGE", "/demo")).toBe(true);
+  });
+
+  it("closes the failure window on a successful render too large to remember", async () => {
+    await writeBuild({ "/demo": isrRoute(10) }, { "/demo": {} });
+    process.env.AMPLIFY_ISR_FALLBACK_CACHE_BYTES = "100";
+    fallbackApi().markFailed("APP_PAGE", "/demo");
+    expect(await handler.get("/demo", appPage)).not.toBeNull();
+    await handler.set(
+      "/demo",
+      { kind: "APP_PAGE", html: "x".repeat(1000), headers: {} },
+      { ...appPage, cacheControl: { revalidate: 10 } },
+    );
+    expect(await handler.get("/demo", appPage)).toBeNull();
   });
 });

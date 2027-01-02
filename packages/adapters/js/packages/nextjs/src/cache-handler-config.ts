@@ -17,6 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildPagesCacheTagInstaller } from "./runtime/pages-cache-tag.js";
 import { buildOnDemandPurgeInstaller } from "./runtime/pages-on-demand-purge.js";
+import { buildIsrFallbackInstaller } from "./runtime/isr-fallback.js";
 import type { BuildContext } from "./types.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -230,6 +231,16 @@ export function installOnDemandPurgeWrapper(
 }
 
 /**
+ * Prepends the ISR render-failure fallback wrapper (`runtime/isr-fallback.ts`)
+ * to a generated `server.cjs`. It goes at the top, unlike the appended
+ * wrappers above, because it must patch `http.createServer` before
+ * `startServer` runs.
+ */
+export function installIsrFallbackWrapper(serverCjsSource: string): string {
+  return buildIsrFallbackInstaller() + serverCjsSource;
+}
+
+/**
  * Determines the variable name holding the inlined Next.js config in a
  * `server.cjs` source. Next.js standalone output and the compute generator
  * expose the config via `__NEXT_PRIVATE_STANDALONE_CONFIG = JSON.stringify(<var>)`;
@@ -252,6 +263,7 @@ function serverCjsTransforms(basePath: string): Array<(src: string) => string> {
     patchInlinedConfig, // wire the Amplify cache handler into the inlined config
     (src) => installPagesCacheTagWrapper(src, basePath), // stamp Pages Router purge tags on ISR/SSG responses
     (src) => installOnDemandPurgeWrapper(src, basePath), // purge the edge on Pages Router res.revalidate, upstream of render
+    installIsrFallbackWrapper, // serve the build-time or last good page when an ISR render fails
   ];
 }
 
