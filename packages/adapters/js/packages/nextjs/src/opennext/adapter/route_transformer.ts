@@ -373,9 +373,9 @@ export function transformRedirectRule(
 }
 
 /**
- * A conditioned route gets no fallback: when its condition fails the request
- * must fall through to the routes below, and a fallback would catch it
- * instead. An unconditioned route keeps the static fallback.
+ * A conditioned route gets no fallback, so it serves only its own target; when
+ * its condition fails the route is skipped and the routes below answer. An
+ * unconditioned route keeps the static fallback.
  */
 function withCondition(
   route: RouteConfiguration,
@@ -464,6 +464,25 @@ export function createSlashRedirect(
       fallback: { kind: "static" },
     };
   }
+}
+
+/**
+ * Source regex for a prerendered page's own URL. The root page has exactly one
+ * URL: `/`, or the basePath itself (`/docs`, or `/docs/` with trailingSlash).
+ * The generic form would require `/docs/` or `//` there and never match.
+ */
+export function prerenderPageSource(
+  routePath: string,
+  basePath: string,
+  trailingSlash: boolean,
+): string {
+  if (routePath === "/") {
+    return basePath && !trailingSlash ? `^${basePath}$` : `^${basePath}\\/$`;
+  }
+  return prependBasePath(
+    basePath,
+    toTrailingSlashRegex(toRegex(routePath), trailingSlash),
+  );
 }
 
 export function buildComputeRoute(

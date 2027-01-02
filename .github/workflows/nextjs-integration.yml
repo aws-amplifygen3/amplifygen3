@@ -36,3 +36,27 @@ jobs:
       fixture-build-command: "build"
       fixture-install-flags: ""
       artifact-name: nextjs-trailing-slash-amplify-output
+
+  rsc-navigation:
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: nextjs
+      package-name: "@aws-amplifygen3/adapter-nextjs"
+      fixture-dir: packages/nextjs/test/fixtures/rsc-navigation-fixture
+      output-test: nextjs-rsc-navigation.mjs
+      fixture-build-command: "build"
+      fixture-install-flags: ""
+      artifact-name: nextjs-rsc-navigation-amplify-output
+
+  # The root page's URL is /docs or /docs/ here, not /.
+  rsc-navigation-base-path:
+    uses: ./.github/workflows/_adapter-integration.yml
+    with:
+      adapter: nextjs
+      package-name: "@aws-amplifygen3/adapter-nextjs"
+      fixture-dir: packages/nextjs/test/fixtures/rsc-navigation-fixture
+      output-test: nextjs-rsc-navigation.mjs
+      fixture-build-command: "build"
+      fixture-install-flags: ""
+      fixture-env: '{"RSC_FIXTURE_BASE_PATH": "/docs", "RSC_FIXTURE_TRAILING_SLASH": "true"}'
+      artifact-name: nextjs-rsc-navigation-base-path-amplify-output
